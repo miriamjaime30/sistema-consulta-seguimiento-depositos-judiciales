@@ -39,6 +39,10 @@ security:
     access-token-expiration-seconds: 900          # 15 min estrictos (DT-07)
     refresh-token-expiration-days: 7              # Parámetro configurable (OBS-01)
     issuer: "https://pj.ayacucho.gob.pe/identity"
+    rsa:
+      key-id: "identity-2026-v1"
+      grace-period-minutes: 20
+      private-key-pem: ""
   auth:
     brute-force:
       max-attempts: 5                             # Umbral predeterminado (OBS-04)

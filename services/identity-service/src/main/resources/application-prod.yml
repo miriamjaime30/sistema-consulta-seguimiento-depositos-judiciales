@@ -41,6 +41,10 @@ spring:
 #   - Variable de entorno: JWT_RSA_PRIVATE_KEY_PEM
 #   - O archivo montado en volumen restringido (chmod 400)
 # NUNCA empaquetar en JAR ni registrar en Git.
+security:
+  jwt:
+    rsa:
+      private-key-pem: ${JWT_RSA_PRIVATE_KEY_PEM:}
 
 # ── Logging estructurado JSON ────────────────────────────────────
 logging:
