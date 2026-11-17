@@ -1,0 +1,50 @@
+# ═══════════════════════════════════════════════════════════════════
+# Identity Service — Perfil de Producción (prod)
+# ═══════════════════════════════════════════════════════════════════
+# Todas las credenciales se inyectan mediante variables de entorno.
+# No incluir secretos reales en este archivo.
+# ═══════════════════════════════════════════════════════════════════
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT:5432}/${DB_NAME:identity_db}
+    username: ${IDENTITY_DB_USER}
+    password: ${IDENTITY_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 15
+      minimum-idle: 5
+      idle-timeout: 300000
+      connection-timeout: 20000
+
+  flyway:
+    user: ${IDENTITY_DB_ADMIN_USER}
+    password: ${IDENTITY_DB_ADMIN_PASSWORD}
+
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 4
+
+  jpa:
+    show-sql: false
+
+# ── Claves RSA en producción (OBS-05) ────────────────────────────
+# La clave privada RSA se inyecta obligatoriamente desde:
+#   - Variable de entorno: JWT_RSA_PRIVATE_KEY_PEM
+#   - O archivo montado en volumen restringido (chmod 400)
+# NUNCA empaquetar en JAR ni registrar en Git.
+
+# ── Logging estructurado JSON ────────────────────────────────────
+logging:
+  level:
+    root: WARN
+    pe.gob.pj.ayacucho.identity: INFO
+    org.springframework.security: WARN

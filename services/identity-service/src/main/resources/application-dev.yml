@@ -1,0 +1,39 @@
+# ═══════════════════════════════════════════════════════════════════
+# Identity Service — Perfil de Desarrollo (dev)
+# ═══════════════════════════════════════════════════════════════════
+# Configuración para ejecución local con Docker Compose.
+# Credenciales no productivas. No utilizar en producción.
+# ═══════════════════════════════════════════════════════════════════
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/identity_db
+    username: identity_app
+    password: ${IDENTITY_DB_PASSWORD:dev_identity_pass}
+    driver-class-name: org.postgresql.Driver
+
+  flyway:
+    user: ${IDENTITY_DB_ADMIN_USER:identity_admin}
+    password: ${IDENTITY_DB_ADMIN_PASSWORD:dev_admin_pass}
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2000ms
+
+  jpa:
+    show-sql: false
+
+# ── Claves RSA en desarrollo (OBS-05) ────────────────────────────
+# En desarrollo se genera un par efímero en memoria durante el
+# arranque de la aplicación. No se requiere configurar
+# JWT_RSA_PRIVATE_KEY_PEM en este perfil.
+
+# ── Logging verboso para desarrollo ──────────────────────────────
+logging:
+  level:
+    pe.gob.pj.ayacucho.identity: DEBUG
+    org.springframework.security: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
