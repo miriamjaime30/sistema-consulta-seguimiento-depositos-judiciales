@@ -1,6 +1,8 @@
 package pe.gob.pj.ayacucho.judicial.expediente.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -21,6 +23,7 @@ public class Expediente {
     @Column(name = "numero_expediente", nullable = false, unique = true, length = 40)
     private String numeroExpediente;
 
+    @JdbcTypeCode(SqlTypes.SMALLINT)
     @Column(name = "anio", nullable = false)
     private Integer anio;
 

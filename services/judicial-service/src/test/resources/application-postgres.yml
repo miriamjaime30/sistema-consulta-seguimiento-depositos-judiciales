@@ -1,0 +1,33 @@
+# ═══════════════════════════════════════════════════════════════════
+# Judicial Service — Perfil de Validación Real con PostgreSQL 16
+# ═══════════════════════════════════════════════════════════════════
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5433/test_judicial_db
+    username: judicial_admin
+    password: judicial_admin_pass
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+  flyway:
+    enabled: true
+    user: judicial_admin
+    password: judicial_admin_pass
+    clean-disabled: true
+
+security:
+  jwt:
+    issuer: "https://pj.ayacucho.gob.pe/identity"
+    jwks-uri: "http://localhost:8081/.well-known/jwks.json"
+
+logging:
+  level:
+    root: WARN
+    org.flywaydb: INFO
+    org.hibernate.SQL: INFO
+    pe.gob.pj.ayacucho.judicial: DEBUG

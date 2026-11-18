@@ -1,0 +1,690 @@
+package pe.gob.pj.ayacucho.judicial.integration;
+
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.output.MigrateResult;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIf;
+import org.springframework.boot.jdbc.DataSourceBuilder;
+
+import javax.sql.DataSource;
+import java.math.BigDecimal;
+import java.sql.*;
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Suite de pruebas de integración reales contra PostgreSQL 16 (TASK-JUD-02-R2).
+ * Valida migración Flyway V1, verificación de esquema, inmutabilidad de tablas,
+ * invariantes de Outbox y privilegios efectivos de judicial_app y judicial_admin.
+ */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@EnabledIf("isPostgreSqlAvailable")
+public class PostgreSql16RealIntegrationTest {
+
+    static boolean isPostgreSqlAvailable() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", 5433), 500);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static final String JDBC_URL = "jdbc:postgresql://127.0.0.1:5433/test_judicial_db";
+    private static final String ADMIN_USER = "judicial_admin";
+    private static final String ADMIN_PASS = "judicial_admin_pass";
+    private static final String APP_USER = "judicial_app";
+    private static final String APP_PASS = "judicial_app_pass";
+
+    private static DataSource adminDataSource;
+    private static DataSource appDataSource;
+
+    @BeforeAll
+    static void setUpDataSources() {
+        adminDataSource = DataSourceBuilder.create()
+                .url(JDBC_URL)
+                .username(ADMIN_USER)
+                .password(ADMIN_PASS)
+                .driverClassName("org.postgresql.Driver")
+                .build();
+
+        appDataSource = DataSourceBuilder.create()
+                .url(JDBC_URL)
+                .username(APP_USER)
+                .password(APP_PASS)
+                .driverClassName("org.postgresql.Driver")
+                .build();
+    }
+
+    // =========================================================================
+    // 1. FLYWAY MIGRATION & IDEMPOTENCIA
+    // =========================================================================
+
+    @Test
+    @Order(1)
+    @DisplayName("01. Flyway ejecuta exitosamente la migración V1 y es idempotente")
+    void test01_flywayMigrateAndIdempotency() {
+        Flyway flyway = Flyway.configure()
+                .dataSource(adminDataSource)
+                .locations("classpath:db/migration")
+                .load();
+
+        MigrateResult result1 = flyway.migrate();
+        assertTrue(result1.success, "La migración Flyway V1 debió ser exitosa");
+
+        // Segunda ejecución para verificar idempotencia
+        MigrateResult result2 = flyway.migrate();
+        assertTrue(result2.success, "La segunda migración debió ser exitosa");
+        assertEquals(0, result2.migrationsExecuted, "La segunda ejecución no debió ejecutar migraciones adicionales");
+
+        // Verificar registro en flyway_schema_history
+        try (Connection conn = adminDataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '1'")) {
+            ResultSet rs = ps.executeQuery();
+            assertTrue(rs.next(), "Debe existir registro de versión 1 en flyway_schema_history");
+            assertEquals("init judicial schema", rs.getString("description"));
+            assertEquals("SQL", rs.getString("type"));
+            assertTrue(rs.getBoolean("success"));
+        } catch (SQLException e) {
+            fail("Error al consultar flyway_schema_history: " + e.getMessage());
+        }
+    }
+
+    // =========================================================================
+    // 2. VERIFICACIÓN DE ESTRUCTURAS DE ESQUEMA EN POSTGRESQL 16
+    // =========================================================================
+
+    @Test
+    @Order(2)
+    @DisplayName("02. Verificar existencia de las 9 tablas, vista auditoria, triggers e índices")
+    void test02_verificarEstructurasEsquema() throws SQLException {
+        try (Connection conn = adminDataSource.getConnection()) {
+            // Verificar versión de PostgreSQL 16
+            try (Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT version()")) {
+                assertTrue(rs.next());
+                String version = rs.getString(1);
+                assertTrue(version.contains("PostgreSQL 16"), "Debe ser PostgreSQL versión 16. Actual: " + version);
+            }
+
+            // Verificar existencia de las 9 tablas
+            String[] tablasEsperadas = {
+                    "beneficiario", "expediente", "beneficiario_expediente", "deposito_judicial",
+                    "deposito_version", "solicitud_cambio", "historial_deposito", "outbox_event",
+                    "auditoria_judicial"
+            };
+            for (String tabla : tablasEsperadas) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?")) {
+                    ps.setString(1, tabla);
+                    ResultSet rs = ps.executeQuery();
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1), "La tabla " + tabla + " debe existir en PostgreSQL");
+                }
+            }
+
+            // Verificar vista auditoria
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT COUNT(*) FROM information_schema.views WHERE table_schema = 'public' AND table_name = 'auditoria'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1), "La vista 'auditoria' debe existir en PostgreSQL");
+            }
+
+            // Verificar índice único parcial para beneficiarios activos
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'uq_beneficiario_expediente_activo'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "El índice parcial 'uq_beneficiario_expediente_activo' debe existir");
+                String def = rs.getString(1);
+                assertTrue(def.contains("estado_asociacion") && def.contains("ACTIVO"),
+                        "El índice parcial debe filtrar WHERE estado_asociacion = 'ACTIVO'");
+            }
+
+            // Verificar triggers de inmutabilidad y protección
+            String[] triggersEsperados = {
+                    "trg_deposito_version_inmutabilidad",
+                    "trg_historial_deposito_inmutabilidad",
+                    "trg_auditoria_judicial_inmutabilidad",
+                    "trg_expediente_no_delete",
+                    "trg_deposito_judicial_no_delete"
+            };
+            for (String trigger : triggersEsperados) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM pg_trigger WHERE tgname = ?")) {
+                    ps.setString(1, trigger);
+                    ResultSet rs = ps.executeQuery();
+                    assertTrue(rs.next());
+                    assertTrue(rs.getInt(1) >= 1, "El trigger " + trigger + " debe estar registrado");
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3. PRUEBAS SQL DE INMUTABILIDAD (deposito_version, IS DISTINCT FROM)
+    // =========================================================================
+
+    @Test
+    @Order(3)
+    @DisplayName("03. deposito_version: Permite cambio de es_vigente pero rechaza cambios sustantivos y DELETE")
+    void test03_inmutabilidadDepositoVersion() throws SQLException {
+        try (Connection conn = adminDataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                // Preparar datos base (expediente y deposito)
+                long idExpediente;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO expediente (numero_expediente, anio, codigo_distrito_judicial, tipo_organo, especialidad, numero_juzgado) " +
+                                "VALUES ('00100-2026-0-0501-JR-PE-01', 2026, 'AYAC', 'JR', 'PE', '01') RETURNING id_expediente")) {
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idExpediente = rs.getLong(1);
+                }
+
+                long idDeposito;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO deposito_judicial (id_expediente, numero_deposito, depositante, monto) " +
+                                "VALUES (?, 'DEP-TEST-001', 'Juan Pérez', 1500.00) RETURNING id_deposito")) {
+                    ps.setLong(1, idExpediente);
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idDeposito = rs.getLong(1);
+                }
+
+                // Insertar version inicial con campos opcionales nulos
+                long idVersion;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO deposito_version (id_deposito, numero_deposito, organo_jurisdiccional, secretario, " +
+                                "demandante, demandado, depositante, moneda, monto, motivo_deposito, proveido_archivo_uuid, es_vigente) " +
+                                "VALUES (?, 'DEP-TEST-001', 'Juzgado Penal', 'Sec. Quispe', 'Pedro Demandante', " +
+                                "'Carlos Demandado', 'Juan Pérez', 'PEN', 1500.00, NULL, NULL, TRUE) RETURNING id_version")) {
+                    ps.setLong(1, idDeposito);
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idVersion = rs.getLong(1);
+                }
+
+                // 1. UPDATE es_vigente = FALSE (PERMITIDO)
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE deposito_version SET es_vigente = FALSE WHERE id_version = ?")) {
+                    ps.setLong(1, idVersion);
+                    int updated = ps.executeUpdate();
+                    assertEquals(1, updated, "El update de es_vigente debe permitirse");
+                }
+
+                // 2. UPDATE monto (RECHAZADO)
+                Savepoint sp1 = conn.setSavepoint();
+                SQLException exMonto = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET monto = 2000.00 WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                }, "Modificar monto debe fallar");
+                conn.rollback(sp1);
+                assertEquals("23514", exMonto.getSQLState(), "Debe arrojar check_violation/trigger 23514");
+
+                // 3. UPDATE moneda (RECHAZADO)
+                Savepoint sp2 = conn.setSavepoint();
+                SQLException exMoneda = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET moneda = 'USD' WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp2);
+                assertEquals("23514", exMoneda.getSQLState());
+
+                // 4. UPDATE de NULL a Valor en columna opcional motivo_deposito (RECHAZADO)
+                Savepoint sp3 = conn.setSavepoint();
+                SQLException exNullToVal = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET motivo_deposito = 'Nuevo Motivo' WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                }, "Modificar de NULL a valor debe ser rechazado por IS DISTINCT FROM");
+                conn.rollback(sp3);
+                assertEquals("23514", exNullToVal.getSQLState());
+
+                // 5. UPDATE de NULL a Valor en proveido_archivo_uuid (RECHAZADO)
+                Savepoint sp4 = conn.setSavepoint();
+                SQLException exUuidNull = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET proveido_archivo_uuid = ? WHERE id_version = ?")) {
+                        ps.setObject(1, UUID.randomUUID());
+                        ps.setLong(2, idVersion);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp4);
+                assertEquals("23514", exUuidNull.getSQLState());
+
+                // 6. DELETE en deposito_version (RECHAZADO)
+                Savepoint sp5 = conn.setSavepoint();
+                SQLException exDelete = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM deposito_version WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp5);
+                assertEquals("23514", exDelete.getSQLState(), "DELETE en deposito_version debe ser prohibido");
+
+            } finally {
+                conn.rollback();
+            }
+        }
+    }
+
+    // =========================================================================
+    // 4. PRUEBAS SQL DE INMUTABILIDAD (historial_deposito, auditoria_judicial, no-delete)
+    // =========================================================================
+
+    @Test
+    @Order(4)
+    @DisplayName("04. historial_deposito y auditoria_judicial prohiben UPDATE y DELETE; tablas maestras prohiben DELETE")
+    void test04_inmutabilidadHistorialAuditoriaYMaestras() throws SQLException {
+        try (Connection conn = adminDataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                // Preparar expediente y depósito
+                long idExpediente;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO expediente (numero_expediente, anio, codigo_distrito_judicial, tipo_organo, especialidad, numero_juzgado) " +
+                                "VALUES ('00200-2026-0-0501-JR-PE-01', 2026, 'AYAC', 'JR', 'PE', '01') RETURNING id_expediente")) {
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idExpediente = rs.getLong(1);
+                }
+
+                long idDeposito;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO deposito_judicial (id_expediente, numero_deposito, depositante, monto) " +
+                                "VALUES (?, 'DEP-TEST-002', 'María Gómez', 800.00) RETURNING id_deposito")) {
+                    ps.setLong(1, idExpediente);
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idDeposito = rs.getLong(1);
+                }
+
+                // 1. Probar historial_deposito
+                long idHistorial;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO historial_deposito (id_deposito, id_usuario, estado_nuevo) " +
+                                "VALUES (?, ?, 'PENDIENTE_PROVEIDO') RETURNING id_historial")) {
+                    ps.setLong(1, idDeposito);
+                    ps.setObject(2, UUID.randomUUID());
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idHistorial = rs.getLong(1);
+                }
+
+                Savepoint sp1 = conn.setSavepoint();
+                SQLException exHistUpdate = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE historial_deposito SET estado_nuevo = 'DISPONIBLE_COBRO' WHERE id_historial = ?")) {
+                        ps.setLong(1, idHistorial);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp1);
+                assertEquals("23514", exHistUpdate.getSQLState(), "UPDATE en historial_deposito debe ser prohibido");
+
+                Savepoint sp2 = conn.setSavepoint();
+                SQLException exHistDelete = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM historial_deposito WHERE id_historial = ?")) {
+                        ps.setLong(1, idHistorial);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp2);
+                assertEquals("23514", exHistDelete.getSQLState(), "DELETE en historial_deposito debe ser prohibido");
+
+                // 2. Probar auditoria_judicial
+                long idAuditoria;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO auditoria_judicial (id_usuario, accion, entidad, id_entidad) " +
+                                "VALUES (?, 'CREAR', 'expediente', '00200-2026') RETURNING id_auditoria")) {
+                    ps.setObject(1, UUID.randomUUID());
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idAuditoria = rs.getLong(1);
+                }
+
+                Savepoint sp3 = conn.setSavepoint();
+                SQLException exAudUpdate = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE auditoria_judicial SET accion = 'MODIFICAR' WHERE id_auditoria = ?")) {
+                        ps.setLong(1, idAuditoria);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp3);
+                assertEquals("23514", exAudUpdate.getSQLState(), "UPDATE en auditoria_judicial debe ser prohibido");
+
+                Savepoint sp4 = conn.setSavepoint();
+                SQLException exAudDelete = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM auditoria_judicial WHERE id_auditoria = ?")) {
+                        ps.setLong(1, idAuditoria);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp4);
+                assertEquals("23514", exAudDelete.getSQLState(), "DELETE en auditoria_judicial debe ser prohibido");
+
+                // 3. Prohibición de DELETE físico en expediente y deposito_judicial
+                Savepoint sp5 = conn.setSavepoint();
+                SQLException exExpDelete = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM expediente WHERE id_expediente = ?")) {
+                        ps.setLong(1, idExpediente);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp5);
+                assertEquals("23514", exExpDelete.getSQLState(), "DELETE físico en expediente debe ser prohibido");
+
+                Savepoint sp6 = conn.setSavepoint();
+                SQLException exDepDelete = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "DELETE FROM deposito_judicial WHERE id_deposito = ?")) {
+                        ps.setLong(1, idDeposito);
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp6);
+                assertEquals("23514", exDepDelete.getSQLState(), "DELETE físico en deposito_judicial debe ser prohibido");
+
+            } finally {
+                conn.rollback();
+            }
+        }
+    }
+
+    // =========================================================================
+    // 5. PRUEBAS SQL DE INVARIANTES EN outbox_event
+    // =========================================================================
+
+    @Test
+    @Order(5)
+    @DisplayName("05. outbox_event: Estados válidos admitidos y combinaciones incoherentes rechazadas")
+    void test05_outboxInvariantesSql() throws SQLException {
+        try (Connection conn = adminDataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                // Caso válido 1: PENDIENTE
+                UUID id1 = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en) " +
+                                "VALUES (?, 'DEPOSITO_REGISTRADO', 'DEPOSITO', 'DEP-01', '{\"test\":1}'::jsonb, " +
+                                "'PENDIENTE', NOW())")) {
+                    ps.setObject(1, id1);
+                    assertEquals(1, ps.executeUpdate());
+                }
+
+                // Caso válido 2: EN_PROCESO
+                UUID id2 = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, token_lease, reservado_por, bloqueado_hasta) " +
+                                "VALUES (?, 'DEPOSITO_REGISTRADO', 'DEPOSITO', 'DEP-02', '{\"test\":2}'::jsonb, " +
+                                "'EN_PROCESO', ?, 'worker-1', NOW() + INTERVAL '30 SECONDS')")) {
+                    ps.setObject(1, id2);
+                    ps.setObject(2, UUID.randomUUID());
+                    assertEquals(1, ps.executeUpdate());
+                }
+
+                // Caso válido 3: PUBLICADO
+                UUID id3 = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, publicado_en) " +
+                                "VALUES (?, 'DEPOSITO_REGISTRADO', 'DEPOSITO', 'DEP-03', '{\"test\":3}'::jsonb, " +
+                                "'PUBLICADO', NOW())")) {
+                    ps.setObject(1, id3);
+                    assertEquals(1, ps.executeUpdate());
+                }
+
+                // Caso válido 4: FALLIDO con reintentos = max_reintentos
+                UUID id4 = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, reintentos, max_reintentos, ultimo_error) " +
+                                "VALUES (?, 'DEPOSITO_REGISTRADO', 'DEPOSITO', 'DEP-04', '{\"test\":4}'::jsonb, " +
+                                "'FALLIDO', 5, 5, 'RabbitMQ timeout')")) {
+                    ps.setObject(1, id4);
+                    assertEquals(1, ps.executeUpdate());
+                }
+
+                // Incoherente 1: PUBLICADO sin publicado_en
+                Savepoint sp1 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'PUBLICADO')")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp1);
+
+                // Incoherente 2: PUBLICADO con lease activo
+                Savepoint sp2 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, token_lease, publicado_en) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'PUBLICADO', gen_random_uuid(), NOW())")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp2);
+
+                // Incoherente 3: PENDIENTE con publicado_en presente
+                Savepoint sp3 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, proximo_intento_en, publicado_en) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'PENDIENTE', NOW(), NOW())")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp3);
+
+                // Incoherente 4: EN_PROCESO sin token_lease
+                Savepoint sp4 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, reservado_por, bloqueado_hasta) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'EN_PROCESO', 'worker-1', NOW() + INTERVAL '30 SECONDS')")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp4);
+
+                // Incoherente 5: EN_PROCESO sin reservado_por
+                Savepoint sp5 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, token_lease, bloqueado_hasta) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'EN_PROCESO', gen_random_uuid(), NOW() + INTERVAL '30 SECONDS')")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp5);
+
+                // Incoherente 6: EN_PROCESO sin bloqueado_hasta
+                Savepoint sp6 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, token_lease, reservado_por) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'EN_PROCESO', gen_random_uuid(), 'worker-1')")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp6);
+
+                // Incoherente 7: FALLIDO con reintentos < max_reintentos
+                Savepoint sp7 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, reintentos, max_reintentos, ultimo_error) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'FALLIDO', 2, 5, 'Error parcial')")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp7);
+
+                // Incoherente 8: FALLIDO sin ultimo_error
+                Savepoint sp8 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, reintentos, max_reintentos, ultimo_error) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'FALLIDO', 5, 5, NULL)")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp8);
+
+                // Incoherente 9: reintentos negativos
+                Savepoint sp9 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, reintentos, proximo_intento_en) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'PENDIENTE', -1, NOW())")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp9);
+
+                // Incoherente 10: reintentos > max_reintentos
+                Savepoint sp10 = conn.setSavepoint();
+                assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (tipo_evento, agregado_tipo, agregado_id, payload, estado_publicacion, reintentos, max_reintentos, proximo_intento_en) " +
+                                    "VALUES ('E', 'A', '1', '{}'::jsonb, 'PENDIENTE', 6, 5, NOW())")) {
+                        ps.executeUpdate();
+                    }
+                });
+                conn.rollback(sp10);
+
+            } finally {
+                conn.rollback();
+            }
+        }
+    }
+
+    // =========================================================================
+    // 6. PRUEBAS SQL DE PRIVILEGIOS EFECTIVOS (judicial_app y judicial_admin)
+    // =========================================================================
+
+    @Test
+    @Order(6)
+    @DisplayName("06. Privilegios efectivos: judicial_app limitado a DML autorizado; DDL y DELETE denegados")
+    void test06_privilegiosEfectivosJudicialApp() throws SQLException {
+        // Otorgar permisos canónicos del modelo a judicial_app como judicial_admin
+        try (Connection adminConn = adminDataSource.getConnection();
+             Statement st = adminConn.createStatement()) {
+            st.execute("GRANT USAGE ON SCHEMA public TO judicial_app");
+            st.execute("GRANT SELECT, INSERT, UPDATE ON expediente, beneficiario, beneficiario_expediente, deposito_judicial, solicitud_cambio TO judicial_app");
+            st.execute("GRANT SELECT, INSERT ON historial_deposito, auditoria_judicial TO judicial_app");
+            st.execute("GRANT SELECT, INSERT ON deposito_version TO judicial_app");
+            st.execute("GRANT UPDATE (es_vigente) ON deposito_version TO judicial_app");
+            st.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON outbox_event TO judicial_app");
+            st.execute("GRANT SELECT ON auditoria TO judicial_app");
+            st.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO judicial_app");
+        }
+
+        // Conectar como judicial_app y probar privilegios
+        try (Connection appConn = appDataSource.getConnection()) {
+            appConn.setAutoCommit(false);
+            try {
+                // 1. SELECT en vista auditoria permitido
+                try (Statement st = appConn.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM auditoria")) {
+                    assertTrue(rs.next());
+                }
+
+                // 2. INSERT en expediente permitido
+                long idExpediente;
+                try (PreparedStatement ps = appConn.prepareStatement(
+                        "INSERT INTO expediente (numero_expediente, anio, codigo_distrito_judicial, tipo_organo, especialidad, numero_juzgado) " +
+                                "VALUES ('00300-2026-0-0501-JR-PE-01', 2026, 'AYAC', 'JR', 'PE', '01') RETURNING id_expediente")) {
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idExpediente = rs.getLong(1);
+                }
+
+                // 3. UPDATE en expediente permitido
+                try (PreparedStatement ps = appConn.prepareStatement(
+                        "UPDATE expediente SET estado = 'EN_TRAMITE' WHERE id_expediente = ?")) {
+                    ps.setLong(1, idExpediente);
+                    assertEquals(1, ps.executeUpdate());
+                }
+
+                // 4. DELETE en expediente DENEGADO por permisos SQL (42501)
+                Savepoint sp1 = appConn.setSavepoint();
+                SQLException exDelExp = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = appConn.prepareStatement(
+                            "DELETE FROM expediente WHERE id_expediente = ?")) {
+                        ps.setLong(1, idExpediente);
+                        ps.executeUpdate();
+                    }
+                });
+                appConn.rollback(sp1);
+                assertEquals("42501", exDelExp.getSQLState(), "DELETE en expediente debe arrojar 42501 (insufficient_privilege)");
+
+                // 5. UPDATE en historial_deposito DENEGADO por permisos SQL (42501)
+                Savepoint sp2 = appConn.setSavepoint();
+                SQLException exUpdHist = assertThrows(SQLException.class, () -> {
+                    try (Statement st = appConn.createStatement()) {
+                        st.executeUpdate("UPDATE historial_deposito SET estado_nuevo = 'X' WHERE id_historial = 1");
+                    }
+                });
+                appConn.rollback(sp2);
+                assertEquals("42501", exUpdHist.getSQLState(), "UPDATE en historial_deposito debe arrojar 42501");
+
+                // 6. UPDATE en columna no autorizada de deposito_version DENEGADO por permisos SQL (42501)
+                Savepoint sp3 = appConn.setSavepoint();
+                SQLException exUpdVersion = assertThrows(SQLException.class, () -> {
+                    try (Statement st = appConn.createStatement()) {
+                        st.executeUpdate("UPDATE deposito_version SET monto = 999.00 WHERE id_version = 1");
+                    }
+                });
+                appConn.rollback(sp3);
+                assertEquals("42501", exUpdVersion.getSQLState(), "UPDATE en columna sustantiva debe arrojar 42501");
+
+                // 7. CREATE TABLE DENEGADO por permisos SQL (42501)
+                Savepoint sp4 = appConn.setSavepoint();
+                SQLException exCreate = assertThrows(SQLException.class, () -> {
+                    try (Statement st = appConn.createStatement()) {
+                        st.execute("CREATE TABLE tabla_no_autorizada (id INT)");
+                    }
+                });
+                appConn.rollback(sp4);
+                assertEquals("42501", exCreate.getSQLState(), "CREATE TABLE debe arrojar 42501");
+
+                // 8. DROP TABLE DENEGADO por permisos SQL (42501)
+                Savepoint sp5 = appConn.setSavepoint();
+                SQLException exDrop = assertThrows(SQLException.class, () -> {
+                    try (Statement st = appConn.createStatement()) {
+                        st.execute("DROP TABLE expediente");
+                    }
+                });
+                appConn.rollback(sp5);
+                assertEquals("42501", exDrop.getSQLState(), "DROP TABLE debe arrojar 42501");
+
+            } finally {
+                appConn.rollback();
+            }
+        }
+    }
+}

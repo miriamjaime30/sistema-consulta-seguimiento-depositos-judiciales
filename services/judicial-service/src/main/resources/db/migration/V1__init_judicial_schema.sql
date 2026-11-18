@@ -226,13 +226,15 @@ CREATE TABLE IF NOT EXISTS outbox_event (
         ),
     CONSTRAINT chk_outbox_publicado_coherencia 
         CHECK (
-            estado_publicacion <> 'PUBLICADO' OR (
+            (estado_publicacion = 'PUBLICADO' AND
                 token_lease IS NULL AND
                 reservado_por IS NULL AND
                 bloqueado_hasta IS NULL AND
                 proximo_intento_en IS NULL AND
-                publicado_en IS NOT NULL
-            )
+                publicado_en IS NOT NULL)
+            OR
+            (estado_publicacion <> 'PUBLICADO' AND
+                publicado_en IS NULL)
         ),
     CONSTRAINT chk_outbox_fallido_coherencia 
         CHECK (
@@ -291,20 +293,20 @@ BEGIN
         RAISE EXCEPTION 'Violación de inmutabilidad: Prohibida la eliminación física de registros en deposito_version (R1-R11).'
             USING ERRCODE = '23514';
     ELSIF TG_OP = 'UPDATE' THEN
-        IF NEW.id_version <> OLD.id_version OR
-           NEW.id_deposito <> OLD.id_deposito OR
-           NEW.numero_deposito <> OLD.numero_deposito OR
-           NEW.organo_jurisdiccional <> OLD.organo_jurisdiccional OR
-           NEW.secretario <> OLD.secretario OR
-           NEW.demandante <> OLD.demandante OR
-           NEW.demandado <> OLD.demandado OR
-           NEW.depositante <> OLD.depositante OR
-           NEW.moneda <> OLD.moneda OR
-           NEW.monto <> OLD.monto OR
+        IF NEW.id_version IS DISTINCT FROM OLD.id_version OR
+           NEW.id_deposito IS DISTINCT FROM OLD.id_deposito OR
+           NEW.numero_deposito IS DISTINCT FROM OLD.numero_deposito OR
+           NEW.organo_jurisdiccional IS DISTINCT FROM OLD.organo_jurisdiccional OR
+           NEW.secretario IS DISTINCT FROM OLD.secretario OR
+           NEW.demandante IS DISTINCT FROM OLD.demandante OR
+           NEW.demandado IS DISTINCT FROM OLD.demandado OR
+           NEW.depositante IS DISTINCT FROM OLD.depositante OR
+           NEW.moneda IS DISTINCT FROM OLD.moneda OR
+           NEW.monto IS DISTINCT FROM OLD.monto OR
            NEW.motivo_deposito IS DISTINCT FROM OLD.motivo_deposito OR
            NEW.proveido_archivo_uuid IS DISTINCT FROM OLD.proveido_archivo_uuid OR
            NEW.proveido_hash_sha256 IS DISTINCT FROM OLD.proveido_hash_sha256 OR
-           NEW.creado_en <> OLD.creado_en THEN
+           NEW.creado_en IS DISTINCT FROM OLD.creado_en THEN
             RAISE EXCEPTION 'Violación de inmutabilidad: En deposito_version únicamente se permite actualizar la columna es_vigente (R1-R11).'
                 USING ERRCODE = '23514';
         END IF;
