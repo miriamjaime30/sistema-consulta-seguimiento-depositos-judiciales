@@ -33,4 +33,23 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
             "LEFT JOIN FETCH rp.permiso p " +
             "WHERE u.username = :identifier OR u.correo = :identifier")
     Optional<Usuario> findByIdentifierWithRolesAndPermissions(@Param("identifier") String identifier);
+
+    /**
+     * Recupera un usuario junto con sus roles y permisos en una única consulta (sin problema N+1),
+     * comparando de manera insensible a mayúsculas contra {@code username} o {@code correo} (TASK-ID-11).
+     * <p>
+     * Nota de unicidad: Las restricciones {@code UNIQUE} actuales del esquema V1 son sensibles a
+     * mayúsculas; {@code TASK-ID-15} deberá garantizar unicidad normalizada en minúsculas al crear
+     * o actualizar usuarios, así como validar el formato del {@code username} para impedir colisiones.
+     *
+     * @param identifier identificador normalizado en minúsculas ({@code trim().toLowerCase(Locale.ROOT)})
+     * @return {@link Optional} con la entidad {@link Usuario} y su grafo RBAC hidratado
+     */
+    @Query("SELECT DISTINCT u FROM Usuario u " +
+            "LEFT JOIN FETCH u.usuarioRoles ur " +
+            "LEFT JOIN FETCH ur.rol r " +
+            "LEFT JOIN FETCH r.rolPermisos rp " +
+            "LEFT JOIN FETCH rp.permiso p " +
+            "WHERE LOWER(u.username) = :identifier OR LOWER(u.correo) = :identifier")
+    Optional<Usuario> findByNormalizedIdentifierWithRolesAndPermissions(@Param("identifier") String identifier);
 }

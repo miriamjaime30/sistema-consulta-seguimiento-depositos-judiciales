@@ -81,6 +81,17 @@ public class BruteForceProtectionServiceImpl implements BruteForceProtectionServ
     static final DefaultRedisScript<Long> RECORD_ATTEMPT_SCRIPT =
             new DefaultRedisScript<>(RECORD_ATTEMPT_LUA, Long.class);
 
+    static final String CHECK_AND_RESET_LUA = """
+            if redis.call('EXISTS', KEYS[2]) == 1 then
+                return 0
+            end
+            redis.call('DEL', KEYS[1])
+            return 1
+            """;
+
+    static final DefaultRedisScript<Long> CHECK_AND_RESET_SCRIPT =
+            new DefaultRedisScript<>(CHECK_AND_RESET_LUA, Long.class);
+
     private final StringRedisTemplate redisTemplate;
     private final BruteForceProperties properties;
 
@@ -150,6 +161,30 @@ public class BruteForceProtectionServiceImpl implements BruteForceProtectionServ
             if (deleted == null) {
                 throw failClosedOnNullResult();
             }
+        } catch (DataAccessException | RedisException ex) {
+            throw handleRedisFailure(ex);
+        }
+    }
+
+    @Override
+    public boolean checkNotBlockedAndResetAttempts(String identifier) {
+        String normalizedId = normalizeIdentifier(identifier);
+        validateConfiguration();
+
+        String attemptsKey = ATTEMPTS_KEY_PREFIX + normalizedId;
+        String blockedKey = BLOCKED_KEY_PREFIX + normalizedId;
+
+        try {
+            Long result = redisTemplate.execute(
+                    CHECK_AND_RESET_SCRIPT,
+                    List.of(attemptsKey, blockedKey)
+            );
+
+            if (result == null || (result != 0L && result != 1L)) {
+                throw failClosedOnNullResult();
+            }
+
+            return result == 1L;
         } catch (DataAccessException | RedisException ex) {
             throw handleRedisFailure(ex);
         }

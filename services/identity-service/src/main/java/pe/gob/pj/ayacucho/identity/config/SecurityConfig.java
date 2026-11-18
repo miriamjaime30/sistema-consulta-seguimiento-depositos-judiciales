@@ -1,43 +1,99 @@
 package pe.gob.pj.ayacucho.identity.config;
 
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import pe.gob.pj.ayacucho.identity.security.JwtAccessDeniedHandler;
+import pe.gob.pj.ayacucho.identity.security.JwtAuthenticationEntryPoint;
+import pe.gob.pj.ayacucho.identity.security.JwtAuthenticationFilter;
+
+import java.util.Objects;
 
 /**
- * Configuración base de Spring Security para identity-service (RF-06, CA-06.1).
+ * Configuración central de Spring Security para identity-service (RF-01, RF-02, RF-03, RF-05, RF-06, CA-05.4, TASK-ID-12).
  *
- * <p>En el alcance acotado de TASK-ID-09:
+ * <p>Políticas y componentes configurados:
  * <ul>
- *   <li>Permite acceso anónimo exclusivamente a {@code GET /.well-known/jwks.json}.</li>
- *   <li>Establece política de sesiones STATELESS (sin cookies ni estado HTTP de sesión).</li>
- *   <li>Deshabilita CSRF por tratarse de una API REST sin estado basada en tokens.</li>
- *   <li>Mantiene protegidas todas las demás solicitudes mediante {@code authenticated()}.</li>
+ *   <li>Sesiones estrictamente sin estado ({@link SessionCreationPolicy#STATELESS}).</li>
+ *   <li>Deshabilitación de CSRF por arquitectura REST stateless basada en Bearer JWT.</li>
+ *   <li>Habilitación de autorización a nivel de método mediante {@link EnableMethodSecurity} (soporta {@code @PreAuthorize}).</li>
+ *   <li>Manejo centralizado de errores de autenticación y autorización con RFC 7807 (Problem Details):
+ *       <ul>
+ *         <li>{@link JwtAuthenticationEntryPoint}: Retorna HTTP 401 para peticiones no autenticadas o con tokens inválidos.</li>
+ *         <li>{@link JwtAccessDeniedHandler}: Retorna HTTP 403 para usuarios autenticados sin privilegios suficientes.</li>
+ *       </ul>
+ *   </li>
+ *   <li>Rutas públicas explícitas autorizadas por el SDD:
+ *       <ul>
+ *         <li>{@code GET /.well-known/jwks.json}: Claves públicas JWKS para verificación descentralizada (RF-06).</li>
+ *         <li>{@code POST /api/v1/auth/login}: Inicio de sesión (RF-01).</li>
+ *         <li>{@code POST /api/v1/auth/refresh}: Renovación con rotación de Refresh Token (RF-03).</li>
+ *         <li>{@code POST /api/v1/auth/logout}: Cierre de sesión y revocación (RF-02).</li>
+ *         <li>{@code /actuator/health}, {@code /actuator/prometheus}, {@code /actuator/info}: Observabilidad autorizada (H-ID12-02, DT-10, AC-02).</li>
+ *       </ul>
+ *   </li>
+ *   <li>Protección estricta de cualquier otra ruta ({@code anyRequest().authenticated()}).</li>
+ *   <li>Incorporación del filtro {@link JwtAuthenticationFilter} antes de {@link UsernamePasswordAuthenticationFilter}.</li>
+ *   <li>Desactivación del registro duplicado de {@link JwtAuthenticationFilter} en el contenedor de servlets
+ *       mediante {@link FilterRegistrationBean#setEnabled(false)}.</li>
  * </ul>
- *
- * <p><strong>Nota de alcance:</strong> Esta configuración es mínima y está preparada
- * para ser ampliada en TASK-ID-12, donde se incorporarán el {@code JwtAuthenticationFilter},
- * los endpoints de autenticación pública ({@code /api/v1/auth/**}), Actuator y las reglas RBAC.
  */
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
+
+    private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JwtAuthenticationEntryPoint authenticationEntryPoint;
+    private final JwtAccessDeniedHandler accessDeniedHandler;
+
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            JwtAuthenticationEntryPoint authenticationEntryPoint,
+            JwtAccessDeniedHandler accessDeniedHandler) {
+        this.jwtAuthenticationFilter = Objects.requireNonNull(jwtAuthenticationFilter, "jwtAuthenticationFilter no puede ser nulo");
+        this.authenticationEntryPoint = Objects.requireNonNull(authenticationEntryPoint, "authenticationEntryPoint no puede ser nulo");
+        this.accessDeniedHandler = Objects.requireNonNull(accessDeniedHandler, "accessDeniedHandler no puede ser nulo");
+    }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(exceptions -> exceptions
+                .authenticationEntryPoint(authenticationEntryPoint)
+                .accessDeniedHandler(accessDeniedHandler)
+            )
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
+                .requestMatchers(HttpMethod.POST,
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/refresh",
+                        "/api/v1/auth/logout").permitAll()
+                .requestMatchers(
+                        "/actuator/health",
+                        "/actuator/prometheus",
+                        "/actuator/info").permitAll()
                 .anyRequest().authenticated()
-            );
+            )
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(JwtAuthenticationFilter filter) {
+        FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 }

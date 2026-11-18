@@ -416,6 +416,141 @@ class BruteForceProtectionServiceTest {
     }
 
     // =========================================================================
+    // 2B. Operación atómica checkNotBlockedAndResetAttempts (TASK-ID-11-R1, H-ID11-01)
+    // =========================================================================
+
+    @Nested
+    @DisplayName("2B. Operación Lua atómica checkNotBlockedAndResetAttempts (H-ID11-01)")
+    class CheckNotBlockedAndResetAttemptsTests {
+
+        @Test
+        @DisplayName("Define CHECK_AND_RESET_SCRIPT con verificación EXISTS de bloqueo y DEL exclusivo del contador")
+        void definesAtomicCheckAndResetLuaScript() {
+            DefaultRedisScript<Long> script = BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT;
+
+            assertThat(script).isNotNull();
+            assertThat(script.getResultType()).isEqualTo(Long.class);
+            assertThat(script.getSha1()).isNotBlank();
+            assertThat(script.getScriptAsString())
+                    .contains("if redis.call('EXISTS', KEYS[2]) == 1 then")
+                    .contains("return 0")
+                    .contains("redis.call('DEL', KEYS[1])")
+                    .contains("return 1")
+                    .doesNotContain("redis.call('DEL', KEYS[2])")
+                    .doesNotContain("EXPIRE");
+        }
+
+        @Test
+        @DisplayName("Cuando no existe bloqueo (1L), invoca el script Lua con las claves normalizadas y retorna true")
+        void returnsTrueWhenNotBlockedAndResetsAttemptsKey() {
+            when(redisTemplate.execute(
+                    eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT),
+                    eq(List.of("auth:attempts:mvalenzuela", "auth:blocked:mvalenzuela"))
+            )).thenReturn(1L);
+
+            boolean resetOk = service.checkNotBlockedAndResetAttempts("  MValenzuela  ");
+
+            assertThat(resetOk).isTrue();
+            verify(redisTemplate).execute(
+                    eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT),
+                    eq(List.of("auth:attempts:mvalenzuela", "auth:blocked:mvalenzuela"))
+            );
+            verify(redisTemplate, never()).delete(anyString());
+        }
+
+        @Test
+        @DisplayName("Cuando existe bloqueo (0L), retorna false sin eliminar ninguna clave")
+        void returnsFalseWhenBlockedWithoutDeletingAnyKey() {
+            when(redisTemplate.execute(
+                    eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT),
+                    eq(List.of("auth:attempts:mvalenzuela", "auth:blocked:mvalenzuela"))
+            )).thenReturn(0L);
+
+            boolean resetOk = service.checkNotBlockedAndResetAttempts("mvalenzuela");
+
+            assertThat(resetOk).isFalse();
+            verify(redisTemplate, never()).delete(anyString());
+        }
+
+        @Test
+        @DisplayName("Simulación en memoria del script: con bloqueo activo conserva intentos y bloqueo; sin bloqueo borra solo intentos")
+        @SuppressWarnings("unchecked")
+        void contractSimulationPreservesLockAndDeletesOnlyAttemptsWhenUnblocked() {
+            Map<String, Long> store = new HashMap<>();
+            Map<String, Long> ttlSeconds = new HashMap<>();
+
+            when(redisTemplate.execute(eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT), anyList()))
+                    .thenAnswer(inv -> {
+                        List<String> keys = inv.getArgument(1);
+                        String attemptsKey = keys.get(0);
+                        String blockedKey = keys.get(1);
+                        if (store.containsKey(blockedKey)) {
+                            return 0L;
+                        }
+                        store.remove(attemptsKey);
+                        ttlSeconds.remove(attemptsKey);
+                        return 1L;
+                    });
+
+            // Caso 1: existe bloqueo activo y una clave de intentos residual -> no borra ninguna ni altera TTL
+            store.put("auth:attempts:user1", 3L);
+            store.put("auth:blocked:user1", 1L);
+            ttlSeconds.put("auth:blocked:user1", 1200L);
+
+            assertThat(service.checkNotBlockedAndResetAttempts("user1")).isFalse();
+            assertThat(store).containsEntry("auth:attempts:user1", 3L);
+            assertThat(store).containsEntry("auth:blocked:user1", 1L);
+            assertThat(ttlSeconds).containsEntry("auth:blocked:user1", 1200L);
+
+            // Caso 2: no existe bloqueo en user2, mientras user1 sigue bloqueado -> borra solo intentos de user2
+            store.put("auth:attempts:user2", 4L);
+            assertThat(service.checkNotBlockedAndResetAttempts("user2")).isTrue();
+            assertThat(store).doesNotContainKey("auth:attempts:user2");
+            assertThat(store).containsEntry("auth:blocked:user1", 1L);
+        }
+
+        @Test
+        @DisplayName("Redis indisponible en checkNotBlockedAndResetAttempts lanza DistributedProtectionUnavailableException sanitizada")
+        void failsClosedWhenRedisIsUnavailableDuringAtomicReset() {
+            when(redisTemplate.execute(eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT), anyList()))
+                    .thenThrow(new RedisConnectionFailureException("Connection lost key=auth:blocked:secreto"));
+
+            assertThatThrownBy(() -> service.checkNotBlockedAndResetAttempts("secreto"))
+                    .isInstanceOf(DistributedProtectionUnavailableException.class)
+                    .hasMessageNotContaining("secreto")
+                    .hasNoCause();
+        }
+
+        @ParameterizedTest
+        @ValueSource(longs = {-1L, 2L, 99L})
+        @DisplayName("Resultados nulos o fuera de {0, 1} disparan política Fail-Closed")
+        void failsClosedOnNullOrUnexpectedNumericResults(long invalidCode) {
+            when(redisTemplate.execute(eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT), anyList()))
+                    .thenReturn(invalidCode);
+
+            assertThatThrownBy(() -> service.checkNotBlockedAndResetAttempts("mvalenzuela"))
+                    .isInstanceOf(DistributedProtectionUnavailableException.class);
+
+            when(redisTemplate.execute(eq(BruteForceProtectionServiceImpl.CHECK_AND_RESET_SCRIPT), anyList()))
+                    .thenReturn(null);
+
+            assertThatThrownBy(() -> service.checkNotBlockedAndResetAttempts("mvalenzuela"))
+                    .isInstanceOf(DistributedProtectionUnavailableException.class);
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"  ", "\t"})
+        @DisplayName("Rechaza identificadores vacíos o nulos con IllegalArgumentException antes de tocar Redis")
+        void rejectsBlankIdentifierInCheckAndReset(String badId) {
+            assertThatThrownBy(() -> service.checkNotBlockedAndResetAttempts(badId))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .isNotInstanceOf(DistributedProtectionUnavailableException.class);
+            verifyNoInteractions(redisTemplate);
+        }
+    }
+
+    // =========================================================================
     // 3. Política Fail-Closed acotada y preservación de errores de programación
     // =========================================================================
 

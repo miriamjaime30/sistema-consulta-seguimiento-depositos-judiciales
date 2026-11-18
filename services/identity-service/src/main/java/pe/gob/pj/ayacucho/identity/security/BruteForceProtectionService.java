@@ -52,4 +52,27 @@ public interface BruteForceProtectionService {
      * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
      */
     void resetAttempts(String identifier);
+
+    /**
+     * Comprueba de manera atómica mediante un script Lua en Redis que el identificador no posea
+     * un bloqueo activo ({@code auth:blocked:{id}}) y, únicamente cuando no está bloqueado,
+     * elimina exclusivamente la clave del contador de intentos ({@code auth:attempts:{id}})
+     * (TASK-ID-11-R1, H-ID11-01).
+     * <p>
+     * Si {@code auth:blocked:{id}} existe, no elimina ninguna clave ni altera su TTL y retorna
+     * {@code false}. Si no existe bloqueo, elimina únicamente {@code auth:attempts:{id}} y retorna
+     * {@code true}.
+     * <p>
+     * <strong>Límite de la garantía:</strong> esta operación hace atómicos únicamente la
+     * comprobación de bloqueo y el reinicio de intentos dentro de Redis; no constituye una
+     * transacción distribuida atómica junto con la posterior emisión y persistencia de tokens
+     * en PostgreSQL.
+     *
+     * @param identifier identificador de inicio de sesión ({@code username} o {@code correo})
+     * @return {@code true} si no existía bloqueo activo y se restableció el contador de intentos;
+     *         {@code false} si el identificador se encuentra bloqueado
+     * @throws IllegalArgumentException                        si el identificador es nulo o vacío
+     * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
+     */
+    boolean checkNotBlockedAndResetAttempts(String identifier);
 }

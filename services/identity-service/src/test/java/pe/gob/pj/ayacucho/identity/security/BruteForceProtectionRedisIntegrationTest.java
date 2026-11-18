@@ -58,7 +58,9 @@ class BruteForceProtectionRedisIntegrationTest {
     @BeforeEach
     void setUp() {
         if (connectionFactory != null) {
-            connectionFactory.getConnection().serverCommands().flushDb();
+            try (var connection = connectionFactory.getConnection()) {
+                connection.serverCommands().flushDb();
+            }
         }
         BruteForceProperties props = new BruteForceProperties(); // max=5, window=15m (900s), lock=30m (1800s)
         service = new BruteForceProtectionServiceImpl(redisTemplate, props);
@@ -127,5 +129,31 @@ class BruteForceProtectionRedisIntegrationTest {
         assertThat(service.recordFailedAttempt(user)).isFalse();
         assertThat(redisTemplate.opsForValue().get(attemptsKey)).isEqualTo("3");
         assertThat(redisTemplate.getExpire(attemptsKey)).isNotNull().isBetween(1L, 900L);
+    }
+
+    @Test
+    @DisplayName("checkNotBlockedAndResetAttempts en Redis real: elimina intentos cuando no hay bloqueo y respeta bloqueo activo sin borrar nada (H-ID11-01)")
+    void checkNotBlockedAndResetAttemptsExecutesAtomicallyInRealRedis() {
+        String user = "operador@example.test";
+        String attemptsKey = "auth:attempts:operador@example.test";
+        String blockedKey = "auth:blocked:operador@example.test";
+
+        // 1. Con intentos previos y sin bloqueo -> elimina attemptsKey y retorna true
+        assertThat(service.recordFailedAttempt(user)).isFalse();
+        assertThat(service.recordFailedAttempt(user)).isFalse();
+        assertThat(redisTemplate.hasKey(attemptsKey)).isTrue();
+
+        assertThat(service.checkNotBlockedAndResetAttempts(user)).isTrue();
+        assertThat(redisTemplate.hasKey(attemptsKey)).isFalse();
+        assertThat(redisTemplate.hasKey(blockedKey)).isFalse();
+
+        // 2. Con bloqueo activo (TTL corto 150s) y una clave de intentos simulada -> retorna false, no borra ninguna ni extiende TTL
+        redisTemplate.opsForValue().set(blockedKey, "1", Duration.ofSeconds(150));
+        redisTemplate.opsForValue().set(attemptsKey, "2", Duration.ofSeconds(300));
+
+        assertThat(service.checkNotBlockedAndResetAttempts(user)).isFalse();
+        assertThat(redisTemplate.hasKey(blockedKey)).isTrue();
+        assertThat(redisTemplate.opsForValue().get(attemptsKey)).isEqualTo("2");
+        assertThat(redisTemplate.getExpire(blockedKey)).isNotNull().isBetween(1L, 150L);
     }
 }

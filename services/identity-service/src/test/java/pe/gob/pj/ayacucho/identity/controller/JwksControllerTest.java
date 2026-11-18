@@ -18,7 +18,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import pe.gob.pj.ayacucho.identity.config.SecurityConfig;
+import pe.gob.pj.ayacucho.identity.security.JwtAccessDeniedHandler;
+import pe.gob.pj.ayacucho.identity.security.JwtAuthenticationEntryPoint;
+import pe.gob.pj.ayacucho.identity.security.JwtAuthenticationFilter;
 import pe.gob.pj.ayacucho.identity.security.RsaKeyProvider;
+import pe.gob.pj.ayacucho.identity.security.TokenService;
 
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -63,7 +67,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * </ul>
  */
 @WebMvcTest(controllers = JwksController.class)
-@Import(SecurityConfig.class)
+@Import({
+        SecurityConfig.class,
+        JwtAuthenticationFilter.class,
+        JwtAuthenticationEntryPoint.class,
+        JwtAccessDeniedHandler.class
+})
 @DisplayName("Pruebas de JwksController y Acceso Público JWKS")
 class JwksControllerTest {
 
@@ -78,6 +87,9 @@ class JwksControllerTest {
 
     @MockBean
     private RsaKeyProvider rsaKeyProvider;
+
+    @MockBean
+    private TokenService tokenService;
 
     @BeforeAll
     static void setUpKeys() throws Exception {
@@ -116,10 +128,12 @@ class JwksControllerTest {
         }
 
         @Test
-        @DisplayName("Filtros de seguridad permanecen activos: rutas protegidas rechazan acceso anónimo")
+        @DisplayName("Filtros de seguridad permanecen activos: rutas protegidas rechazan acceso anónimo con HTTP 401 (RFC 7807)")
         void rutasProtegidasRechazanAccesoAnonimo() throws Exception {
             mockMvc.perform(get("/api/v1/usuarios"))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status", is(401)))
+                    .andExpect(jsonPath("$.title", is("No autenticado")));
         }
 
         @Test
