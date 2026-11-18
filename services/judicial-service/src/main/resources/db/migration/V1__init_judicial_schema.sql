@@ -285,7 +285,7 @@ CREATE OR REPLACE VIEW auditoria AS
 -- TRIGGERS DE INMUTABILIDAD Y PROTECCIÓN DE DATOS POSTGRESQL 16 (R1-R11)
 -- =============================================================================
 
--- 1. Inmutabilidad sustantiva en deposito_version (solo es_vigente puede cambiar)
+-- 1. Inmutabilidad sustantiva en deposito_version (solo es_vigente puede cambiar de TRUE a FALSE)
 CREATE OR REPLACE FUNCTION fn_prevent_deposito_version_tampering()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -293,6 +293,7 @@ BEGIN
         RAISE EXCEPTION 'Violación de inmutabilidad: Prohibida la eliminación física de registros en deposito_version (R1-R11).'
             USING ERRCODE = '23514';
     ELSIF TG_OP = 'UPDATE' THEN
+        -- Verificar que los 14 campos sustantivos permanezcan estrictamente intactos
         IF NEW.id_version IS DISTINCT FROM OLD.id_version OR
            NEW.id_deposito IS DISTINCT FROM OLD.id_deposito OR
            NEW.numero_deposito IS DISTINCT FROM OLD.numero_deposito OR
@@ -308,6 +309,12 @@ BEGIN
            NEW.proveido_hash_sha256 IS DISTINCT FROM OLD.proveido_hash_sha256 OR
            NEW.creado_en IS DISTINCT FROM OLD.creado_en THEN
             RAISE EXCEPTION 'Violación de inmutabilidad: En deposito_version únicamente se permite actualizar la columna es_vigente (R1-R11).'
+                USING ERRCODE = '23514';
+        END IF;
+
+        -- Transición unidireccional estricta de es_vigente: exclusivamente TRUE -> FALSE
+        IF NOT (OLD.es_vigente = TRUE AND NEW.es_vigente = FALSE) THEN
+            RAISE EXCEPTION 'Violación de inmutabilidad: La columna es_vigente solo admite la transición unidireccional de TRUE a FALSE (versión histórica inmutable).'
                 USING ERRCODE = '23514';
         END IF;
     END IF;

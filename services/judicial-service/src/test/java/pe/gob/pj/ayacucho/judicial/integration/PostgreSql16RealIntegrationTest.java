@@ -208,39 +208,77 @@ public class PostgreSql16RealIntegrationTest {
                     idVersion = rs.getLong(1);
                 }
 
-                // 1. UPDATE es_vigente = FALSE (PERMITIDO)
+                // 1. UPDATE es_vigente = FALSE (TRUE -> FALSE: PERMITIDO)
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE deposito_version SET es_vigente = FALSE WHERE id_version = ?")) {
                     ps.setLong(1, idVersion);
                     int updated = ps.executeUpdate();
-                    assertEquals(1, updated, "El update de es_vigente debe permitirse");
+                    assertEquals(1, updated, "El update TRUE -> FALSE de es_vigente debe permitirse");
                 }
 
-                // 2. UPDATE monto (RECHAZADO)
+                // 2. UPDATE es_vigente = TRUE (FALSE -> TRUE: RECHAZADO)
+                Savepoint spFalseToTrue = conn.setSavepoint();
+                SQLException exFalseToTrue = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET es_vigente = TRUE WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                }, "Reactivar version historica FALSE -> TRUE debe ser rechazado");
+                conn.rollback(spFalseToTrue);
+                assertEquals("23514", exFalseToTrue.getSQLState(), "FALSE -> TRUE debe arrojar 23514");
+
+                // 3. UPDATE es_vigente = FALSE (FALSE -> FALSE: RECHAZADO)
+                Savepoint spFalseToFalse = conn.setSavepoint();
+                SQLException exFalseToFalse = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET es_vigente = FALSE WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion);
+                        ps.executeUpdate();
+                    }
+                }, "Actualizar version historica ya inactiva FALSE -> FALSE debe ser rechazado");
+                conn.rollback(spFalseToFalse);
+                assertEquals("23514", exFalseToFalse.getSQLState(), "FALSE -> FALSE debe arrojar 23514");
+
+                // Crear segunda version activa con campos no nulos para pruebas de modificacion y valor -> NULL
+                long idVersion2;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO deposito_version (id_deposito, numero_deposito, organo_jurisdiccional, secretario, " +
+                                "demandante, demandado, depositante, moneda, monto, motivo_deposito, proveido_hash_sha256, es_vigente) " +
+                                "VALUES (?, 'DEP-TEST-001', 'Juzgado Penal', 'Sec. Quispe', 'Pedro Demandante', " +
+                                "'Carlos Demandado', 'Juan Pérez', 'PEN', 1500.00, 'Motivo Preexistente', " +
+                                "'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', TRUE) RETURNING id_version")) {
+                    ps.setLong(1, idDeposito);
+                    ResultSet rs = ps.executeQuery();
+                    rs.next();
+                    idVersion2 = rs.getLong(1);
+                }
+
+                // 4. UPDATE monto sustantivo (RECHAZADO)
                 Savepoint sp1 = conn.setSavepoint();
                 SQLException exMonto = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "UPDATE deposito_version SET monto = 2000.00 WHERE id_version = ?")) {
-                        ps.setLong(1, idVersion);
+                        ps.setLong(1, idVersion2);
                         ps.executeUpdate();
                     }
                 }, "Modificar monto debe fallar");
                 conn.rollback(sp1);
                 assertEquals("23514", exMonto.getSQLState(), "Debe arrojar check_violation/trigger 23514");
 
-                // 3. UPDATE moneda (RECHAZADO)
+                // 5. UPDATE moneda sustantiva (RECHAZADO)
                 Savepoint sp2 = conn.setSavepoint();
                 SQLException exMoneda = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "UPDATE deposito_version SET moneda = 'USD' WHERE id_version = ?")) {
-                        ps.setLong(1, idVersion);
+                        ps.setLong(1, idVersion2);
                         ps.executeUpdate();
                     }
                 });
                 conn.rollback(sp2);
                 assertEquals("23514", exMoneda.getSQLState());
 
-                // 4. UPDATE de NULL a Valor en columna opcional motivo_deposito (RECHAZADO)
+                // 6. UPDATE de NULL a Valor en columna opcional motivo_deposito (RECHAZADO)
                 Savepoint sp3 = conn.setSavepoint();
                 SQLException exNullToVal = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -252,7 +290,19 @@ public class PostgreSql16RealIntegrationTest {
                 conn.rollback(sp3);
                 assertEquals("23514", exNullToVal.getSQLState());
 
-                // 5. UPDATE de NULL a Valor en proveido_archivo_uuid (RECHAZADO)
+                // 7. UPDATE de Valor a NULL en columna opcional motivo_deposito (RECHAZADO)
+                Savepoint spValToNull = conn.setSavepoint();
+                SQLException exValToNull = assertThrows(SQLException.class, () -> {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE deposito_version SET motivo_deposito = NULL WHERE id_version = ?")) {
+                        ps.setLong(1, idVersion2);
+                        ps.executeUpdate();
+                    }
+                }, "Modificar de valor a NULL debe ser rechazado por IS DISTINCT FROM");
+                conn.rollback(spValToNull);
+                assertEquals("23514", exValToNull.getSQLState());
+
+                // 8. UPDATE de NULL a Valor en proveido_archivo_uuid (RECHAZADO)
                 Savepoint sp4 = conn.setSavepoint();
                 SQLException exUuidNull = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -265,12 +315,12 @@ public class PostgreSql16RealIntegrationTest {
                 conn.rollback(sp4);
                 assertEquals("23514", exUuidNull.getSQLState());
 
-                // 6. DELETE en deposito_version (RECHAZADO)
+                // 9. DELETE en deposito_version (RECHAZADO)
                 Savepoint sp5 = conn.setSavepoint();
                 SQLException exDelete = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "DELETE FROM deposito_version WHERE id_version = ?")) {
-                        ps.setLong(1, idVersion);
+                        ps.setLong(1, idVersion2);
                         ps.executeUpdate();
                     }
                 });
