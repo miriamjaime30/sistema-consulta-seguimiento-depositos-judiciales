@@ -322,34 +322,51 @@ class RsaKeyProviderTest {
         }
 
         @Test
-        @DisplayName("La clave anterior se conserva a los 19 min y expira a los 21 min (período de 20 min)")
+        @DisplayName("La clave anterior se conserva a los 19 min, a los 20 min exactos y expira a los 20 min y 1 ms")
         void previousKeyExpiresAfter20MinutesGracePeriod() throws Exception {
             RsaKeyProperties props = new RsaKeyProperties();
             props.setKeyId("key-v1");
             props.setGracePeriodMinutes(20);
             MockEnvironment env = new MockEnvironment();
-            MutableClock clock = new MutableClock(Instant.parse("2026-03-01T10:00:00Z"), ZoneOffset.UTC);
+            MutableClock clock = new MutableClock(Instant.parse("2026-03-01T10:00:00.000Z"), ZoneOffset.UTC);
 
             RsaKeyProvider provider = new RsaKeyProvider(props, env, clock);
 
-            // Rotación a T = 10:00
+            // 1. Inmediatamente después de la rotación: activa (key-v2) y retirada (key-v1) publicadas
             provider.rotateKey("key-v2");
             assertThat(provider.getPublicJwkSet().getKeys()).hasSize(2);
+            assertThat(provider.getPublicJwkSet().getKeys().stream().map(JWK::getKeyID).toList())
+                    .containsExactly("key-v2", "key-v1");
 
-            // Avanza 19 minutos (T = 10:19) -> Ambas claves deben continuar publicadas
+            // 2. A los 19 minutos (T = 10:19:00.000Z): ambas siguen publicadas
             clock.advance(Duration.ofMinutes(19));
             assertThat(provider.getPublicJwkSet().getKeys()).hasSize(2);
             assertThat(provider.getPublicJwkSet().getKeys().stream().map(JWK::getKeyID).toList())
                     .containsExactly("key-v2", "key-v1");
 
-            // Avanza 2 minutos adicionales (T = 10:21) -> key-v1 superó los 20 min, ya no debe publicarse
-            clock.advance(Duration.ofMinutes(2));
+            // 3. A los 20 minutos exactos (T = 10:20:00.000Z): ambas siguen publicadas (límite inclusivo)
+            clock.advance(Duration.ofMinutes(1));
+            assertThat(provider.getPublicJwkSet().getKeys()).hasSize(2);
+            assertThat(provider.getPublicJwkSet().getKeys().stream().map(JWK::getKeyID).toList())
+                    .containsExactly("key-v2", "key-v1");
+
+            // 4. A los 20 minutos y 1 ms (T = 10:20:00.001Z): la retirada deja de publicarse
+            clock.advance(Duration.ofMillis(1));
             assertThat(provider.getPublicJwkSet().getKeys()).hasSize(1);
             assertThat(provider.getPublicJwkSet().getKeys().get(0).getKeyID()).isEqualTo("key-v2");
 
-            // Purga explícita de memoria
+            // 5. Después de ejecutar purgeExpiredRetiredKeys(), la lista de retiradas vencidas queda vacía
             provider.purgeExpiredRetiredKeys();
             assertThat(provider.getRetiredKeyEntries()).isEmpty();
+
+            // 6. La clave activa continúa publicada
+            assertThat(provider.getActiveKeyId()).isEqualTo("key-v2");
+            assertThat(provider.getPublicJwkSet().getKeys().get(0).getKeyID()).isEqualTo("key-v2");
+
+            // 7. Ninguna JWK publicada contiene material privado
+            for (JWK jwk : provider.getPublicJwkSet().getKeys()) {
+                assertThat(jwk.isPrivate()).isFalse();
+            }
         }
 
         @Test
@@ -571,7 +588,15 @@ class RsaKeyProviderTest {
                         assertThat(pub).isNotNull();
                         assertThat(priv).isNotNull();
                         assertThat(jwks.getKeys()).isNotEmpty();
-                        assertThat(jwks.getKeys().get(0).getKeyID()).isEqualTo(kid);
+
+                        List<String> jwkKids = jwks.getKeys().stream().map(JWK::getKeyID).toList();
+                        assertThat(jwkKids).contains(kid);
+                        assertThat(jwkKids).doesNotHaveDuplicates();
+
+                        for (JWK key : jwks.getKeys()) {
+                            assertThat(key.isPrivate()).isFalse();
+                        }
+
                         successfulReads.incrementAndGet();
                     }
                     return null;

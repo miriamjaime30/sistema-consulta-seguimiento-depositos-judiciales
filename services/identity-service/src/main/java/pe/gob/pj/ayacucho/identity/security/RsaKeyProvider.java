@@ -313,7 +313,7 @@ public class RsaKeyProvider {
             List<RetiredKeyEntry> updatedRetired = new ArrayList<>();
             updatedRetired.add(new RetiredKeyEntry(current.activeKey, now));
             for (RetiredKeyEntry entry : current.retiredKeys) {
-                if (entry.getRetiredAt().isAfter(cutoff)) {
+                if (!entry.getRetiredAt().isBefore(cutoff)) {
                     updatedRetired.add(entry);
                 }
             }
@@ -405,7 +405,7 @@ public class RsaKeyProvider {
         jwks.add(current.activeKey.toPublicJWK());
 
         for (RetiredKeyEntry entry : current.retiredKeys) {
-            if (entry.getRetiredAt().isAfter(cutoff)) {
+            if (!entry.getRetiredAt().isBefore(cutoff)) {
                 jwks.add(entry.getPublicJwk().toPublicJWK());
             }
         }
@@ -424,7 +424,7 @@ public class RsaKeyProvider {
             List<RetiredKeyEntry> filtered = new ArrayList<>();
             boolean changed = false;
             for (RetiredKeyEntry entry : current.retiredKeys) {
-                if (entry.getRetiredAt().isAfter(cutoff)) {
+                if (!entry.getRetiredAt().isBefore(cutoff)) {
                     filtered.add(entry);
                 } else {
                     changed = true;
