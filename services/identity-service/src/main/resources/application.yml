@@ -33,6 +33,11 @@ spring:
     serialization:
       write-dates-as-timestamps: false
 
+  # ── Redis (OBS-04) ───────────────────────────────────────────────
+  data:
+    redis:
+      timeout: 2000ms
+
 # ── Seguridad: Tokens y Protección (DT-06, DT-07, OBS-01, OBS-04) ─
 security:
   jwt:

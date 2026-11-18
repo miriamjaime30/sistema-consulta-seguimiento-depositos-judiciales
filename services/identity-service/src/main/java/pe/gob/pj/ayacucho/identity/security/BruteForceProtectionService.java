@@ -1,0 +1,55 @@
+package pe.gob.pj.ayacucho.identity.security;
+
+import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
+
+/**
+ * Contrato del servicio distribuido de protección contra ataques de fuerza bruta
+ * en la autenticación de usuarios internos (TASK-ID-10, OBS-04, RF-01).
+ * <p>
+ * Gestiona de forma centralizada y sin estado local los contadores temporales de
+ * intentos fallidos ({@code auth:attempts:{id}}) y las banderas de bloqueo temporal
+ * ({@code auth:blocked:{id}}) en Redis, aplicando política estricta <em>Fail-Closed</em>
+ * ante cualquier indisponibilidad del almacén distribuido (CA-01.3, CA-01.4).
+ *
+ * @see <a href="../../.kiro/specs/identity-service/design.md">Design §3.4</a>
+ */
+public interface BruteForceProtectionService {
+
+    /**
+     * Consulta si el identificador suministrado posee actualmente un bloqueo temporal vigente en Redis.
+     *
+     * @param identifier identificador de inicio de sesión ({@code username} o {@code correo})
+     * @return {@code true} si existe un bloqueo activo; {@code false} en caso contrario
+     * @throws IllegalArgumentException                        si el identificador es nulo o vacío
+     * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
+     */
+    boolean isBlocked(String identifier);
+
+    /**
+     * Registra un intento fallido de autenticación para el identificador suministrado.
+     * <p>
+     * Incrementa el contador temporal en Redis asegurando su ventana de expiración (TTL).
+     * Cuando el contador alcanza o supera el umbral configurado ({@code maxAttempts}),
+     * establece el bloqueo temporal con su respectivo TTL, elimina el contador de intentos
+     * y retorna {@code true}.
+     *
+     * @param identifier identificador de inicio de sesión ({@code username} o {@code correo})
+     * @return {@code true} si este intento alcanzó el umbral y activó el bloqueo temporal;
+     *         {@code false} si únicamente se incrementó el contador dentro de la ventana
+     * @throws IllegalArgumentException                        si el identificador es nulo o vacío
+     * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
+     */
+    boolean recordFailedAttempt(String identifier);
+
+    /**
+     * Reinicia el contador temporal de intentos fallidos tras una autenticación exitosa (CA-01.1).
+     * <p>
+     * Elimina exclusivamente la clave del contador de intentos ({@code auth:attempts:{id}}),
+     * sin eliminar jamás un bloqueo vigente ({@code auth:blocked:{id}}).
+     *
+     * @param identifier identificador de inicio de sesión ({@code username} o {@code correo})
+     * @throws IllegalArgumentException                        si el identificador es nulo o vacío
+     * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
+     */
+    void resetAttempts(String identifier);
+}
