@@ -1,0 +1,51 @@
+package pe.gob.pj.ayacucho.judicial.beneficiary.repository;
+
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface BeneficiarioExpedienteRepository extends JpaRepository<BeneficiarioExpediente, Long> {
+
+    Optional<BeneficiarioExpediente> findByBeneficiario_IdBeneficiarioAndExpediente_IdExpediente(
+        Long idBeneficiario, Long idExpediente
+    );
+
+    @Query("""
+        SELECT be FROM BeneficiarioExpediente be
+        WHERE be.expediente.idExpediente = :idExpediente
+          AND be.beneficiario.idBeneficiario = :idBeneficiario
+          AND be.estadoAsociacion = pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion.ACTIVO
+    """)
+    Optional<BeneficiarioExpediente> findAsociacionActiva(
+        @Param("idExpediente") Long idExpediente,
+        @Param("idBeneficiario") Long idBeneficiario
+    );
+
+    List<BeneficiarioExpediente> findByBeneficiario_IdBeneficiarioAndExpediente_IdExpedienteOrderByFechaInicioDesc(
+        Long idBeneficiario, Long idExpediente
+    );
+
+    @Query("""
+        SELECT be FROM BeneficiarioExpediente be
+        WHERE be.expediente.idExpediente = :idExpediente
+          AND be.beneficiario.idBeneficiario = :idBeneficiario
+          AND be.autorizado = true
+          AND be.estadoAsociacion = :estado
+          AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
+          AND (be.fechaInicio <= :ahora)
+    """)
+    Optional<BeneficiarioExpediente> findAsociacionVigenteParaConsulta(
+        @Param("idExpediente") Long idExpediente,
+        @Param("idBeneficiario") Long idBeneficiario,
+        @Param("estado") EstadoAsociacion estado,
+        @Param("ahora") Instant ahora
+    );
+}

@@ -1,0 +1,29 @@
+# ═══════════════════════════════════════════════════════════════════
+# Judicial Service — Configuración para Perfil de Test
+# ═══════════════════════════════════════════════════════════════════
+spring:
+  datasource:
+    url: jdbc:h2:mem:judicial_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+
+  flyway:
+    enabled: false
+
+security:
+  jwt:
+    issuer: "https://pj.ayacucho.gob.pe/identity"
+    jwks-uri: "http://localhost:8081/.well-known/jwks.json"
+
+logging:
+  level:
+    root: WARN
+    pe.gob.pj.ayacucho.judicial: DEBUG

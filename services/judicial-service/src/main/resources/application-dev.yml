@@ -1,0 +1,26 @@
+# ═══════════════════════════════════════════════════════════════════
+# Judicial Service — Perfil de Desarrollo (dev)
+# ═══════════════════════════════════════════════════════════════════
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/judicial_db
+    username: judicial_app
+    password: ${JUDICIAL_DB_PASSWORD:dev_judicial_pass}
+    driver-class-name: org.postgresql.Driver
+
+  flyway:
+    user: ${JUDICIAL_DB_ADMIN_USER:judicial_admin}
+    password: ${JUDICIAL_DB_ADMIN_PASSWORD:dev_admin_pass}
+
+  jpa:
+    show-sql: false
+
+security:
+  jwt:
+    jwks-uri: ${SECURITY_JWT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+logging:
+  level:
+    pe.gob.pj.ayacucho.judicial: DEBUG
+    org.springframework.security: DEBUG
+    org.hibernate.SQL: DEBUG
