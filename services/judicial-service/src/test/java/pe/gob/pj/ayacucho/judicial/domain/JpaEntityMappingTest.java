@@ -78,6 +78,8 @@ class JpaEntityMappingTest {
             .build();
         exp = expedienteRepo.save(exp);
         assertNotNull(exp.getIdExpediente());
+        assertEquals(0L, exp.getVersionControl(), "versionControl debe ser 0L tras persistencia inicial de Hibernate");
+        assertEquals(1L, exp.getVersionAgregado(), "versionAgregado debe ser 1L por defecto en nueva entidad");
 
         // 3a. BeneficiarioExpediente (asociación histórica previa concluida)
         BeneficiarioExpediente asocPrevia = BeneficiarioExpediente.builder()
@@ -206,5 +208,33 @@ class JpaEntityMappingTest {
         Optional<DepositoVersion> verRecuperada = versionRepo.findVersionVigente(dep.getIdDeposito());
         assertTrue(verRecuperada.isPresent());
         assertEquals("DEP-2024-000892", verRecuperada.get().getNumeroDeposito());
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-06-A: Debe persistir expediente con version_control=0, version_agregado=1 y verificar incremento de @Version")
+    void debeGestionarVersionControlYVersionAgregadoEnExpediente() {
+        Expediente exp = Expediente.builder()
+            .numeroExpediente("00999-2026-0-AYAC-JR-CI-01")
+            .anio(2026)
+            .codigoDistritoJudicial("AYAC")
+            .tipoOrgano("JR")
+            .especialidad("CI")
+            .numeroJuzgado("01")
+            .estado("EN_TRAMITE")
+            .materia("OBLIGACION DE DAR SUMA DE DINERO")
+            .build();
+
+        exp = expedienteRepo.saveAndFlush(exp);
+        assertNotNull(exp.getIdExpediente());
+        assertEquals(0L, exp.getVersionControl(), "versionControl debe nacer en 0 por @Version de JPA");
+        assertEquals(1L, exp.getVersionAgregado(), "versionAgregado debe nacer en 1 para nuevo agregado");
+
+        // Mutación sustantiva: cambio de estado e incremento de versión de agregado
+        exp.setEstado("EN_EJECUCION");
+        exp.incrementarVersionAgregado();
+        exp = expedienteRepo.saveAndFlush(exp);
+
+        assertEquals(1L, exp.getVersionControl(), "Hibernate debe incrementar automáticamente version_control a 1");
+        assertEquals(2L, exp.getVersionAgregado(), "versionAgregado debe ser 2L tras incremento de dominio");
     }
 }

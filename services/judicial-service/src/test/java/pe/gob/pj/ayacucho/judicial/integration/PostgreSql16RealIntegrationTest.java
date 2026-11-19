@@ -116,6 +116,15 @@ public class PostgreSql16RealIntegrationTest {
                 assertEquals("SQL", rs.getString("type"));
                 assertTrue(rs.getBoolean("success"));
             }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '5'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "Debe existir registro de versión 5 en flyway_schema_history");
+                assertEquals("alter expediente add versioning columns", rs.getString("description"));
+                assertEquals("SQL", rs.getString("type"));
+                assertTrue(rs.getBoolean("success"));
+            }
         } catch (SQLException e) {
             fail("Error al consultar flyway_schema_history: " + e.getMessage());
         }
@@ -236,6 +245,31 @@ public class PostgreSql16RealIntegrationTest {
                         "Debe cubrir (agregado_tipo, agregado_id, aggregate_version)");
                 assertTrue(def.contains("WHERE") && def.contains("event_version") && def.contains("2.0"),
                         "Debe tener predicado WHERE event_version = '2.0'");
+            }
+
+            // Verificar columnas de versionado en expediente (V5)
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    SELECT column_name, data_type, is_nullable, column_default
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'expediente'
+                      AND column_name = 'version_control'""")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "La columna version_control debe existir en expediente");
+                assertEquals("bigint", rs.getString("data_type"));
+                assertEquals("NO", rs.getString("is_nullable"));
+                assertEquals("0", rs.getString("column_default"));
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement("""
+                    SELECT column_name, data_type, is_nullable, column_default
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'expediente'
+                      AND column_name = 'version_agregado'""")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "La columna version_agregado debe existir en expediente");
+                assertEquals("bigint", rs.getString("data_type"));
+                assertEquals("NO", rs.getString("is_nullable"));
+                assertEquals("1", rs.getString("column_default"));
             }
         }
     }

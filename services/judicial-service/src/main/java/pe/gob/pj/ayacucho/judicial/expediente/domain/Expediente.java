@@ -10,6 +10,9 @@ import java.util.Objects;
  * Entidad JPA para la tabla 'expediente'.
  * Raíz agregada procesal para depósitos y vinculaciones de beneficiarios.
  * El código de distrito judicial es configurable (DT-01).
+ *
+ * <p>TASK-JUD-06-A: Incorpora version_control (@Version, BIGINT) para concurrencia optimista JPA
+ * y version_agregado (BIGINT) para versionado monotónico de negocio del agregado (Outbox V2).
  */
 @Entity
 @Table(name = "expediente")
@@ -51,6 +54,13 @@ public class Expediente {
     @Column(name = "secretario", length = 150)
     private String secretario;
 
+    @Version
+    @Column(name = "version_control", nullable = false)
+    private Long versionControl;
+
+    @Column(name = "version_agregado", nullable = false)
+    private Long versionAgregado;
+
     @Column(name = "creado_en", nullable = false, updatable = false)
     private Instant creadoEn;
 
@@ -76,6 +86,16 @@ public class Expediente {
         this.secretario = secretario;
         this.creadoEn = creadoEn;
         this.actualizadoEn = actualizadoEn;
+        this.versionAgregado = 1L;
+    }
+
+    public Expediente(Long idExpediente, String numeroExpediente, Integer anio, String codigoDistritoJudicial,
+                      String tipoOrgano, String especialidad, String numeroJuzgado, String estado,
+                      String materia, String juez, String secretario, Long versionControl, Long versionAgregado,
+                      Instant creadoEn, Instant actualizadoEn) {
+        this(idExpediente, numeroExpediente, anio, codigoDistritoJudicial, tipoOrgano, especialidad, numeroJuzgado, estado, materia, juez, secretario, creadoEn, actualizadoEn);
+        this.versionControl = versionControl;
+        this.versionAgregado = versionAgregado != null ? versionAgregado : 1L;
     }
 
     @PrePersist
@@ -88,6 +108,9 @@ public class Expediente {
         }
         if (this.estado == null) {
             this.estado = "EN_TRAMITE";
+        }
+        if (this.versionAgregado == null) {
+            this.versionAgregado = 1L;
         }
     }
 
@@ -118,6 +141,19 @@ public class Expediente {
     public void setJuez(String juez) { this.juez = juez; }
     public String getSecretario() { return secretario; }
     public void setSecretario(String secretario) { this.secretario = secretario; }
+
+    public Long getVersionControl() { return versionControl; }
+
+    public Long getVersionAgregado() { return versionAgregado; }
+
+    public void incrementarVersionAgregado() {
+        if (this.versionAgregado == null) {
+            this.versionAgregado = 1L;
+        } else {
+            this.versionAgregado++;
+        }
+    }
+
     public Instant getCreadoEn() { return creadoEn; }
     public void setCreadoEn(Instant creadoEn) { this.creadoEn = creadoEn; }
     public Instant getActualizadoEn() { return actualizadoEn; }
@@ -137,6 +173,7 @@ public class Expediente {
         private String materia;
         private String juez;
         private String secretario;
+        private Long versionAgregado;
         private Instant creadoEn;
         private Instant actualizadoEn;
 
@@ -151,11 +188,16 @@ public class Expediente {
         public Builder materia(String materia) { this.materia = materia; return this; }
         public Builder juez(String juez) { this.juez = juez; return this; }
         public Builder secretario(String secretario) { this.secretario = secretario; return this; }
+        public Builder versionAgregado(Long versionAgregado) { this.versionAgregado = versionAgregado; return this; }
         public Builder creadoEn(Instant creadoEn) { this.creadoEn = creadoEn; return this; }
         public Builder actualizadoEn(Instant actualizadoEn) { this.actualizadoEn = actualizadoEn; return this; }
 
         public Expediente build() {
-            return new Expediente(idExpediente, numeroExpediente, anio, codigoDistritoJudicial, tipoOrgano, especialidad, numeroJuzgado, estado, materia, juez, secretario, creadoEn, actualizadoEn);
+            Expediente exp = new Expediente(idExpediente, numeroExpediente, anio, codigoDistritoJudicial, tipoOrgano, especialidad, numeroJuzgado, estado, materia, juez, secretario, creadoEn, actualizadoEn);
+            if (this.versionAgregado != null) {
+                exp.versionAgregado = this.versionAgregado;
+            }
+            return exp;
         }
     }
 

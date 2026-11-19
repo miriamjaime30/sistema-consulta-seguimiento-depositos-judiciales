@@ -83,4 +83,63 @@ class ExpedienteDomainTest {
             () -> ExpedienteValidator.validarCoherencia(exp));
         assertTrue(ex.getMessage().contains("no coincide con el campo numeroJuzgado"));
     }
+
+    @Test
+    @DisplayName("TASK-JUD-06-A: Debe inicializar versionAgregado en 1 para una nueva instancia de negocio")
+    void debeInicializarVersionAgregadoEnUnoParaNuevaInstancia() {
+        Expediente exp = Expediente.builder()
+            .numeroExpediente("00045-2024-0-AYAC-JR-FA-03")
+            .anio(2024)
+            .codigoDistritoJudicial("AYAC")
+            .tipoOrgano("JR")
+            .especialidad("FA")
+            .numeroJuzgado("03")
+            .build();
+
+        assertEquals(1L, exp.getVersionAgregado(), "versionAgregado debe ser 1L por defecto en nueva instancia");
+        assertNull(exp.getVersionControl(), "versionControl debe ser null antes de ser gestionado por Hibernate");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-06-A: Debe incrementar versionAgregado de forma estrictamente monotónica (+1)")
+    void debeIncrementarVersionAgregadoMonotonicamente() {
+        Expediente exp = Expediente.builder()
+            .numeroExpediente("00045-2024-0-AYAC-JR-FA-03")
+            .anio(2024)
+            .codigoDistritoJudicial("AYAC")
+            .tipoOrgano("JR")
+            .especialidad("FA")
+            .numeroJuzgado("03")
+            .build();
+
+        assertEquals(1L, exp.getVersionAgregado());
+        exp.incrementarVersionAgregado();
+        assertEquals(2L, exp.getVersionAgregado(), "Debe incrementar a 2L");
+        exp.incrementarVersionAgregado();
+        assertEquals(3L, exp.getVersionAgregado(), "Debe incrementar a 3L");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-06-A: Debe verificar por reflexión la ausencia de setter público para versionControl")
+    void debeVerificarAusenciaDeSetterParaVersionControl() {
+        boolean hasSetter = java.util.Arrays.stream(Expediente.class.getMethods())
+            .anyMatch(m -> m.getName().equalsIgnoreCase("setVersionControl"));
+        assertFalse(hasSetter, "Expediente NO debe exponer setter público para versionControl (@Version JPA)");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-06-A: Debe permitir especificar versionAgregado mediante constructor o builder")
+    void debePermitirConstruirConVersionAgregadoExplicita() {
+        Expediente exp = Expediente.builder()
+            .numeroExpediente("00045-2024-0-AYAC-JR-FA-03")
+            .anio(2024)
+            .codigoDistritoJudicial("AYAC")
+            .tipoOrgano("JR")
+            .especialidad("FA")
+            .numeroJuzgado("03")
+            .versionAgregado(5L)
+            .build();
+
+        assertEquals(5L, exp.getVersionAgregado(), "Debe respetar la versión de agregado explícita en builder");
+    }
 }
