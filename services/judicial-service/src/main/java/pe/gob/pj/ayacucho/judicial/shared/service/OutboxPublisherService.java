@@ -56,6 +56,9 @@ public class OutboxPublisherService {
     @Value("${app.outbox.publisher.lease-duration-seconds:60}")
     private int leaseDurationSeconds;
 
+    @Value("${app.outbox.publisher.enabled:true}")
+    private boolean enabled = true;
+
     private final String workerId;
 
     public OutboxPublisherService(OutboxEventRepository outboxEventRepository,
@@ -96,14 +99,27 @@ public class OutboxPublisherService {
 
     /**
      * Tarea periódica de sondeo y publicación.
+     * Solo ejecuta el sondeo si app.outbox.publisher.enabled es true (por defecto true).
      */
     @Scheduled(fixedDelayString = "${app.outbox.publisher.fixed-delay-ms:5000}")
     public void scheduledPublish() {
+        if (!enabled) {
+            log.trace("Publicación outbox omitida: app.outbox.publisher.enabled=false");
+            return;
+        }
         try {
             publicarEventosPendientes();
         } catch (Exception e) {
             log.error("Error imprevisto en ciclo scheduled de publicación outbox", e);
         }
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
     }
 
     /**

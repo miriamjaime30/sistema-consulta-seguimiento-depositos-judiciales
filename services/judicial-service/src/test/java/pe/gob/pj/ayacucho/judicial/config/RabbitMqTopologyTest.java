@@ -30,6 +30,10 @@ class RabbitMqTopologyTest {
         DirectExchange dlxSol = config.dlxSolicitudes();
         assertEquals(JudicialEventRouting.DLX_SOLICITUDES, dlxSol.getName());
         assertTrue(dlxSol.isDurable());
+
+        DirectExchange dlxExp = config.dlxExpedientes();
+        assertEquals(JudicialEventRouting.DLX_EXPEDIENTES, dlxExp.getName());
+        assertTrue(dlxExp.isDurable());
     }
 
     @Test
@@ -54,6 +58,16 @@ class RabbitMqTopologyTest {
         Queue dlqSol = config.dlqSolicitudes();
         assertEquals(JudicialEventRouting.DLQ_SOLICITUDES, dlqSol.getName());
         assertNull(dlqSol.getArguments().get("x-dead-letter-exchange"), "DLQ de solicitudes no debe tener DLX saliente");
+
+        // Colas de expedientes
+        Queue queueExp = config.queueExpedientes();
+        assertEquals(JudicialEventRouting.QUEUE_EXPEDIENTES, queueExp.getName());
+        assertEquals(JudicialEventRouting.DLX_EXPEDIENTES, queueExp.getArguments().get("x-dead-letter-exchange"));
+        assertEquals(JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_DLQ, queueExp.getArguments().get("x-dead-letter-routing-key"));
+
+        Queue dlqExp = config.dlqExpedientes();
+        assertEquals(JudicialEventRouting.DLQ_EXPEDIENTES, dlqExp.getName());
+        assertNull(dlqExp.getArguments().get("x-dead-letter-exchange"), "DLQ de expedientes no debe tener DLX saliente");
     }
 
     @Test
@@ -70,6 +84,12 @@ class RabbitMqTopologyTest {
 
         Binding bDlqSol = config.bindingDlqSolicitudes(config.dlqSolicitudes(), config.dlxSolicitudes());
         assertEquals(JudicialEventRouting.ROUTING_KEY_SOLICITUDES_DLQ, bDlqSol.getRoutingKey());
+
+        Binding bExp = config.bindingExpedientes(config.queueExpedientes(), config.exchangeJudicialEvents());
+        assertEquals(JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_PATTERN, bExp.getRoutingKey());
+
+        Binding bDlqExp = config.bindingDlqExpedientes(config.dlqExpedientes(), config.dlxExpedientes());
+        assertEquals(JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_DLQ, bDlqExp.getRoutingKey());
     }
 
     @Test
@@ -78,6 +98,8 @@ class RabbitMqTopologyTest {
         assertEquals("judicial.deposito.registrado", JudicialEventRouting.resolveRoutingKey("DEPOSITO_REGISTRADO"));
         assertEquals("judicial.deposito.versionado", JudicialEventRouting.resolveRoutingKey("DEPOSITO_VERSIONADO"));
         assertEquals("judicial.solicitud.aprobada", JudicialEventRouting.resolveRoutingKey("SOLICITUD_APROBADA"));
+        assertEquals("judicial.expediente.registrado", JudicialEventRouting.resolveRoutingKey("EXPEDIENTE_REGISTRADO"));
+        assertEquals("judicial.expediente.actualizado", JudicialEventRouting.resolveRoutingKey("EXPEDIENTE_ACTUALIZADO"));
 
         assertThrows(IllegalArgumentException.class, () -> JudicialEventRouting.resolveRoutingKey("EVENTO_DESCONOCIDO"));
         assertThrows(IllegalArgumentException.class, () -> JudicialEventRouting.resolveRoutingKey(null));

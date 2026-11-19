@@ -46,6 +46,13 @@ public class RabbitMqConfig {
                 .build();
     }
 
+    @Bean
+    public DirectExchange dlxExpedientes() {
+        return ExchangeBuilder.directExchange(JudicialEventRouting.DLX_EXPEDIENTES)
+                .durable(true)
+                .build();
+    }
+
     // ── 2. Colas y DLQs de Depósitos ─────────────────────────────────────────
 
     @Bean
@@ -112,14 +119,47 @@ public class RabbitMqConfig {
                 .with(JudicialEventRouting.ROUTING_KEY_SOLICITUDES_DLQ);
     }
 
-    // ── 4. Serialización y Conversión JSON ────────────────────────────────────
+    // ── 4. Colas y DLQs de Expedientes ────────────────────────────────────────
+
+    @Bean
+    public Queue queueExpedientes() {
+        Map<String, Object> args = new HashMap<>();
+        args.put("x-dead-letter-exchange", JudicialEventRouting.DLX_EXPEDIENTES);
+        args.put("x-dead-letter-routing-key", JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_DLQ);
+        return QueueBuilder.durable(JudicialEventRouting.QUEUE_EXPEDIENTES)
+                .withArguments(args)
+                .build();
+    }
+
+    @Bean
+    public Queue dlqExpedientes() {
+        // La DLQ NO posee x-dead-letter-exchange saliente para evitar ciclos
+        return QueueBuilder.durable(JudicialEventRouting.DLQ_EXPEDIENTES)
+                .build();
+    }
+
+    @Bean
+    public Binding bindingExpedientes(Queue queueExpedientes, TopicExchange exchangeJudicialEvents) {
+        return BindingBuilder.bind(queueExpedientes)
+                .to(exchangeJudicialEvents)
+                .with(JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_PATTERN);
+    }
+
+    @Bean
+    public Binding bindingDlqExpedientes(Queue dlqExpedientes, DirectExchange dlxExpedientes) {
+        return BindingBuilder.bind(dlqExpedientes)
+                .to(dlxExpedientes)
+                .with(JudicialEventRouting.ROUTING_KEY_EXPEDIENTES_DLQ);
+    }
+
+    // ── 5. Serialización y Conversión JSON ────────────────────────────────────
 
     @Bean
     public MessageConverter jsonMessageConverter(ObjectMapper objectMapper) {
         return new Jackson2JsonMessageConverter(objectMapper);
     }
 
-    // ── 5. RabbitTemplate con Confirms, Returns y Mensajes Persistentes ──────
+    // ── 6. RabbitTemplate con Confirms, Returns y Mensajes Persistentes ──────
 
     @Bean
     public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory, MessageConverter jsonMessageConverter) {
@@ -133,7 +173,7 @@ public class RabbitMqConfig {
         return template;
     }
 
-    // ── 6. Listener Container Factory con ACK Manual ─────────────────────────
+    // ── 7. Listener Container Factory con ACK Manual ─────────────────────────
 
     @Bean
     public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(

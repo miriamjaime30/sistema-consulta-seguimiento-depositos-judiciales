@@ -31,6 +31,16 @@ public final class JudicialEventRouting {
     public static final String ROUTING_KEY_SOLICITUDES_DLQ = "judicial.solicitud.dlq";
     public static final String DLQ_SOLICITUDES = "scs.judicial.solicitud-eventos.dlq";
 
+    // ── Topología de Expedientes ──────────────────────────────────────────────
+    public static final String ROUTING_KEY_EXPEDIENTES_PATTERN = "judicial.expediente.#";
+    public static final String ROUTING_KEY_EXPEDIENTE_REGISTRADO = "judicial.expediente.registrado";
+    public static final String ROUTING_KEY_EXPEDIENTE_ACTUALIZADO = "judicial.expediente.actualizado";
+
+    public static final String QUEUE_EXPEDIENTES = "scs.judicial.expediente-eventos.queue";
+    public static final String DLX_EXPEDIENTES = "scs.judicial.expediente.dlx";
+    public static final String ROUTING_KEY_EXPEDIENTES_DLQ = "judicial.expediente.dlq";
+    public static final String DLQ_EXPEDIENTES = "scs.judicial.expediente-eventos.dlq";
+
     /**
      * Mapeo estricto y explícito entre tipo de evento y routing key.
      * Falla de manera inmediata si se intenta publicar un evento no registrado.
@@ -43,6 +53,8 @@ public final class JudicialEventRouting {
             case "DEPOSITO_REGISTRADO" -> ROUTING_KEY_DEPOSITO_REGISTRADO;
             case "DEPOSITO_VERSIONADO" -> ROUTING_KEY_DEPOSITO_VERSIONADO;
             case "SOLICITUD_APROBADA" -> ROUTING_KEY_SOLICITUD_APROBADA;
+            case "EXPEDIENTE_REGISTRADO" -> ROUTING_KEY_EXPEDIENTE_REGISTRADO;
+            case "EXPEDIENTE_ACTUALIZADO" -> ROUTING_KEY_EXPEDIENTE_ACTUALIZADO;
             default -> throw new IllegalArgumentException("Tipo de evento no mapeado a topología RabbitMQ: " + tipoEvento);
         };
     }
