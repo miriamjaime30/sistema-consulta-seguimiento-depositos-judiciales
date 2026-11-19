@@ -20,6 +20,29 @@ spring:
     password: judicial_admin_pass
     clean-disabled: true
 
+  rabbitmq:
+    host: 127.0.0.1
+    port: 5672
+    username: rabbit_dev
+    password: rabbit_dev_pass
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+
+app:
+  judicial:
+    codigo-distrito-judicial: AYAC
+  outbox:
+    publisher:
+      enabled: false
+      fixed-delay-ms: 60000
+      batch-size: 10
+      lease-duration-seconds: 60
+    sweeper:
+      enabled: false
+      fixed-delay-ms: 60000
+
 security:
   jwt:
     issuer: "https://pj.ayacucho.gob.pe/identity"

@@ -23,6 +23,15 @@ security:
     issuer: "https://pj.ayacucho.gob.pe/identity"
     jwks-uri: "http://localhost:8081/.well-known/jwks.json"
 
+app:
+  outbox:
+    publisher:
+      enabled: false
+      fixed-delay-ms: 60000
+    sweeper:
+      enabled: false
+      fixed-delay-ms: 60000
+
 logging:
   level:
     root: WARN

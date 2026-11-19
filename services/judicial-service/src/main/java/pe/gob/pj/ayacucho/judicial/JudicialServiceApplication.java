@@ -2,6 +2,7 @@ package pe.gob.pj.ayacucho.judicial;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Punto de entrada del microservicio Judicial Service.
@@ -10,6 +11,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * depósitos judiciales, versiones inmutables, solicitudes de cambio,
  * historial de transiciones y auditoría legal — Corte Superior de Justicia de Ayacucho.
  */
+@EnableScheduling
 @SpringBootApplication
 public class JudicialServiceApplication {
 

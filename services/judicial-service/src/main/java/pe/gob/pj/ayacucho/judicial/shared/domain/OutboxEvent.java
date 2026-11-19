@@ -24,6 +24,9 @@ public class OutboxEvent {
     @Column(name = "tipo_evento", nullable = false, length = 100, updatable = false)
     private String tipoEvento;
 
+    @Column(name = "correlation_id", nullable = false, updatable = false)
+    private UUID correlationId;
+
     @Column(name = "agregado_tipo", nullable = false, length = 50, updatable = false)
     private String agregadoTipo;
 
@@ -68,12 +71,13 @@ public class OutboxEvent {
     public OutboxEvent() {
     }
 
-    public OutboxEvent(UUID idEvento, String tipoEvento, String agregadoTipo, String agregadoId,
+    public OutboxEvent(UUID idEvento, String tipoEvento, UUID correlationId, String agregadoTipo, String agregadoId,
                        String payload, EstadoPublicacion estadoPublicacion, int reintentos, int maxReintentos,
                        Instant proximoIntentoEn, Instant bloqueadoHasta, UUID tokenLease, String reservadoPor,
                        String ultimoError, Instant creadoEn, Instant publicadoEn) {
         this.idEvento = idEvento;
         this.tipoEvento = tipoEvento;
+        this.correlationId = correlationId;
         this.agregadoTipo = agregadoTipo;
         this.agregadoId = agregadoId;
         this.payload = payload;
@@ -89,10 +93,22 @@ public class OutboxEvent {
         this.publicadoEn = publicadoEn;
     }
 
+    public OutboxEvent(UUID idEvento, String tipoEvento, String agregadoTipo, String agregadoId,
+                       String payload, EstadoPublicacion estadoPublicacion, int reintentos, int maxReintentos,
+                       Instant proximoIntentoEn, Instant bloqueadoHasta, UUID tokenLease, String reservadoPor,
+                       String ultimoError, Instant creadoEn, Instant publicadoEn) {
+        this(idEvento, tipoEvento, null, agregadoTipo, agregadoId, payload, estadoPublicacion,
+             reintentos, maxReintentos, proximoIntentoEn, bloqueadoHasta, tokenLease,
+             reservadoPor, ultimoError, creadoEn, publicadoEn);
+    }
+
     @PrePersist
     public void prePersist() {
         if (this.idEvento == null) {
             this.idEvento = UUID.randomUUID();
+        }
+        if (this.correlationId == null) {
+            this.correlationId = UUID.randomUUID();
         }
         if (this.creadoEn == null) {
             this.creadoEn = Instant.now();
@@ -124,6 +140,8 @@ public class OutboxEvent {
     public void setIdEvento(UUID idEvento) { this.idEvento = idEvento; }
     public String getTipoEvento() { return tipoEvento; }
     public void setTipoEvento(String tipoEvento) { this.tipoEvento = tipoEvento; }
+    public UUID getCorrelationId() { return correlationId; }
+    public void setCorrelationId(UUID correlationId) { this.correlationId = correlationId; }
     public String getAgregadoTipo() { return agregadoTipo; }
     public void setAgregadoTipo(String agregadoTipo) { this.agregadoTipo = agregadoTipo; }
     public String getAgregadoId() { return agregadoId; }
@@ -156,6 +174,7 @@ public class OutboxEvent {
     public static class Builder {
         private UUID idEvento;
         private String tipoEvento;
+        private UUID correlationId;
         private String agregadoTipo;
         private String agregadoId;
         private String payload;
@@ -172,6 +191,7 @@ public class OutboxEvent {
 
         public Builder idEvento(UUID idEvento) { this.idEvento = idEvento; return this; }
         public Builder tipoEvento(String tipoEvento) { this.tipoEvento = tipoEvento; return this; }
+        public Builder correlationId(UUID correlationId) { this.correlationId = correlationId; return this; }
         public Builder agregadoTipo(String agregadoTipo) { this.agregadoTipo = agregadoTipo; return this; }
         public Builder agregadoId(String agregadoId) { this.agregadoId = agregadoId; return this; }
         public Builder payload(String payload) { this.payload = payload; return this; }
@@ -187,7 +207,7 @@ public class OutboxEvent {
         public Builder publicadoEn(Instant publicadoEn) { this.publicadoEn = publicadoEn; return this; }
 
         public OutboxEvent build() {
-            return new OutboxEvent(idEvento, tipoEvento, agregadoTipo, agregadoId, payload, estadoPublicacion,
+            return new OutboxEvent(idEvento, tipoEvento, correlationId, agregadoTipo, agregadoId, payload, estadoPublicacion,
                                    reintentos, maxReintentos, proximoIntentoEn, bloqueadoHasta, tokenLease,
                                    reservadoPor, ultimoError, creadoEn, publicadoEn);
         }

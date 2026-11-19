@@ -28,6 +28,17 @@ spring:
     serialization:
       write-dates-as-timestamps: false
 
+  # ── RabbitMQ ─────────────────────────────────────────────────────
+  rabbitmq:
+    host: ${RABBITMQ_HOST:127.0.0.1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:rabbit_dev}
+    password: ${RABBITMQ_PASSWORD:rabbit_dev_pass}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+
 # ── Servidor ──────────────────────────────────────────────────────
 server:
   port: 8082
@@ -39,6 +50,15 @@ server:
 app:
   judicial:
     codigo-distrito-judicial: ${JUDICIAL_DISTRICT_CODE:AYAC}
+  outbox:
+    publisher:
+      enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
+      fixed-delay-ms: ${OUTBOX_PUBLISHER_DELAY_MS:5000}
+      batch-size: ${OUTBOX_PUBLISHER_BATCH_SIZE:10}
+      lease-duration-seconds: ${OUTBOX_LEASE_DURATION_SECONDS:60}
+    sweeper:
+      enabled: ${OUTBOX_SWEEPER_ENABLED:true}
+      fixed-delay-ms: ${OUTBOX_SWEEPER_DELAY_MS:30000}
 
 # ── Seguridad: OAuth2 Resource Server / JWKS (Identity Service) ──
 security:

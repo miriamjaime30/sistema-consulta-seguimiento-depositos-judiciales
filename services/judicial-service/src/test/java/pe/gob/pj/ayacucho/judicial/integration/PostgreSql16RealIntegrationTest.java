@@ -72,7 +72,7 @@ public class PostgreSql16RealIntegrationTest {
                 .load();
 
         MigrateResult result1 = flyway.migrate();
-        assertTrue(result1.success, "La migración Flyway V1 debió ser exitosa");
+        assertTrue(result1.success, "La migración Flyway debió ser exitosa");
 
         // Segunda ejecución para verificar idempotencia
         MigrateResult result2 = flyway.migrate();
@@ -80,14 +80,24 @@ public class PostgreSql16RealIntegrationTest {
         assertEquals(0, result2.migrationsExecuted, "La segunda ejecución no debió ejecutar migraciones adicionales");
 
         // Verificar registro en flyway_schema_history
-        try (Connection conn = adminDataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(
-                     "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '1'")) {
-            ResultSet rs = ps.executeQuery();
-            assertTrue(rs.next(), "Debe existir registro de versión 1 en flyway_schema_history");
-            assertEquals("init judicial schema", rs.getString("description"));
-            assertEquals("SQL", rs.getString("type"));
-            assertTrue(rs.getBoolean("success"));
+        try (Connection conn = adminDataSource.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '1'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "Debe existir registro de versión 1 en flyway_schema_history");
+                assertEquals("init judicial schema", rs.getString("description"));
+                assertEquals("SQL", rs.getString("type"));
+                assertTrue(rs.getBoolean("success"));
+            }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '2'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "Debe existir registro de versión 2 en flyway_schema_history");
+                assertEquals("add outbox correlation id and mensaje consumido", rs.getString("description"));
+                assertEquals("SQL", rs.getString("type"));
+                assertTrue(rs.getBoolean("success"));
+            }
         } catch (SQLException e) {
             fail("Error al consultar flyway_schema_history: " + e.getMessage());
         }
@@ -99,7 +109,7 @@ public class PostgreSql16RealIntegrationTest {
 
     @Test
     @Order(2)
-    @DisplayName("02. Verificar existencia de las 9 tablas, vista auditoria, triggers e índices")
+    @DisplayName("02. Verificar existencia de las 10 tablas, vista auditoria, triggers e índices")
     void test02_verificarEstructurasEsquema() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
             // Verificar versión de PostgreSQL 16
@@ -110,11 +120,11 @@ public class PostgreSql16RealIntegrationTest {
                 assertTrue(version.contains("PostgreSQL 16"), "Debe ser PostgreSQL versión 16. Actual: " + version);
             }
 
-            // Verificar existencia de las 9 tablas
+            // Verificar existencia de las 10 tablas (incluyendo mensaje_consumido de V2)
             String[] tablasEsperadas = {
                     "beneficiario", "expediente", "beneficiario_expediente", "deposito_judicial",
                     "deposito_version", "solicitud_cambio", "historial_deposito", "outbox_event",
-                    "auditoria_judicial"
+                    "auditoria_judicial", "mensaje_consumido"
             };
             for (String tabla : tablasEsperadas) {
                 try (PreparedStatement ps = conn.prepareStatement(
@@ -159,6 +169,26 @@ public class PostgreSql16RealIntegrationTest {
                     ResultSet rs = ps.executeQuery();
                     assertTrue(rs.next());
                     assertTrue(rs.getInt(1) >= 1, "El trigger " + trigger + " debe estar registrado");
+                }
+            }
+
+            // Verificar columna correlation_id en outbox_event (V2)
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'outbox_event' AND column_name = 'correlation_id'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1), "La columna correlation_id debe existir en outbox_event");
+            }
+
+            // Verificar índices de V2
+            String[] indicesV2 = {"idx_outbox_correlation_id", "idx_mensaje_consumido_fecha"};
+            for (String idx : indicesV2) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = ?")) {
+                    ps.setString(1, idx);
+                    ResultSet rs = ps.executeQuery();
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1), "El índice " + idx + " debe existir en PostgreSQL");
                 }
             }
         }
