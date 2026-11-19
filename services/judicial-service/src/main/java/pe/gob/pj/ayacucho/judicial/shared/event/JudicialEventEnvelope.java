@@ -12,12 +12,27 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Sobre canónico de eventos emitidos hacia RabbitMQ (JudicialEventEnvelope v1.0).
+ * Sobre canónico de eventos emitidos hacia RabbitMQ.
  * Todos los campos provienen estrictamente de columnas persistidas en la tabla 'outbox_event'
  * y permanecen inmutables durante todos los reintentos.
+ *
+ * <p><b>TASK-JUD-SHARED-01:</b> Se añade el campo {@code aggregateVersion} propagado dinámicamente
+ * desde {@link OutboxEvent#getAggregateVersion()}. El campo {@code eventVersion} también se obtiene
+ * dinámicamente desde {@link OutboxEvent#getEventVersion()} en lugar de la constante estática.
+ *
+ * <p><b>Compatibilidad:</b> {@link #CURRENT_VERSION} se mantiene como constante {@code @Deprecated}
+ * para no romper referencias existentes; los nuevos consumidores deben usar
+ * {@link OutboxEvent#EVENT_VERSION_V1} y {@link OutboxEvent#EVENT_VERSION_V2}.
  */
 public class JudicialEventEnvelope implements Serializable {
 
+    /**
+     * Constante de compatibilidad histórica. Equivale a {@link OutboxEvent#EVENT_VERSION_V1}.
+     *
+     * @deprecated Usar {@link OutboxEvent#EVENT_VERSION_V1} o leer {@link #getEventVersion()}
+     *             dinámicamente desde el {@link OutboxEvent} persistido.
+     */
+    @Deprecated
     public static final String CURRENT_VERSION = "1.0";
 
     @JsonProperty("eventId")
@@ -38,6 +53,9 @@ public class JudicialEventEnvelope implements Serializable {
     @JsonProperty("aggregateId")
     private final String aggregateId;
 
+    @JsonProperty("aggregateVersion")
+    private final long aggregateVersion;
+
     @JsonProperty("correlationId")
     private final UUID correlationId;
 
@@ -52,6 +70,7 @@ public class JudicialEventEnvelope implements Serializable {
             @JsonProperty("occurredAt") Instant occurredAt,
             @JsonProperty("aggregateType") String aggregateType,
             @JsonProperty("aggregateId") String aggregateId,
+            @JsonProperty("aggregateVersion") long aggregateVersion,
             @JsonProperty("correlationId") UUID correlationId,
             @JsonProperty("payload") JsonNode payload) {
         this.eventId = Objects.requireNonNull(eventId, "eventId no puede ser nulo");
@@ -60,13 +79,20 @@ public class JudicialEventEnvelope implements Serializable {
         this.occurredAt = Objects.requireNonNull(occurredAt, "occurredAt no puede ser nulo");
         this.aggregateType = Objects.requireNonNull(aggregateType, "aggregateType no puede ser nulo");
         this.aggregateId = Objects.requireNonNull(aggregateId, "aggregateId no puede ser nulo");
+        this.aggregateVersion = aggregateVersion > 0 ? aggregateVersion : 1L;
         this.correlationId = Objects.requireNonNull(correlationId, "correlationId no puede ser nulo");
         this.payload = payload;
     }
 
     /**
      * Construye el sobre a partir de un OutboxEvent persistido.
+     * Lee {@code eventVersion} y {@code aggregateVersion} dinámicamente desde la fila persistida
+     * en lugar de usar la constante estática {@link #CURRENT_VERSION}.
      * Garantiza que eventId, correlationId y occurredAt se deriven de la fila original.
+     *
+     * @param outbox       evento persistido en la tabla outbox_event; no debe ser {@code null}
+     * @param objectMapper mapper Jackson para deserializar el payload JSON
+     * @return sobre inmutable listo para publicar en RabbitMQ
      */
     public static JudicialEventEnvelope fromOutboxEvent(OutboxEvent outbox, ObjectMapper objectMapper) {
         Objects.requireNonNull(outbox, "OutboxEvent no puede ser nulo");
@@ -80,10 +106,11 @@ public class JudicialEventEnvelope implements Serializable {
         return new JudicialEventEnvelope(
                 outbox.getIdEvento(),
                 outbox.getTipoEvento(),
-                CURRENT_VERSION,
+                outbox.getEventVersion(),
                 outbox.getCreadoEn(),
                 outbox.getAgregadoTipo(),
                 outbox.getAgregadoId(),
+                outbox.getAggregateVersion(),
                 outbox.getCorrelationId(),
                 parsedPayload
         );
@@ -95,6 +122,7 @@ public class JudicialEventEnvelope implements Serializable {
     public Instant getOccurredAt() { return occurredAt; }
     public String getAggregateType() { return aggregateType; }
     public String getAggregateId() { return aggregateId; }
+    public long getAggregateVersion() { return aggregateVersion; }
     public UUID getCorrelationId() { return correlationId; }
     public JsonNode getPayload() { return payload; }
 
@@ -123,6 +151,7 @@ public class JudicialEventEnvelope implements Serializable {
                 "eventId=" + eventId +
                 ", eventType='" + eventType + '\'' +
                 ", eventVersion='" + eventVersion + '\'' +
+                ", aggregateVersion=" + aggregateVersion +
                 ", occurredAt=" + occurredAt +
                 ", aggregateType='" + aggregateType + '\'' +
                 ", aggregateId='" + aggregateId + '\'' +

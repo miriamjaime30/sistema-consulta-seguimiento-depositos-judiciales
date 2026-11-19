@@ -434,6 +434,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "deposito_judicial",
                 "9001",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.readTree("{\"monto\":9000}")
         );
@@ -469,6 +470,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "deposito_judicial",
                 "10001",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.createObjectNode()
         );
@@ -522,6 +524,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "deposito_judicial",
                 "11001",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.readTree("{\"monto\":11000}")
         );
@@ -619,6 +622,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "solicitud_cambio",
                 "12001",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.createObjectNode()
         );
@@ -654,6 +658,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "deposito_judicial",
                 "13001",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.createObjectNode()
         );
@@ -671,6 +676,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "solicitud_cambio",
                 "13002",
+                1L,
                 UUID.randomUUID(),
                 objectMapper.createObjectNode()
         );
@@ -703,6 +709,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 Instant.now(),
                 "deposito_judicial",
                 "14001",
+                1L,
                 correlationId,
                 objectMapper.readTree("{\"monto\":1400}")
         );

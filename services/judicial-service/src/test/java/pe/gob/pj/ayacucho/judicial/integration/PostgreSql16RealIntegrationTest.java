@@ -98,6 +98,15 @@ public class PostgreSql16RealIntegrationTest {
                 assertEquals("SQL", rs.getString("type"));
                 assertTrue(rs.getBoolean("success"));
             }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '3'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "Debe existir registro de versión 3 en flyway_schema_history");
+                assertEquals("add outbox versioning columns", rs.getString("description"));
+                assertEquals("SQL", rs.getString("type"));
+                assertTrue(rs.getBoolean("success"));
+            }
         } catch (SQLException e) {
             fail("Error al consultar flyway_schema_history: " + e.getMessage());
         }
@@ -180,9 +189,24 @@ public class PostgreSql16RealIntegrationTest {
                 assertEquals(1, rs.getInt(1), "La columna correlation_id debe existir en outbox_event");
             }
 
-            // Verificar índices de V2
-            String[] indicesV2 = {"idx_outbox_correlation_id", "idx_mensaje_consumido_fecha"};
-            for (String idx : indicesV2) {
+            // Verificar columnas versionado en outbox_event (V3)
+            String[] columnasV3 = {"event_version", "aggregate_version"};
+            for (String col : columnasV3) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'outbox_event' AND column_name = ?")) {
+                    ps.setString(1, col);
+                    ResultSet rs = ps.executeQuery();
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1), "La columna " + col + " debe existir en outbox_event");
+                }
+            }
+
+            // Verificar índices de V2 y V3
+            String[] indicesV2yV3 = {
+                    "idx_outbox_correlation_id", "idx_mensaje_consumido_fecha",
+                    "idx_outbox_agregado_version", "idx_outbox_event_version_estado"
+            };
+            for (String idx : indicesV2yV3) {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = ?")) {
                     ps.setString(1, idx);

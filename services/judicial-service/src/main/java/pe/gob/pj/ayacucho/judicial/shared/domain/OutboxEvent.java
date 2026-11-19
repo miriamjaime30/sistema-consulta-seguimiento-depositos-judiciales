@@ -12,10 +12,26 @@ import java.util.UUID;
  * Entidad JPA para la tabla 'outbox_event'.
  * Implementa el patrón Transactional Outbox para publicación asíncrona confiable hacia RabbitMQ.
  * Diseñado con leasing atómico, control de workers zombies mediante fencing tokens y techo de reintentos (R11).
+ *
+ * <p><b>TASK-JUD-SHARED-01:</b> Incorpora soporte de versionado de contratos ({@code eventVersion})
+ * y versionado monotónico de agregados ({@code aggregateVersion}).
+ *
+ * <p><b>Semántica de compatibilidad histórica:</b>
+ * <ul>
+ *   <li>Eventos preexistentes: {@code eventVersion = "1.0"}, {@code aggregateVersion = 1} (valor de transición).
+ *   <li>Eventos nuevos v2: {@code eventVersion = "2.0"}, {@code aggregateVersion >= 1} (versión real de negocio).
+ * </ul>
+ * Los consumidores DEBEN discriminar por {@code eventVersion} antes de aplicar guardias monotónicas.
  */
 @Entity
 @Table(name = "outbox_event")
 public class OutboxEvent {
+
+    /** Versión de contrato de eventos v1 históricos (payload mínimo). */
+    public static final String EVENT_VERSION_V1 = "1.0";
+
+    /** Versión de contrato de eventos v2 con ECST (estado completo del agregado). */
+    public static final String EVENT_VERSION_V2 = "2.0";
 
     @Id
     @Column(name = "id_evento", updatable = false, nullable = false)
@@ -36,6 +52,30 @@ public class OutboxEvent {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "payload", nullable = false, updatable = false)
     private String payload;
+
+    /**
+     * Versión del contrato de payload JSON.
+     * <ul>
+     *   <li>{@code "1.0"}: Eventos históricos con payload mínimo. No garantiza ECST.
+     *   <li>{@code "2.0"}: Eventos con estado consolidado completo del agregado (ECST).
+     * </ul>
+     * Valor por defecto: {@code "1.0"} para compatibilidad histórica.
+     */
+    @Column(name = "event_version", nullable = false, length = 10, updatable = false)
+    private String eventVersion;
+
+    /**
+     * Versión monotónica del agregado de negocio en el momento de la mutación.
+     * <p><b>Semántica:</b>
+     * <ul>
+     *   <li>En eventos con {@code eventVersion = "1.0"}: valor de transición (1 por defecto).
+     *       NO representa una versión de ciclo de vida verificada.
+     *   <li>En eventos con {@code eventVersion = "2.0"}: versión real e incremental del agregado.
+     *       Debe ser mayor o igual a 1 y estrictamente monotónica dentro del mismo {@code agregadoId}.
+     * </ul>
+     */
+    @Column(name = "aggregate_version", nullable = false, updatable = false)
+    private long aggregateVersion;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "estado_publicacion", nullable = false, length = 20)
@@ -72,7 +112,8 @@ public class OutboxEvent {
     }
 
     public OutboxEvent(UUID idEvento, String tipoEvento, UUID correlationId, String agregadoTipo, String agregadoId,
-                       String payload, EstadoPublicacion estadoPublicacion, int reintentos, int maxReintentos,
+                       String payload, String eventVersion, long aggregateVersion,
+                       EstadoPublicacion estadoPublicacion, int reintentos, int maxReintentos,
                        Instant proximoIntentoEn, Instant bloqueadoHasta, UUID tokenLease, String reservadoPor,
                        String ultimoError, Instant creadoEn, Instant publicadoEn) {
         this.idEvento = idEvento;
@@ -81,6 +122,8 @@ public class OutboxEvent {
         this.agregadoTipo = agregadoTipo;
         this.agregadoId = agregadoId;
         this.payload = payload;
+        this.eventVersion = eventVersion;
+        this.aggregateVersion = aggregateVersion;
         this.estadoPublicacion = estadoPublicacion;
         this.reintentos = reintentos;
         this.maxReintentos = maxReintentos;
@@ -91,15 +134,6 @@ public class OutboxEvent {
         this.ultimoError = ultimoError;
         this.creadoEn = creadoEn;
         this.publicadoEn = publicadoEn;
-    }
-
-    public OutboxEvent(UUID idEvento, String tipoEvento, String agregadoTipo, String agregadoId,
-                       String payload, EstadoPublicacion estadoPublicacion, int reintentos, int maxReintentos,
-                       Instant proximoIntentoEn, Instant bloqueadoHasta, UUID tokenLease, String reservadoPor,
-                       String ultimoError, Instant creadoEn, Instant publicadoEn) {
-        this(idEvento, tipoEvento, null, agregadoTipo, agregadoId, payload, estadoPublicacion,
-             reintentos, maxReintentos, proximoIntentoEn, bloqueadoHasta, tokenLease,
-             reservadoPor, ultimoError, creadoEn, publicadoEn);
     }
 
     @PrePersist
@@ -119,6 +153,12 @@ public class OutboxEvent {
         if (this.maxReintentos <= 0) {
             this.maxReintentos = 5;
         }
+        if (this.eventVersion == null || this.eventVersion.isBlank()) {
+            this.eventVersion = EVENT_VERSION_V1;
+        }
+        if (this.aggregateVersion <= 0) {
+            this.aggregateVersion = 1L;
+        }
     }
 
     /**
@@ -136,6 +176,14 @@ public class OutboxEvent {
         };
     }
 
+    /**
+     * Verifica si este evento utiliza el contrato de versión 2 (ECST completo).
+     * Los consumidores deben usar este método para discriminar el tipo de adaptador a aplicar.
+     */
+    public boolean esEventoV2() {
+        return EVENT_VERSION_V2.equals(this.eventVersion);
+    }
+
     public UUID getIdEvento() { return idEvento; }
     public void setIdEvento(UUID idEvento) { this.idEvento = idEvento; }
     public String getTipoEvento() { return tipoEvento; }
@@ -148,6 +196,10 @@ public class OutboxEvent {
     public void setAgregadoId(String agregadoId) { this.agregadoId = agregadoId; }
     public String getPayload() { return payload; }
     public void setPayload(String payload) { this.payload = payload; }
+    public String getEventVersion() { return eventVersion; }
+    public void setEventVersion(String eventVersion) { this.eventVersion = eventVersion; }
+    public long getAggregateVersion() { return aggregateVersion; }
+    public void setAggregateVersion(long aggregateVersion) { this.aggregateVersion = aggregateVersion; }
     public EstadoPublicacion getEstadoPublicacion() { return estadoPublicacion; }
     public void setEstadoPublicacion(EstadoPublicacion estadoPublicacion) { this.estadoPublicacion = estadoPublicacion; }
     public int getReintentos() { return reintentos; }
@@ -178,6 +230,8 @@ public class OutboxEvent {
         private String agregadoTipo;
         private String agregadoId;
         private String payload;
+        private String eventVersion = EVENT_VERSION_V1;
+        private long aggregateVersion = 1L;
         private EstadoPublicacion estadoPublicacion;
         private int reintentos;
         private int maxReintentos = 5;
@@ -195,6 +249,8 @@ public class OutboxEvent {
         public Builder agregadoTipo(String agregadoTipo) { this.agregadoTipo = agregadoTipo; return this; }
         public Builder agregadoId(String agregadoId) { this.agregadoId = agregadoId; return this; }
         public Builder payload(String payload) { this.payload = payload; return this; }
+        public Builder eventVersion(String eventVersion) { this.eventVersion = eventVersion; return this; }
+        public Builder aggregateVersion(long aggregateVersion) { this.aggregateVersion = aggregateVersion; return this; }
         public Builder estadoPublicacion(EstadoPublicacion estadoPublicacion) { this.estadoPublicacion = estadoPublicacion; return this; }
         public Builder reintentos(int reintentos) { this.reintentos = reintentos; return this; }
         public Builder maxReintentos(int maxReintentos) { this.maxReintentos = maxReintentos; return this; }
@@ -207,9 +263,10 @@ public class OutboxEvent {
         public Builder publicadoEn(Instant publicadoEn) { this.publicadoEn = publicadoEn; return this; }
 
         public OutboxEvent build() {
-            return new OutboxEvent(idEvento, tipoEvento, correlationId, agregadoTipo, agregadoId, payload, estadoPublicacion,
-                                   reintentos, maxReintentos, proximoIntentoEn, bloqueadoHasta, tokenLease,
-                                   reservadoPor, ultimoError, creadoEn, publicadoEn);
+            return new OutboxEvent(idEvento, tipoEvento, correlationId, agregadoTipo, agregadoId, payload,
+                                   eventVersion, aggregateVersion, estadoPublicacion, reintentos, maxReintentos,
+                                   proximoIntentoEn, bloqueadoHasta, tokenLease, reservadoPor,
+                                   ultimoError, creadoEn, publicadoEn);
         }
     }
 
