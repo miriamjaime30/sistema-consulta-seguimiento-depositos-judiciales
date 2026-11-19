@@ -853,7 +853,7 @@ public class PostgreSql16RealIntegrationTest {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
                                 "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
-                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-01', '{\"v\":2_dup}'::jsonb, " +
+                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-01', '{\"v\":\"2_dup\"}'::jsonb, " +
                                 "'PENDIENTE', NOW(), '2.0', 2)")) {
                     ps.setObject(1, idV2A2);
                     ps.executeUpdate();
