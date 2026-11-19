@@ -20,8 +20,17 @@ public record ExpedienteResponse(
     String juez,
     String secretario,
     Instant creadoEn,
-    Instant actualizadoEn
+    Instant actualizadoEn,
+    Long versionAgregado
 ) {
+    public ExpedienteResponse(
+            Long idExpediente, String numeroExpediente, Integer anio, String codigoDistritoJudicial,
+            String tipoOrgano, String especialidad, String numeroJuzgado, String estado,
+            String materia, String juez, String secretario, Instant creadoEn, Instant actualizadoEn) {
+        this(idExpediente, numeroExpediente, anio, codigoDistritoJudicial, tipoOrgano, especialidad,
+             numeroJuzgado, estado, materia, juez, secretario, creadoEn, actualizadoEn, null);
+    }
+
     public static ExpedienteResponse from(Expediente e) {
         return new ExpedienteResponse(
             e.getIdExpediente(),
@@ -36,7 +45,8 @@ public record ExpedienteResponse(
             e.getJuez(),
             e.getSecretario(),
             e.getCreadoEn(),
-            e.getActualizadoEn()
+            e.getActualizadoEn(),
+            e.getVersionAgregado()
         );
     }
 }

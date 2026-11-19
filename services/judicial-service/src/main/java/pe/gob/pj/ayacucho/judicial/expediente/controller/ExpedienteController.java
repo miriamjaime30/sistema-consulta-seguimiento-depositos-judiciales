@@ -2,6 +2,7 @@ package pe.gob.pj.ayacucho.judicial.expediente.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ExpedienteResponse;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.RegistrarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.service.ExpedienteService;
@@ -44,6 +45,23 @@ public class ExpedienteController {
     }
 
     /**
+     * PUT /api/v1/expedientes/{id} — Actualizar expediente judicial existente.
+     * Autorizado para: PERSONAL_JUDICIAL, ADMINISTRADOR
+     */
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    public ResponseEntity<ExpedienteResponse> actualizar(
+            @PathVariable Long id,
+            @Valid @RequestBody ActualizarExpedienteRequest request,
+            Authentication auth,
+            HttpServletRequest httpReq) {
+        UUID idUsuario = extraerIdUsuario(auth);
+        String ip = httpReq.getRemoteAddr();
+        ExpedienteResponse response = expedienteService.actualizar(id, request, idUsuario, ip);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
      * GET /api/v1/expedientes/{id} — Consultar expediente por ID.
      */
     @GetMapping("/{id}")
@@ -64,7 +82,13 @@ public class ExpedienteController {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private UUID extraerIdUsuario(Authentication auth) {
-        // El sub del JWT es el principal; fue validado como UUID en JwtTokenValidator
-        return UUID.fromString(auth.getName());
+        if (auth == null || auth.getName() == null) {
+            return UUID.fromString("00000000-0000-0000-0000-000000000000");
+        }
+        try {
+            return UUID.fromString(auth.getName());
+        } catch (IllegalArgumentException e) {
+            return UUID.fromString("00000000-0000-0000-0000-000000000000");
+        }
     }
 }
