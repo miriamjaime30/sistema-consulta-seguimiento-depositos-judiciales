@@ -107,6 +107,15 @@ public class PostgreSql16RealIntegrationTest {
                 assertEquals("SQL", rs.getString("type"));
                 assertTrue(rs.getBoolean("success"));
             }
+
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT version, description, type, success FROM flyway_schema_history WHERE version = '4'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "Debe existir registro de versión 4 en flyway_schema_history");
+                assertEquals("add outbox v2 unique partial index", rs.getString("description"));
+                assertEquals("SQL", rs.getString("type"));
+                assertTrue(rs.getBoolean("success"));
+            }
         } catch (SQLException e) {
             fail("Error al consultar flyway_schema_history: " + e.getMessage());
         }
@@ -214,6 +223,19 @@ public class PostgreSql16RealIntegrationTest {
                     assertTrue(rs.next());
                     assertEquals(1, rs.getInt(1), "El índice " + idx + " debe existir en PostgreSQL");
                 }
+            }
+
+            // Verificar índice único parcial para eventos v2 (V4)
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'uq_outbox_agregado_version_v2'")) {
+                ResultSet rs = ps.executeQuery();
+                assertTrue(rs.next(), "El índice único parcial 'uq_outbox_agregado_version_v2' debe existir");
+                String def = rs.getString(1);
+                assertTrue(def.contains("UNIQUE INDEX"), "Debe ser un UNIQUE INDEX");
+                assertTrue(def.contains("agregado_tipo") && def.contains("agregado_id") && def.contains("aggregate_version"),
+                        "Debe cubrir (agregado_tipo, agregado_id, aggregate_version)");
+                assertTrue(def.contains("WHERE") && def.contains("event_version") && def.contains("2.0"),
+                        "Debe tener predicado WHERE event_version = '2.0'");
             }
         }
     }
@@ -788,6 +810,109 @@ public class PostgreSql16RealIntegrationTest {
 
             } finally {
                 appConn.rollback();
+            }
+        }
+    }
+
+    // =========================================================================
+    // 7. PRUEBAS DE UNICIDAD DE VERSIONES DE AGREGADOS V2 (TASK-JUD-SHARED-02-FIX)
+    // =========================================================================
+
+    @Test
+    @Order(7)
+    @DisplayName("07. outbox_event: Garantizar unicidad de aggregate_version para eventos v2 (Casos A-F)")
+    void test07_unicidadOutboxV2() throws SQLException {
+        try (Connection conn = adminDataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                // Caso F: Verificar que registros históricos V1 existentes no se alteran
+                UUID idV1Previo = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'DEPOSITO_REGISTRADO', 'deposito_judicial', 'DEP-F-01', '{\"v\":1}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '1.0', 1)")) {
+                    ps.setObject(1, idV1Previo);
+                    assertEquals(1, ps.executeUpdate(), "Caso F: Registro v1 previo debe insertarse correctamente");
+                }
+
+                // Caso A: V2 duplicado — Inserción inicial exitosa
+                UUID idV2A1 = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-01', '{\"v\":2}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '2.0', 2)")) {
+                    ps.setObject(1, idV2A1);
+                    assertEquals(1, ps.executeUpdate(), "Caso A: Primer evento v2 debe ser aceptado");
+                }
+
+                // Caso A: V2 duplicado — Segunda inserción con MISMO agregado_tipo, agregado_id y aggregate_version DEBE FALLAR
+                UUID idV2A2 = UUID.randomUUID();
+                Savepoint spCasoA = conn.setSavepoint("spCasoA");
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-01', '{\"v\":2_dup}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '2.0', 2)")) {
+                    ps.setObject(1, idV2A2);
+                    ps.executeUpdate();
+                    fail("Caso A: PostgreSQL debió rechazar la inserción duplicada de evento v2 para el mismo agregado y versión");
+                } catch (SQLException e) {
+                    conn.rollback(spCasoA);
+                    assertTrue(e.getMessage().toLowerCase().contains("uq_outbox_agregado_version_v2")
+                                    || "23505".equals(e.getSQLState()),
+                            "Debe fallar por violación de la restricción única uq_outbox_agregado_version_v2. Error: " + e.getMessage());
+                }
+
+                // Caso B: V2 con versión diferente — Mismo agregado con aggregate_version = 3 debe ser aceptado
+                UUID idV2B = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-01', '{\"v\":3}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '2.0', 3)")) {
+                    ps.setObject(1, idV2B);
+                    assertEquals(1, ps.executeUpdate(), "Caso B: Evento v2 con versión consecutiva diferente debe ser aceptado");
+                }
+
+                // Caso C: V2 de agregados diferentes — Misma versión (aggregate_version = 2) para otro agregado (DEP-UNIQ-02) debe ser aceptado
+                UUID idV2C = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', 'DEP-UNIQ-02', '{\"v\":2}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '2.0', 2)")) {
+                    ps.setObject(1, idV2C);
+                    assertEquals(1, ps.executeUpdate(), "Caso C: Eventos con misma versión pero distinto agregado_id deben ser aceptados");
+                }
+
+                // Caso D: V1 histórico — Múltiples eventos v1 del MISMO agregado, todos con aggregate_version = 1 DEBEN ACEPTARSE
+                for (int i = 1; i <= 3; i++) {
+                    UUID idV1 = UUID.randomUUID();
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                    "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                    "VALUES (?, 'DEPOSITO_REGISTRADO', 'deposito_judicial', 'DEP-HIST-01', '{\"v1\":true}'::jsonb, " +
+                                    "'PENDIENTE', NOW(), '1.0', 1)")) {
+                        ps.setObject(1, idV1);
+                        assertEquals(1, ps.executeUpdate(), "Caso D: Múltiples eventos v1 con aggregate_version = 1 deben coexistir sin violar unicidad");
+                    }
+                }
+
+                // Caso E: Aislamiento por tipo de agregado — Mismo agregado_id ('DEP-UNIQ-01') y misma versión (2), pero agregado_tipo='expediente'
+                UUID idV2E = UUID.randomUUID();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO outbox_event (id_evento, tipo_evento, agregado_tipo, agregado_id, payload, " +
+                                "estado_publicacion, proximo_intento_en, event_version, aggregate_version) " +
+                                "VALUES (?, 'EXPEDIENTE_MODIFICADO', 'expediente', 'DEP-UNIQ-01', '{\"exp\":true}'::jsonb, " +
+                                "'PENDIENTE', NOW(), '2.0', 2)")) {
+                    ps.setObject(1, idV2E);
+                    assertEquals(1, ps.executeUpdate(), "Caso E: Mismo id y versión pero con agregado_tipo distinto debe ser aceptado");
+                }
+
+            } finally {
+                conn.rollback();
             }
         }
     }
