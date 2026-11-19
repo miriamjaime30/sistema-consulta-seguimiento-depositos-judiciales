@@ -159,7 +159,61 @@ Las colas principales están configuradas con los argumentos de dead-lettering:
 
 Por diseño e invariante obligatorio, las colas DLQ (`*.dlq`) **no tienen configurado ningún argumento `x-dead-letter-exchange`**. Si un mensaje llega a la DLQ, permanece allí para análisis o replay manual; nunca puede volver a entrar en un bucle circular de reenvío.
 
-### 4.3. Publisher Confirms y Mandatory Publisher Returns
+### 4.3. Procedimiento Operativo Estándar (SOP) para Inspección, Triaje y Reprocesamiento Seguro de DLQ
+
+Para la operación y mantenimiento en ambientes productivos de la Corte Superior de Justicia de Ayacucho, se establece el siguiente protocolo administrativo de atención a colas de mensajes no procesables (Dead Letter Queues):
+
+#### A. Distinción Fundamental entre Evento FALLIDO en BD y Mensaje en DLQ
+Es mandatorio que los operadores distingan la naturaleza del incidente antes de intervenir:
+
+| Dimensión | Evento `FALLIDO` en PostgreSQL (`outbox_event`) | Mensaje en Dead Letter Queue (`*.dlq`) en RabbitMQ |
+|---|---|---|
+| **Fase del Ciclo** | **Fallo de Publicación** (Pre-Broker). | **Fallo de Consumo** (Post-Broker). |
+| **Ubicación** | Fila en tabla `outbox_event` con `estado_publicacion = 'FALLIDO'`. | Mensaje encolado en `scs.judicial.*-eventos.dlq`. |
+| **Causa Raíz** | Caída prolongada del broker tras 5 intentos con Full Jitter, o routing key inenrutable. | Versión de contrato incompatible (`eventVersion`), payload malformado, o agotamiento de 3 reintentos locales del consumidor. |
+| **Estado del Agregado** | La transacción judicial ya está confirmada en BD; solo la propagación asíncrona está detenida. | El evento fue publicado exitosamente; el consumidor falló al procesar su efecto secundario. |
+| **Acción de Remediación** | Corregir la conectividad/configuración del publicador y ejecutar script SQL administrativo de reactivación a `PENDIENTE`. | Corregir el consumidor downstream y ejecutar reprocesamiento controlado vía Shovel o CLI. |
+
+#### B. Inspección y Triaje de la DLQ
+1. **Acceso y Monitoreo:**
+   - Vía RabbitMQ Management UI (`http://<rabbitmq-host>:15672`): Inspeccionar colas `scs.judicial.deposito-eventos.dlq` y `scs.judicial.solicitud-eventos.dlq`.
+   - Vía CLI (`rabbitmqadmin`):
+     ```bash
+     rabbitmqadmin get queue=scs.judicial.deposito-eventos.dlq requeue=true count=5
+     ```
+     *(El parámetro `requeue=true` es obligatorio durante la inspección para no purgar mensajes inadvertidamente).*
+2. **Análisis de Cabeceras de Diagnóstico (Dead-Letter Headers):**
+   - Cada mensaje en DLQ contiene cabeceras inyectadas por RabbitMQ:
+     * `x-first-death-reason`: indica la causa (`rejected` por `basicNack`, o `expired` si hubiera TTL).
+     * `x-first-death-queue`: cola de negocio original (`scs.judicial.deposito-eventos.queue`).
+     * `x-first-death-exchange`: exchange origen (`scs.judicial.events`).
+     * `x-death`: historial completo con timestamps y conteos de rechazo.
+3. **Validación de Versión de Contrato:**
+   - Inspeccionar el campo `eventVersion` del cuerpo JSON. Si el consumidor rechazó por `eventVersion != "1.0"`, se debe verificar si hubo un despliegue de software con esquemas desincronizados.
+4. **Preservación del Mensaje:**
+   - Antes de cualquier acción correctiva, exportar los mensajes de la DLQ a un archivo seguro de respaldo para mantener la trazabilidad forense.
+
+#### C. Protocolo de Autorización y Reprocesamiento Seguro
+1. **Ticket de Control de Cambios:** Ningún mensaje de DLQ puede reenviarse a producción sin un ticket de soporte autorizado que confirme que el error en el consumidor (código o conectividad downstream) ha sido resuelto y desplegado.
+2. **Reenvío Seguro vía RabbitMQ Shovel Dinámico:**
+   - Crear un Shovel temporal desde la DLQ hacia la cola principal de negocio:
+     ```bash
+     rabbitmqctl set_parameter shovel reenlace-dlq-depositos \
+       '{"src-uri": "amqp://", "src-queue": "scs.judicial.deposito-eventos.dlq", \
+         "dest-uri": "amqp://", "dest-queue": "scs.judicial.deposito-eventos.queue"}'
+     ```
+   - Monitorear el vaciado de la DLQ y eliminar el parámetro Shovel inmediatamente después:
+     ```bash
+     rabbitmqctl clear_parameter shovel reenlace-dlq-depositos
+     ```
+3. **Garantía Anti-Bucles (Dead Letter Anti-Loops):**
+   - Dado que las DLQ carecen de `x-dead-letter-exchange`, si un mensaje reinyectado volviera a fallar, el consumidor lo enviará nuevamente a la DLQ, impidiendo la saturación por ciclos infinitos.
+4. **Protección Idempotente:**
+   - Gracias a la verificación atómica en `mensaje_consumido (consumidor_id, id_evento)`, si un mensaje reinyectado ya había ejecutado su efecto antes de un fallo de confirmación secundario, el consumidor detectará el duplicado y confirmará el ACK sin re-ejecutar el efecto de negocio.
+5. **Registro de Bitácora Operativa:**
+   - Todo reprocesamiento de DLQ debe registrarse en la bitácora de auditoría de infraestructura indicando: ID del ticket, cantidad de mensajes reinyectados, rango de `eventId` afectados y operador responsable.
+
+### 4.4. Publisher Confirms y Mandatory Publisher Returns
 El bean `RabbitTemplate` está configurado con:
 - `setConfirmCallback`: Recibe la confirmación asíncrona del broker. Si `ack == false`, se extrae la causa del NACK y se programa un reintento o fallo terminal.
 - `setReturnsCallback`: Captura mensajes que fueron recibidos por el exchange pero que no coincidieron con ninguna cola bound (`NO_ROUTE`). El publicador intercepta el código de retorno (312), marca la entrega como rechazada y programa un reintento con Full Jitter.
@@ -209,18 +263,21 @@ El uso de backoff exponencial determinista puro ($t = 5 \times 2^n$) provoca el 
 Para evitar esta sincronización destructiva, se implementó el algoritmo **Full Jitter canónico**:
 $$t_{\text{wait}} = \text{Uniforme}(0, \min(300, 5 \times 2^n))$$
 
-### 6.2. Comportamiento por Intento ($n = \text{reintentos}$ acumulados)
+### 6.2. Semántica de Intentos y Reintentos
+La semántica adoptada cumple estrictamente con el diseño aprobado en TASK-JUD-04-R2 y la restricción de esquema CHECK de la base de datos PostgreSQL (`reintentos <= max_reintentos`, con `max_reintentos = 5`):
+- **1 Intento Inicial Inmediato:** Se ejecuta cuando el evento está recién registrado (`reintentos = 0`). No aplica backoff previo.
+- **4 Reintentos Programados con Full Jitter ($n = 1, 2, 3, 4$):** Cada fallo incrementa el contador de `reintentos` de forma atómica y programa el `proximo_reintento_en` aplicando la fórmula con $n = \text{reintentos}$ resultantes.
+- **5 Intentos Totales Máximos:** Al fallar por 5ª vez total (cuando `reintentos == 4` y falla el intento), la condición `reintentos + 1 >= max_reintentos` ($4 + 1 \ge 5$) se evalúa verdadera. El evento pasa irreversiblemente a `estado_publicacion = 'FALLIDO'`, con `reintentos = 5`, anulando el lease y liberando el worker.
 
-| Intento ($n$) | Techo Base ($5 \times 2^n$) | Rango de Espera Uniforme ($t_{\text{wait}}$) | Espera Promedio |
-|---|---|---|---|
-| **$n = 0$** | 5 s | $[0.0\text{ s}, 5.0\text{ s}]$ | 2.5 s |
-| **$n = 1$** | 10 s | $[0.0\text{ s}, 10.0\text{ s}]$ | 5.0 s |
-| **$n = 2$** | 20 s | $[0.0\text{ s}, 20.0\text{ s}]$ | 10.0 s |
-| **$n = 3$** | 40 s | $[0.0\text{ s}, 40.0\text{ s}]$ | 20.0 s |
-| **$n = 4$** | 80 s | $[0.0\text{ s}, 80.0\text{ s}]$ | 40.0 s |
-| **$n \ge 5$** | $\min(300, 160\text{ s}) = 160\text{ s}$ | $[0.0\text{ s}, 160.0\text{ s}]$ | Agotado: pasa a `FALLIDO` |
+| Fallo Ocurrido | Estado Previo | Contador Tras Fallo ($n$) | Techo Base ($5 \times 2^n$) | Rango de Espera Uniforme ($t_{\text{wait}}$) | Estado Resultante |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| **1º Fallo** (falla intento inicial) | `reintentos = 0` | $n = 1$ | 10 s | $[0.0\text{ s}, 10.0\text{ s}]$ | `PENDIENTE` (reintento programado) |
+| **2º Fallo** (falla 1º reintento) | `reintentos = 1` | $n = 2$ | 20 s | $[0.0\text{ s}, 20.0\text{ s}]$ | `PENDIENTE` (reintento programado) |
+| **3º Fallo** (falla 2º reintento) | `reintentos = 2` | $n = 3$ | 40 s | $[0.0\text{ s}, 40.0\text{ s}]$ | `PENDIENTE` (reintento programado) |
+| **4º Fallo** (falla 3º reintento) | `reintentos = 3` | $n = 4$ | 80 s | $[0.0\text{ s}, 80.0\text{ s}]$ | `PENDIENTE` (reintento programado) |
+| **5º Fallo** (falla 4º reintento) | `reintentos = 4` | $n = 5$ | $\min(300, 160\text{ s}) = 160\text{ s}$ | N/A (límite alcanzado) | `FALLIDO` (terminal, lease nulo) |
 
-El valor de `proximo_reintento_en` se calcula y asienta atómicamente al producirse el fallo, impidiendo que el sweeper o el publicador reprocesen el evento antes del instante programado.
+El valor de `proximo_reintento_en` se calcula y asienta atómicamente en la misma sentencia UPDATE junto con el incremento de `reintentos`, impidiendo que el sweeper o el publicador reprocesen el evento antes del instante programado.
 
 ---
 
@@ -320,17 +377,18 @@ Propiedades incorporadas en `application.yml` y sobreescribibles mediante variab
 |---|---|---|---|
 | `spring.rabbitmq.host` | `RABBITMQ_HOST` | `127.0.0.1` | Dirección IP o hostname del broker RabbitMQ. |
 | `spring.rabbitmq.port` | `RABBITMQ_PORT` | `5672` | Puerto estándar del protocolo AMQP 0-9-1. |
-| `spring.rabbitmq.username` | `RABBITMQ_USERNAME` | `rabbit_dev` | Usuario autenticado en el Virtual Host. |
+| `spring.rabbitmq.username` | `RABBITMQ_USER` | `rabbit_dev` | Usuario autenticado en el Virtual Host. |
 | `spring.rabbitmq.password` | `RABBITMQ_PASSWORD` | `rabbit_dev_pass` | Credencial secreta de RabbitMQ. |
-| `spring.rabbitmq.virtual-host` | `RABBITMQ_VHOST` | `/` | Virtual host configurado. |
 | `spring.rabbitmq.publisher-confirm-type` | N/A | `correlated` | Modo de confirmación correlacionada de publicaciones. |
 | `spring.rabbitmq.publisher-returns` | N/A | `true` | Habilitación de callbacks para mensajes inenrutables. |
 | `spring.rabbitmq.template.mandatory` | N/A | `true` | Envío obligatorio de eventos con validación de ruta. |
-| `scs.outbox.publisher.enabled` | `OUTBOX_PUBLISHER_ENABLED` | `true` | Interruptor general del publicador en segundo plano. |
-| `scs.outbox.publisher.batch-size` | `OUTBOX_BATCH_SIZE` | `50` | Límite máximo de eventos reservados por ciclo de sondeo. |
-| `scs.outbox.publisher.lease-duration-seconds` | `OUTBOX_LEASE_DURATION_SECONDS` | `30` | Vigencia en segundos del fencing token asignado a un worker. |
-| `scs.outbox.publisher.fixed-delay-ms` | `OUTBOX_FIXED_DELAY_MS` | `5000` | Intervalo de sondeo en milisegundos del publicador outbox. |
-| `scs.outbox.sweeper.fixed-delay-ms` | `OUTBOX_SWEEPER_FIXED_DELAY_MS` | `15000` | Intervalo de ejecución en milisegundos del sweeper de leases. |
+| `app.judicial.codigo-distrito-judicial` | `JUDICIAL_DISTRICT_CODE` | `AYAC` | Código institucional del distrito judicial. |
+| `app.outbox.publisher.enabled` | `OUTBOX_PUBLISHER_ENABLED` | `true` | Interruptor general del publicador en segundo plano. |
+| `app.outbox.publisher.batch-size` | `OUTBOX_PUBLISHER_BATCH_SIZE` | `10` | Límite máximo de eventos reservados por ciclo de sondeo. |
+| `app.outbox.publisher.lease-duration-seconds` | `OUTBOX_LEASE_DURATION_SECONDS` | `60` | Vigencia en segundos del fencing token asignado a un worker. |
+| `app.outbox.publisher.fixed-delay-ms` | `OUTBOX_PUBLISHER_DELAY_MS` | `5000` | Intervalo de sondeo en milisegundos del publicador outbox. |
+| `app.outbox.sweeper.enabled` | `OUTBOX_SWEEPER_ENABLED` | `true` | Interruptor general del sweeper de recuperación de leases. |
+| `app.outbox.sweeper.fixed-delay-ms` | `OUTBOX_SWEEPER_DELAY_MS` | `30000` | Intervalo de ejecución en milisegundos del sweeper de leases. |
 
 ---
 
@@ -341,8 +399,8 @@ Propiedades incorporadas en `application.yml` y sobreescribibles mediante variab
 | Clase de Prueba | Pruebas | Resultado | Aspectos Verificados |
 |---|---|---|---|
 | `RabbitMqTopologyTest` | 4 | **PASÓ** | Exchanges, colas de negocio, DLXs, DLQs sin DLX cíclico y bindings. |
-| `OutboxEventInvariantsTest` | 4 | **PASÓ** | Validación de estados permitidos, invariantes de lease y campos obligatorios. |
-| `FullJitterBackoffTest` | 3 | **PASÓ** | Distribución uniforme de espera, acotamiento superior a 300 s y ausencia de valores negativos. |
+| `OutboxEventInvariantsTest` | 5 | **PASÓ** | Validación de estados permitidos, invariantes de lease, campos obligatorios y semántica de 5 intentos totales (1 inicial + 4 reintentos). |
+| `FullJitterBackoffTest` | 4 | **PASÓ** | Distribución uniforme de espera, acotamiento superior a 300 s, ausencia de valores negativos y validación de 4 reintentos con Full Jitter. |
 | `JudicialEventEnvelopeTest` | 2 | **PASÓ** | Generación del sobre canónico v1.0, serialización JSON y mapeo de atributos. |
 | `OutboxPublisherUnitTest` | 4 | **PASÓ** | Aislamiento con Mocks: Publisher ACK, NACK con Full Jitter, NO_ROUTE return y detección de colisión de lease. |
 | `OutboxSweeperUnitTest` | 2 | **PASÓ** | Aislamiento con Mocks: Revocación de lease vencido con Full Jitter y transición a `FALLIDO` tras 5 intentos. |
@@ -363,7 +421,7 @@ Todas las pruebas siguientes se ejecutaron contra un motor PostgreSQL 16.16 real
 | **08** | `test08_topologiaSegregada` | **PASÓ** | Enrutamiento estricto: `judicial.deposito.#` llega exclusivamente a la cola de depósitos y `judicial.solicitud.#` a la de solicitudes. |
 | **09** | `test09_errorPermanenteDlqSinReintento` | **PASÓ** | Envío de mensaje con versión incompatible (`99.0-INCOMPATIBLE`); consumidor emite NACK sin requeue y el mensaje se aloja en la DLQ. |
 | **10** | `test10_errorTransitorioReintentosLocales` | **PASÓ** | Simulación de excepción en el consumidor; rollback de transacción sin asentar en `mensaje_consumido`, seguido de reintento exitoso. |
-| **11** | `test11_ackPostCommitEnRedelivery` | **PASÓ** | Redelivery de un mensaje ya confirmado: el consumidor detecta el ID en `mensaje_consumido`, omite el efecto secundario y emite ACK. |
+| **11** | `test11_caidaFisicaEntreCommitYRedelivery` | **PASÓ** | Caída física entre commit y ACK (aborto abrupto de socket TCP RabbitMQ); broker reentrega con `isRedeliver()=true`; consumidor deduplica en `mensaje_consumido`, ejecuta el efecto secundario exactamente 1 vez y emite `basicAck` final. |
 | **12** | `test12_idempotenciaConsumidorDeduplicacion` | **PASÓ** | Envío de 5 entregas consecutivas del mismo evento: la lógica de negocio se ejecuta exactamente 1 vez; las 4 restantes son deduplicadas. |
 | **13** | `test13_independenciaConsumidoresClaveCompuesta` | **PASÓ** | Dos consumidores independientes (`consumidor-A`, `consumidor-B`) consumen exitosamente el mismo `id_evento` sin bloquearse entre sí. |
 | **14** | `test14_eventoVersionadoDeposito` | **PASÓ** | Registro y publicación de evento de nueva versión `DEPOSITO_VERSIONADO`, enrutamiento hacia la cola de depósitos y consumo verificado. |
@@ -375,12 +433,11 @@ Todas las pruebas siguientes se ejecutaron contra un motor PostgreSQL 16.16 real
 [INFO] ------------------------------------------------------------------------
 [INFO] Results:
 [INFO] 
-[INFO] Tests run: 107, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 109, Failures: 0, Errors: 0, Skipped: 0
 [INFO] 
 [INFO] ------------------------------------------------------------------------
 [INFO] BUILD SUCCESS
 [INFO] ------------------------------------------------------------------------
-[INFO] Total time:  31.427 s
 ```
 
 ---

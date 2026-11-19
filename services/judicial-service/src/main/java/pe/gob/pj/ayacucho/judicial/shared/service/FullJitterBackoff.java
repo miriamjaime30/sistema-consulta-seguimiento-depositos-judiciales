@@ -10,15 +10,21 @@ import java.util.concurrent.ThreadLocalRandom;
  * Calculador de reintentos basado en Full Jitter canónico (Brooker, AWS Research).
  * Fórmula: t_wait = Uniforme(0, min(300 s, 5 s * 2^n))
  *
- * El índice n representa el número de fallos previos (1 a 5).
- * El intento inicial (n=0) es inmediato (espera 0s).
+ * Semántica aprobada en TASK-JUD-04-R2:
+ * - Intento 1: Inmediato (n=0, espera 0s).
+ * - Fallo 1: Primer reintento programado (n=1, espera U(0, 10s)).
+ * - Fallo 2: Segundo reintento programado (n=2, espera U(0, 20s)).
+ * - Fallo 3: Tercer reintento programado (n=3, espera U(0, 40s)).
+ * - Fallo 4: Cuarto reintento programado (n=4, espera U(0, 80s)).
+ * - Fallo 5: Transición terminal a FALLIDO (se agotan los 5 intentos totales = 1 inicial + 4 reintentos).
  */
 @Component
 public class FullJitterBackoff {
 
     public static final long BASE_SEGUNDOS = 5L;
     public static final long MAX_SEGUNDOS = 300L;
-    public static final int MAX_REINTENTOS = 5;
+    public static final int MAX_REINTENTOS_ADICIONALES = 4; // 4 reintentos adicionales tras intento inicial
+    public static final int MAX_INTENTOS_TOTALES = 5;       // 5 intentos totales (techo terminal)
 
     /**
      * Calcula los milisegundos de espera para el intento n-ésimo aplicando Full Jitter sin sesgo.

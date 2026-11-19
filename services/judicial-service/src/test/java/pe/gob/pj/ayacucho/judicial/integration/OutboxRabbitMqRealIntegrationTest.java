@@ -1,11 +1,15 @@
 package pe.gob.pj.ayacucho.judicial.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.GetResponse;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.ReturnedMessage;
+import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -500,11 +504,16 @@ public class OutboxRabbitMqRealIntegrationTest {
                 "El registro de deduplicación debe quedar asentado tras el reintento exitoso");
     }
 
-    // ── 11. Caída entre Commit y ACK (Redelivery) ─────────────────────────────
+    // ── 11. Caída Física entre Commit y ACK (Redelivery con Broker Real) ───────────
     @Test
     @Order(11)
-    @DisplayName("11. Caída entre commit y ACK: broker redespacha con redelivered=true y deduplica sin efecto secundario")
-    void test11_caidaEntreCommitYRedelivery() {
+    @DisplayName("11. Caída física entre commit y ACK: broker real redespacha con redelivered=true y deduplica sin efecto secundario")
+    void test11_caidaFisicaEntreCommitYRedelivery() throws Exception {
+        String testQueueName = "scs.judicial.test-redelivery.queue";
+        Queue testQueue = new Queue(testQueueName, true, false, false);
+        rabbitAdmin.declareQueue(testQueue);
+        rabbitAdmin.purgeQueue(testQueueName);
+
         UUID idEvento = UUID.randomUUID();
         JudicialEventEnvelope envelope = new JudicialEventEnvelope(
                 idEvento,
@@ -514,28 +523,87 @@ public class OutboxRabbitMqRealIntegrationTest {
                 "deposito_judicial",
                 "11001",
                 UUID.randomUUID(),
-                objectMapper.createObjectNode()
+                objectMapper.readTree("{\"monto\":11000}")
         );
+
+        // 1. Publicar mensaje real al broker RabbitMQ directamente en la cola de prueba
+        byte[] body = objectMapper.writeValueAsBytes(envelope);
+        rabbitTemplate.send("", testQueueName, new Message(body, new MessageProperties()));
 
         AtomicInteger ejecucionesEfecto = new AtomicInteger(0);
+        String consumidorId = "consumidor-redelivery-fisico";
 
-        // 1. Primera entrega: Se procesa y comitea en PostgreSQL, pero cae antes del basicAck
-        boolean primero = idempotentConsumerService.procesarEventoTransaccional(
-                envelope,
-                "consumidor-redelivery-test",
+        // 2. Primera entrega: Consumidor abre conexión física NATIVA y extrae el mensaje (sin autoAck)
+        org.springframework.amqp.rabbit.connection.CachingConnectionFactory ccf =
+                (org.springframework.amqp.rabbit.connection.CachingConnectionFactory) rabbitTemplate.getConnectionFactory();
+        com.rabbitmq.client.Connection nativeConn1 = ccf.getRabbitConnectionFactory().newConnection();
+        com.rabbitmq.client.Channel nativeCh1 = nativeConn1.createChannel();
+
+        GetResponse resp1 = nativeCh1.basicGet(testQueueName, false);
+        assertNotNull(resp1, "El mensaje debe estar disponible en RabbitMQ para la primera entrega");
+        assertFalse(resp1.getEnvelope().isRedeliver(), "La primera entrega NO debe tener la bandera redelivered");
+
+        JudicialEventEnvelope recibido1 = objectMapper.readValue(resp1.getBody(), JudicialEventEnvelope.class);
+        assertEquals(idEvento, recibido1.getEventId());
+
+        // 3. Ejecutar y confirmar el commit de la transacción en PostgreSQL 16
+        boolean procesado1 = idempotentConsumerService.procesarEventoTransaccional(
+                recibido1,
+                consumidorId,
                 ejecucionesEfecto::incrementAndGet
         );
-        assertTrue(primero, "El primer intento debió procesarse");
-        assertEquals(1, ejecucionesEfecto.get());
+        assertTrue(procesado1, "El primer procesamiento debió completarse y confirmar commit en PostgreSQL");
+        assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio debió ejecutarse exactamente 1 vez");
 
-        // 2. Redelivery por caída: RabbitMQ reenvía el mensaje
-        boolean segundo = idempotentConsumerService.procesarEventoTransaccional(
-                envelope,
-                "consumidor-redelivery-test",
+        // Verificar que quedó registrado en PostgreSQL
+        assertTrue(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(consumidorId, idEvento),
+                "El evento debe estar registrado en mensaje_consumido");
+
+        // 4 y 5. SIMULACIÓN DE CAÍDA ABRUPTA:
+        // Se evita deliberadamente emitir nativeCh1.basicAck(...), y se CIERRA ABRUPTAMENTE la conexión física TCP!
+        nativeCh1.close();
+        nativeConn1.abort(); // Cierre abrupto de la conexión TCP nativa
+
+        // 6 y 7. El broker RabbitMQ detecta la pérdida de conexión sin ACK y reencola físicamente el mensaje.
+        // Abrimos un nuevo canal nativo para recibir la reentrega física
+        com.rabbitmq.client.Connection nativeConn2 = ccf.getRabbitConnectionFactory().newConnection();
+        com.rabbitmq.client.Channel nativeCh2 = nativeConn2.createChannel();
+
+        GetResponse resp2 = null;
+        for (int i = 0; i < 30; i++) {
+            resp2 = nativeCh2.basicGet(testQueueName, false);
+            if (resp2 != null) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertNotNull(resp2, "RabbitMQ debió reentregar físicamente el mensaje no confirmado tras el cierre de conexión");
+
+        // 7. COMPROBACIÓN DEL INDICADOR REDELIVERED
+        assertTrue(resp2.getEnvelope().isRedeliver(), "RabbitMQ DEBE marcar redelivered=true en la reentrega física tras la caída de la conexión");
+
+        JudicialEventEnvelope recibido2 = objectMapper.readValue(resp2.getBody(), JudicialEventEnvelope.class);
+        assertEquals(idEvento, recibido2.getEventId());
+
+        // 8 y 9. El consumidor detecta el duplicado en mensaje_consumido y omite el efecto secundario
+        boolean procesado2 = idempotentConsumerService.procesarEventoTransaccional(
+                recibido2,
+                consumidorId,
                 ejecucionesEfecto::incrementAndGet
         );
-        assertFalse(segundo, "El reintento debe detectarse como duplicado");
-        assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio NO debe haberse ejecutado dos veces");
+        assertFalse(procesado2, "La reentrega debe detectarse como duplicada en PostgreSQL");
+        assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio NO debe ejecutarse una segunda vez");
+
+        // 10. La segunda entrega física se confirma mediante basicAck exitosamente
+        nativeCh2.basicAck(resp2.getEnvelope().getDeliveryTag(), false);
+
+        // Comprobar que la cola queda vacía tras el ACK
+        GetResponse respVacia = nativeCh2.basicGet(testQueueName, true);
+        assertNull(respVacia, "La cola debe quedar completamente vacía tras el basicAck post-commit");
+
+        nativeCh2.close();
+        nativeConn2.close();
+        rabbitAdmin.deleteQueue(testQueueName);
     }
 
     // ── 12. Un Solo Efecto de Negocio Ante Duplicados ─────────────────────────

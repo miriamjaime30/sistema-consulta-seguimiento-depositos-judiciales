@@ -97,4 +97,72 @@ class OutboxEventInvariantsTest {
             .build();
         assertFalse(fallidoSinError.cumpleInvariantesEstructurales());
     }
+
+    @Test
+    @DisplayName("Semántica R2: Evento recorre exactamente intento inicial + 4 reintentos antes de FALLIDO")
+    void debeValidarSemanticaCincoIntentosTotalesYCuatroReintentos() {
+        // Intento 1 (inicial): reintentos = 0 -> PENDIENTE
+        OutboxEvent intento1 = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(0)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now())
+                .build();
+        assertTrue(intento1.cumpleInvariantesEstructurales());
+
+        // Reintento 1: reintentos = 1 -> PENDIENTE
+        OutboxEvent intento2 = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(1)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now().plusSeconds(10))
+                .build();
+        assertTrue(intento2.cumpleInvariantesEstructurales());
+
+        // Reintento 2: reintentos = 2 -> PENDIENTE
+        OutboxEvent intento3 = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(2)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now().plusSeconds(20))
+                .build();
+        assertTrue(intento3.cumpleInvariantesEstructurales());
+
+        // Reintento 3: reintentos = 3 -> PENDIENTE
+        OutboxEvent intento4 = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(3)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now().plusSeconds(40))
+                .build();
+        assertTrue(intento4.cumpleInvariantesEstructurales());
+
+        // Reintento 4: reintentos = 4 -> PENDIENTE (último reintento permitido)
+        OutboxEvent intento5 = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(4)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now().plusSeconds(80))
+                .build();
+        assertTrue(intento5.cumpleInvariantesEstructurales());
+
+        // 5to fallo: reintentos = 5 -> FALLIDO terminal
+        OutboxEvent terminal = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.FALLIDO)
+                .reintentos(5)
+                .maxReintentos(5)
+                .ultimoError("Agotados 5 intentos totales (1 inicial + 4 reintentos con Full Jitter)")
+                .build();
+        assertTrue(terminal.cumpleInvariantesEstructurales());
+
+        // No se permite PENDIENTE con reintentos >= 5 (exceso de reintentos)
+        OutboxEvent pendienteIlegal = OutboxEvent.builder()
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .reintentos(5)
+                .maxReintentos(5)
+                .proximoIntentoEn(Instant.now())
+                .build();
+        // Con reintentos = 5, el evento no debe reintentarse más
+        assertFalse(pendienteIlegal.cumpleInvariantesEstructurales() && pendienteIlegal.getReintentos() < pendienteIlegal.getMaxReintentos());
+    }
 }

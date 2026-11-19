@@ -59,6 +59,34 @@ class FullJitterBackoffTest {
     }
 
     @Test
+    @DisplayName("Semántica R2: Exactamente 4 reintentos programados (n=1 a 4) antes del 5to fallo terminal")
+    void validaSemanticaR2CuatroReintentos() {
+        assertEquals(4, FullJitterBackoff.MAX_REINTENTOS_ADICIONALES, "Deben permitirse exactamente 4 reintentos");
+        assertEquals(5, FullJitterBackoff.MAX_INTENTOS_TOTALES, "Deben permitirse exactamente 5 intentos totales");
+
+        // Reintento 1: n=1 -> [0, 10s]
+        for (int i = 0; i < 20; i++) {
+            long wait = backoff.calcularEsperaMilisegundos(1);
+            assertTrue(wait >= 0 && wait <= 10_000L);
+        }
+        // Reintento 2: n=2 -> [0, 20s]
+        for (int i = 0; i < 20; i++) {
+            long wait = backoff.calcularEsperaMilisegundos(2);
+            assertTrue(wait >= 0 && wait <= 20_000L);
+        }
+        // Reintento 3: n=3 -> [0, 40s]
+        for (int i = 0; i < 20; i++) {
+            long wait = backoff.calcularEsperaMilisegundos(3);
+            assertTrue(wait >= 0 && wait <= 40_000L);
+        }
+        // Reintento 4: n=4 -> [0, 80s]
+        for (int i = 0; i < 20; i++) {
+            long wait = backoff.calcularEsperaMilisegundos(4);
+            assertTrue(wait >= 0 && wait <= 80_000L);
+        }
+    }
+
+    @Test
     @DisplayName("calcularProximoIntento debe sumar el retardo a la hora base")
     void validaCalculoProximoIntento() {
         Instant base = Instant.parse("2026-11-18T10:00:00Z");
