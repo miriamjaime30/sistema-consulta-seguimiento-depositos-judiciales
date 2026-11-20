@@ -16,7 +16,7 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * Implementación estricta y verificable del estándar RFC 8785 (JSON Canonicalization Scheme - JCS).
+ * Implementación del estándar RFC 8785 (JSON Canonicalization Scheme - JCS).
  *
  * <p><b>Reglas de Canonización RFC 8785:</b>
  * <ol>
@@ -27,19 +27,13 @@ import java.util.List;
  *       <ul>
  *         <li>{@code null}: Se preserva como literal {@code null}.</li>
  *         <li>{@code boolean}: Literales {@code true} o {@code false}.</li>
- *         <li>{@code string}: Delimitado por comillas dobles con escape estricto.</li>
- *         <li>{@code number}: Enteros representados sin exponente ni ceros superfluos;
- *             dentro del rango seguro IEEE-754 [-(2^53 - 1), 2^53 - 1].</li>
+ *         <li>{@code string}: Delimitado por comillas dobles con escape estricto de caracteres de control
+ *             (rango 0x00 a 0x1F como escape hexadecimal de 4 digitos en minusculas), comillas y barras inversas.</li>
+ *         <li>{@code number}: Formateo conforme a ECMAScript / JCS (enteros sin exponente ni punto;
+ *             cero negativo -0 como 0; rechazo de NaN e Infinity).</li>
  *       </ul>
  *   </li>
  * </ol>
- *
- * <p><b>Referencias de Estándar y Coordinadas de Bibliotecas Externas:</b>
- * <ul>
- *   <li>RFC 8785: <a href="https://www.rfc-editor.org/rfc/rfc8785">JSON Canonicalization Scheme (JCS)</a></li>
- *   <li>Referencia Maven Central: {@code io.github.erdtman:java-json-canonicalization:1.1} (Apache-2.0, Samuel Erdtman)</li>
- *   <li>Referencia WebPKI: {@code org.webpki:json-canonicalization:1.2.0} (Apache-2.0, Anders Rundgren)</li>
- * </ul>
  */
 @Component
 public class Rfc8785Canonicalizer {
@@ -50,12 +44,6 @@ public class Rfc8785Canonicalizer {
         this.objectMapper = objectMapper;
     }
 
-    /**
-     * Canoniza un objeto Java serializable conforme a RFC 8785.
-     *
-     * @param object Objeto Java a canonizar
-     * @return Resultado inmutable con string canónico, bytes UTF-8 y SHA-256
-     */
     public CanonicalizationResult canonicalize(Object object) {
         try {
             String rawJson = objectMapper.writeValueAsString(object);
@@ -65,12 +53,6 @@ public class Rfc8785Canonicalizer {
         }
     }
 
-    /**
-     * Canoniza una cadena JSON cruda conforme a RFC 8785.
-     *
-     * @param rawJson Cadena JSON válida
-     * @return Resultado inmutable con string canónico, bytes UTF-8 y SHA-256
-     */
     public CanonicalizationResult canonicalizeJson(String rawJson) {
         if (rawJson == null) {
             throw new IllegalArgumentException("La cadena JSON no puede ser nula");
@@ -83,6 +65,8 @@ public class Rfc8785Canonicalizer {
             byte[] canonicalBytes = canonicalString.getBytes(StandardCharsets.UTF_8);
             String sha256Hex = computeSha256(canonicalBytes);
             return new CanonicalizationResult(canonicalString, canonicalBytes, sha256Hex);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException("Error al procesar JSON para canonización RFC 8785: " + e.getMessage(), e);
         }
@@ -94,12 +78,7 @@ public class Rfc8785Canonicalizer {
         } else if (node.isBoolean()) {
             sb.append(node.asBoolean() ? "true" : "false");
         } else if (node.isNumber()) {
-            if (node.isIntegralNumber()) {
-                sb.append(node.asText());
-            } else {
-                // Formato estándar para números flotantes según especificación ECMAScript / JCS
-                sb.append(node.asText());
-            }
+            serializeNumber(node, sb);
         } else if (node.isTextual()) {
             escapeString(node.asText(), sb);
         } else if (node.isArray()) {
@@ -138,9 +117,46 @@ public class Rfc8785Canonicalizer {
         }
     }
 
-    /**
-     * Escape de cadenas conforme a RFC 8785 Sección 3.2.2.2.
-     */
+    private void serializeNumber(JsonNode node, StringBuilder sb) {
+        if (node.isIntegralNumber()) {
+            sb.append(node.asLong());
+            return;
+        }
+        double d = node.asDouble();
+        if (Double.isNaN(d) || Double.isInfinite(d)) {
+            throw new IllegalArgumentException("Valores NaN o Infinity no son permitidos en RFC 8785");
+        }
+        if (d == 0.0) { // Maneja tanto +0.0 como -0.0 -> "0"
+            sb.append('0');
+            return;
+        }
+        if (d == Math.rint(d) && Math.abs(d) <= 9007199254740991.0) {
+            sb.append((long) d);
+            return;
+        }
+        sb.append(formatEcmaScriptDouble(d));
+    }
+
+    private String formatEcmaScriptDouble(double d) {
+        if (d < 0) {
+            return "-" + formatEcmaScriptDouble(-d);
+        }
+        String str = Double.toString(d);
+        int eIndex = str.indexOf('E');
+        if (eIndex != -1) {
+            String mantissa = str.substring(0, eIndex);
+            String exponent = str.substring(eIndex + 1);
+            if (!exponent.startsWith("-") && !exponent.startsWith("+")) {
+                exponent = "+" + exponent;
+            }
+            return mantissa + "e" + exponent;
+        }
+        if (str.endsWith(".0")) {
+            return str.substring(0, str.length() - 2);
+        }
+        return str;
+    }
+
     private void escapeString(String s, StringBuilder out) {
         out.append('"');
         for (int i = 0; i < s.length(); i++) {

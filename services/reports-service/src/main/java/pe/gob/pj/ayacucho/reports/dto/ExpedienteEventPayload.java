@@ -9,14 +9,14 @@ import java.time.Instant;
 
 /**
  * Contrato de payload para eventos de dominio del agregado Expediente (Outbox V2 / ECST).
- * Transporta el estado enriquecido y consolidado del expediente para proyecciones analíticas.
+ * Representa exactamente la estructura emitida por judicial-service para proyecciones analíticas.
  *
  * <p><b>Principio de minimización de datos (Ley N° 29733 de Protección de Datos Personales):</b>
  * Excluye rigurosamente nombres de magistrados (juez), secretarios y datos personales de justiciables.
  *
  * <p><b>Límites Numéricos IEEE-754 / JCS:</b>
  * Defensas de rango del consumidor aplicadas sobre {@code expedienteId} y {@code versionAgregado}:
- * Límite máximo seguro: 9,007,199,254,740,991 ($2^{53} - 1$).
+ * Límite máximo seguro: 9,007,199,254,740,991 (2^53 - 1).
  */
 @JsonInclude(JsonInclude.Include.ALWAYS)
 public record ExpedienteEventPayload(
@@ -61,4 +61,15 @@ public record ExpedienteEventPayload(
     @Max(value = 9007199254740991L, message = "versionAgregado excede el límite seguro IEEE-754 (2^53 - 1)")
     Long versionAgregado
 ) {
+    public static final long MIN_SAFE_INTEGER = 1L;
+    public static final long MAX_SAFE_INTEGER = 9007199254740991L;
+
+    public ExpedienteEventPayload {
+        if (expedienteId != null && (expedienteId < MIN_SAFE_INTEGER || expedienteId > MAX_SAFE_INTEGER)) {
+            throw new IllegalArgumentException("expedienteId debe estar en el rango seguro [1, 9007199254740991]: " + expedienteId);
+        }
+        if (versionAgregado != null && (versionAgregado < MIN_SAFE_INTEGER || versionAgregado > MAX_SAFE_INTEGER)) {
+            throw new IllegalArgumentException("versionAgregado debe estar en el rango seguro [1, 9007199254740991]: " + versionAgregado);
+        }
+    }
 }

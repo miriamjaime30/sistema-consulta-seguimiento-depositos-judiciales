@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JudicialEventEnvelopeValidationTest {
 
@@ -67,29 +68,104 @@ class JudicialEventEnvelopeValidationTest {
     }
 
     @Test
-    @DisplayName("Rechaza expedienteId fuera de rango (< 1 o > 9007199254740991)")
-    void testRechazaExpedienteIdInvalido() {
-        ExpedienteEventPayload payloadMenor = crearPayloadValido(0L, 1L);
-        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMenor = validator.validate(payloadMenor);
-        assertThat(violationsMenor).anyMatch(v -> v.getPropertyPath().toString().equals("expedienteId"));
+    @DisplayName("Validación efectiva de expedienteId: Bean Validation y Constructor rechazan valores fuera de rango")
+    void testValidacionExpedienteId() {
+        // 1. Constructor domain check
+        assertThatThrownBy(() -> crearPayloadValido(0L, 1L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("expedienteId");
 
-        ExpedienteEventPayload payloadMayor = crearPayloadValido(9007199254740992L, 1L);
-        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMayor = validator.validate(payloadMayor);
-        assertThat(violationsMayor).anyMatch(v -> v.getPropertyPath().toString().equals("expedienteId"));
+        assertThatThrownBy(() -> crearPayloadValido(-1L, 1L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("expedienteId");
+
+        assertThatThrownBy(() -> crearPayloadValido(9007199254740992L, 1L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("expedienteId");
+
+        // 2. Bean Validation metadata checks
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMin =
+            validator.validateValue(ExpedienteEventPayload.class, "expedienteId", 0L);
+        assertThat(violationsMin).isNotEmpty();
+
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMax =
+            validator.validateValue(ExpedienteEventPayload.class, "expedienteId", 9007199254740992L);
+        assertThat(violationsMax).isNotEmpty();
+
+        // 3. Valor límite seguro máximo (2^53 - 1) es aceptado
+        ExpedienteEventPayload payloadMax = crearPayloadValido(9007199254740991L, 1L);
+        assertThat(payloadMax.expedienteId()).isEqualTo(9007199254740991L);
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsValidMax =
+            validator.validateValue(ExpedienteEventPayload.class, "expedienteId", 9007199254740991L);
+        assertThat(violationsValidMax).isEmpty();
     }
 
     @Test
-    @DisplayName("Rechaza aggregateVersion fuera de rango (< 1 o > 9007199254740991)")
-    void testRechazaAggregateVersionInvalido() {
+    @DisplayName("Validación efectiva de aggregateVersion: Bean Validation y Constructor rechazan valores fuera de rango")
+    void testValidacionAggregateVersion() {
         ExpedienteEventPayload payload = crearPayloadValido(10520L, 1L);
 
-        JudicialEventEnvelope envelopeMenor = crearSobreValido(0L, payload);
-        Set<ConstraintViolation<JudicialEventEnvelope>> violationsMenor = validator.validate(envelopeMenor);
-        assertThat(violationsMenor).anyMatch(v -> v.getPropertyPath().toString().equals("aggregateVersion"));
+        // 1. Constructor domain check
+        assertThatThrownBy(() -> crearSobreValido(0L, payload))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("aggregateVersion");
 
-        JudicialEventEnvelope envelopeMayor = crearSobreValido(9007199254740992L, payload);
-        Set<ConstraintViolation<JudicialEventEnvelope>> violationsMayor = validator.validate(envelopeMayor);
-        assertThat(violationsMayor).anyMatch(v -> v.getPropertyPath().toString().equals("aggregateVersion"));
+        assertThatThrownBy(() -> crearSobreValido(-5L, payload))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("aggregateVersion");
+
+        assertThatThrownBy(() -> crearSobreValido(9007199254740992L, payload))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("aggregateVersion");
+
+        // 2. Bean Validation metadata checks
+        Set<ConstraintViolation<JudicialEventEnvelope>> violationsMin =
+            validator.validateValue(JudicialEventEnvelope.class, "aggregateVersion", 0L);
+        assertThat(violationsMin).isNotEmpty();
+
+        Set<ConstraintViolation<JudicialEventEnvelope>> violationsMax =
+            validator.validateValue(JudicialEventEnvelope.class, "aggregateVersion", 9007199254740992L);
+        assertThat(violationsMax).isNotEmpty();
+
+        // 3. Valor límite seguro máximo (2^53 - 1) es aceptado
+        JudicialEventEnvelope envelopeMax = crearSobreValido(9007199254740991L, payload);
+        assertThat(envelopeMax.getAggregateVersion()).isEqualTo(9007199254740991L);
+        Set<ConstraintViolation<JudicialEventEnvelope>> violationsValidMax =
+            validator.validateValue(JudicialEventEnvelope.class, "aggregateVersion", 9007199254740991L);
+        assertThat(violationsValidMax).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Validación efectiva de versionAgregado: Bean Validation y Constructor rechazan valores fuera de rango")
+    void testValidacionVersionAgregado() {
+        // 1. Constructor domain check
+        assertThatThrownBy(() -> crearPayloadValido(10520L, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("versionAgregado");
+
+        assertThatThrownBy(() -> crearPayloadValido(10520L, -10L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("versionAgregado");
+
+        assertThatThrownBy(() -> crearPayloadValido(10520L, 9007199254740992L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("versionAgregado");
+
+        // 2. Bean Validation metadata checks
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMin =
+            validator.validateValue(ExpedienteEventPayload.class, "versionAgregado", 0L);
+        assertThat(violationsMin).isNotEmpty();
+
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsMax =
+            validator.validateValue(ExpedienteEventPayload.class, "versionAgregado", 9007199254740992L);
+        assertThat(violationsMax).isNotEmpty();
+
+        // 3. Valor límite seguro máximo (2^53 - 1) es aceptado
+        ExpedienteEventPayload payloadMax = crearPayloadValido(10520L, 9007199254740991L);
+        assertThat(payloadMax.versionAgregado()).isEqualTo(9007199254740991L);
+        Set<ConstraintViolation<ExpedienteEventPayload>> violationsValidMax =
+            validator.validateValue(ExpedienteEventPayload.class, "versionAgregado", 9007199254740991L);
+        assertThat(violationsValidMax).isEmpty();
     }
 
     @Test

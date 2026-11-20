@@ -20,14 +20,18 @@ import java.time.format.DateTimeFormatter;
 
 /**
  * Configuración de Jackson para Reports Service.
- * Garantiza formato microsegundo ISO-8601 UTC estricto (compatible con PostgreSQL TIMESTAMPTZ y RFC 8785)
- * sin omitir ceros de fracción de segundo (.000000Z).
+ * Garantiza formato ISO-8601 UTC estricto (compatible con PostgreSQL TIMESTAMPTZ y RFC 8785).
+ * Para precisión de microsegundos (como PostgreSQL TIMESTAMPTZ(6)), preserva 6 decimales sin omitir ceros (.000000Z).
+ * Para submilisegundos/nanosegundos, preserva la precisión completa sin truncar ni inventar fracciones.
  */
 @Configuration
 public class JacksonConfig {
 
     private static final DateTimeFormatter UTC_MICRO_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withZone(ZoneOffset.UTC);
+
+    private static final DateTimeFormatter UTC_NANO_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS'Z'").withZone(ZoneOffset.UTC);
 
     @Bean
     @Primary
@@ -41,7 +45,12 @@ public class JacksonConfig {
                 if (value == null) {
                     gen.writeNull();
                 } else {
-                    gen.writeString(UTC_MICRO_FORMATTER.format(value));
+                    int nano = value.getNano();
+                    if (nano % 1000 == 0) {
+                        gen.writeString(UTC_MICRO_FORMATTER.format(value));
+                    } else {
+                        gen.writeString(UTC_NANO_FORMATTER.format(value));
+                    }
                 }
             }
         });

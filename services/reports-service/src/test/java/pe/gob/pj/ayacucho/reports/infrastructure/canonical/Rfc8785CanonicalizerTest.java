@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class Rfc8785CanonicalizerTest {
 
@@ -140,5 +141,68 @@ class Rfc8785CanonicalizerTest {
         CanonicalizationResult result = canonicalizer.canonicalizeJson(json);
 
         assertThat(result.getCanonicalString()).isEqualTo("{\"id\":9007199254740991}");
+    }
+
+    @Test
+    @DisplayName("Canonización Unicode y ordenamiento por UTF-16 code units conforme a RFC 8785 sección 3.2.4")
+    void testOrdenamientoUtf16YUnicode() {
+        // En UTF-16 code units:
+        // 'a' (0x0061) < 'a'+'ñ'+'o' (0x0061, 0x00F1) < 'z' (0x007A) < "\uD800\uDC00" (0xD800) < "\uE000" (0xE000)
+        // Nota RFC 8785: U+10000 (\uD800\uDC00) ordena antes que U+E000 (\uE000) por UTF-16 code units
+        String json = "{\"\\uE000\":\"b\",\"\\uD800\\uDC00\":\"a\",\"z\":1,\"a\":2,\"año\":2026}";
+        CanonicalizationResult result = canonicalizer.canonicalizeJson(json);
+
+        String expected = "{\"a\":2,\"año\":2026,\"z\":1,\"\uD800\uDC00\":\"a\",\"\uE000\":\"b\"}";
+        assertThat(result.getCanonicalString()).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("Escape estricto de caracteres de control y comillas conforme a RFC 8785 sección 3.2.2.2")
+    void testEscapeCaracteresControl() {
+        String json = "{\"text\":\"line1\\nline2\\t\\b\\f\\r\\\"\\\\\\u0000\\u001f\"}";
+        CanonicalizationResult result = canonicalizer.canonicalizeJson(json);
+
+        assertThat(result.getCanonicalString())
+            .isEqualTo("{\"text\":\"line1\\nline2\\t\\b\\f\\r\\\"\\\\\\u0000\\u001f\"}");
+    }
+
+    @Test
+    @DisplayName("Representación de números según JCS: ceros, enteros negativos, flotantes y rechazo de NaN/Infinity")
+    void testRepresentacionNumerosJcs() {
+        // Cero y cero negativo deben producir "0"
+        assertThat(canonicalizer.canonicalizeJson("{\"zero\":0}").getCanonicalString())
+            .isEqualTo("{\"zero\":0}");
+        assertThat(canonicalizer.canonicalizeJson("{\"zero\":-0}").getCanonicalString())
+            .isEqualTo("{\"zero\":0}");
+        assertThat(canonicalizer.canonicalizeJson("{\"zero\":-0.0}").getCanonicalString())
+            .isEqualTo("{\"zero\":0}");
+
+        // Enteros negativos
+        assertThat(canonicalizer.canonicalizeJson("{\"val\":-42}").getCanonicalString())
+            .isEqualTo("{\"val\":-42}");
+
+        // Flotantes que son enteros deben representarse sin decimal
+        assertThat(canonicalizer.canonicalizeJson("{\"val\":5.0}").getCanonicalString())
+            .isEqualTo("{\"val\":5}");
+
+        // Flotantes con decimales
+        assertThat(canonicalizer.canonicalizeJson("{\"val\":1.5}").getCanonicalString())
+            .isEqualTo("{\"val\":1.5}");
+
+        // Rechazo de NaN o Infinity
+        assertThatThrownBy(() -> canonicalizer.canonicalizeJson("{\"val\":NaN}"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> canonicalizer.canonicalizeJson("{\"val\":Infinity}"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("Arrays y estructuras anidadas preservan elementos nulos y orden")
+    void testArraysYEstructurasAnidadas() {
+        String json = "{\"list\":[3,null,\"test\",false,{\"b\":2,\"a\":1}]}";
+        CanonicalizationResult result = canonicalizer.canonicalizeJson(json);
+
+        assertThat(result.getCanonicalString())
+            .isEqualTo("{\"list\":[3,null,\"test\",false,{\"a\":1,\"b\":2}]}");
     }
 }

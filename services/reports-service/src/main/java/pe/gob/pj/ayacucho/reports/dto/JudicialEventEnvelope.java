@@ -16,16 +16,31 @@ import java.util.UUID;
 
 /**
  * Sobre canónico de eventos judiciales ECST V2 recibidos desde RabbitMQ.
- * Transporta el payload enriquecido {@link ExpedienteEventPayload} junto con los metadatos de enrutamiento y causalidad.
+ * Transporta el payload enriquecido {@link ExpedienteEventPayload} junto con los metadatos de enrutamiento y versión.
  *
- * <p><b>Invariantes del Contrato V2:</b>
+ * <p><b>Contrato Real del Productor (judicial-service):</b>
  * <ul>
- *   <li>{@code eventVersion}: Debe ser exactamente "2.0".</li>
- *   <li>{@code aggregateType}: "expediente" en minúsculas.</li>
- *   <li>{@code aggregateVersion}: Límite seguro [1, 9007199254740991] (IEEE-754 / RFC 8785).</li>
+ *   <li>{@code eventId}: UUID</li>
+ *   <li>{@code eventType}: String</li>
+ *   <li>{@code eventVersion}: String (debe ser exactamente "2.0")</li>
+ *   <li>{@code occurredAt}: Instant</li>
+ *   <li>{@code aggregateType}: String ("expediente" en minúsculas)</li>
+ *   <li>{@code aggregateId}: String</li>
+ *   <li>{@code aggregateVersion}: Long [1, 9007199254740991]</li>
+ *   <li>{@code correlationId}: UUID</li>
+ *   <li>{@code payload}: ExpedienteEventPayload</li>
  * </ul>
+ *
+ * <p><b>Defensa del Consumidor:</b>
+ * No incluye {@code timestamp}, {@code causationId} ni {@code traceId}.
+ * No autocompleta {@code correlationId} con {@code eventId}.
+ * No deriva {@code aggregateId} del payload.
+ * No impone UUIDv4 de forma artificial (usa {@link UUID} directamente).
  */
 public class JudicialEventEnvelope implements Serializable {
+
+    public static final long MIN_SAFE_INTEGER = 1L;
+    public static final long MAX_SAFE_INTEGER = 9007199254740991L;
 
     @NotNull(message = "eventId no puede ser nulo")
     @JsonProperty("eventId")
@@ -79,9 +94,12 @@ public class JudicialEventEnvelope implements Serializable {
             @JsonProperty("aggregateVersion") Long aggregateVersion,
             @JsonProperty("correlationId") UUID correlationId,
             @JsonProperty("payload") ExpedienteEventPayload payload) {
+        if (aggregateVersion != null && (aggregateVersion < MIN_SAFE_INTEGER || aggregateVersion > MAX_SAFE_INTEGER)) {
+            throw new IllegalArgumentException("aggregateVersion debe estar en el rango seguro [1, 9007199254740991]: " + aggregateVersion);
+        }
         this.eventId = eventId;
         this.eventType = eventType;
-        this.eventVersion = eventVersion != null ? eventVersion : "2.0";
+        this.eventVersion = eventVersion;
         this.occurredAt = occurredAt;
         this.aggregateType = aggregateType;
         this.aggregateId = aggregateId;
