@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Pruebas de integración reales contra PostgreSQL 16 aislado utilizando Testcontainers.
  * <p>
- * Verifica los 16 criterios obligatorios de persistencia para TASK-JUD-06-E-02-IMPLEMENT-01.
+ * Verifica los criterios obligatorios de persistencia para TASK-JUD-06-E-02-VERIFY-01.
  * Si Docker no se encuentra activo en el entorno de ejecución, la prueba se omite de forma segura.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -80,6 +80,7 @@ class FlywayPostgreSqlIntegrationTest {
                 .schemas("reports")
                 .locations("classpath:db/migration")
                 .cleanDisabled(false)
+                .baselineOnMigrate(false)
                 .load();
     }
 
@@ -93,7 +94,7 @@ class FlywayPostgreSqlIntegrationTest {
 
     @Test
     @Order(2)
-    @DisplayName("2. Flyway registra correctamente el historial de migraciones")
+    @DisplayName("2. Flyway registra correctamente el historial de migraciones de forma idempotente")
     void test02_flywayHistoryRecordedCorrectly() {
         MigrationInfo[] applied = flyway.info().applied();
         assertThat(applied).hasSize(4);
@@ -101,6 +102,10 @@ class FlywayPostgreSqlIntegrationTest {
         assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
         assertThat(applied[2].getVersion().getVersion()).isEqualTo("3");
         assertThat(applied[3].getVersion().getVersion()).isEqualTo("4");
+
+        // Una segunda ejecución no repite migraciones
+        int secondRun = flyway.migrate().migrationsExecuted;
+        assertThat(secondRun).isEqualTo(0);
     }
 
     @Test
@@ -421,27 +426,70 @@ class FlywayPostgreSqlIntegrationTest {
 
     @Test
     @Order(14)
-    @DisplayName("14. reports_app no puede ejecutar DML directo sobre tablas protegidas")
-    void test14_reportsAppCannotExecuteDirectDml() throws Exception {
+    @DisplayName("14. El log de auditoría impide TRUNCATE a nivel de trigger de sentencia (SQLSTATE 55000)")
+    void test14_auditLogTruncatePreventedByTrigger() throws Exception {
+        try (Connection conn = DriverManager.getConnection(
+                postgres.getJdbcUrl(), "reports_migrator", "migrator_pass");
+             Statement stmt = conn.createStatement()) {
+
+            assertThatThrownBy(() -> stmt.execute("TRUNCATE TABLE reports.log_auditoria_operacion"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("no puede ser truncado");
+        }
+    }
+
+    @Test
+    @Order(15)
+    @DisplayName("15. reports_app no puede ejecutar DML directo ni TRUNCATE sobre tablas protegidas")
+    void test15_reportsAppCannotExecuteDirectDmlOrTruncate() throws Exception {
+        try (Connection conn = DriverManager.getConnection(
+                postgres.getJdbcUrl(), "reports_app", "app_pass")) {
+
+            // Intento INSERT directo
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO reports.inbox_deduplicacion " +
+                            "(event_id, id_recepcion, received_at, estado_inbox, lease_token, leased_at, first_received_at) " +
+                            "VALUES (?, 1, now(), 'RESERVADO', ?, now(), now())")) {
+                ps.setObject(1, UUID.randomUUID());
+                ps.setObject(2, UUID.randomUUID());
+                assertThatThrownBy(ps::executeUpdate)
+                        .isInstanceOf(SQLException.class)
+                        .hasMessageContaining("permission denied");
+            }
+
+            // Intento TRUNCATE directo
+            try (Statement stmt = conn.createStatement()) {
+                assertThatThrownBy(() -> stmt.execute("TRUNCATE TABLE reports.log_auditoria_operacion"))
+                        .isInstanceOf(SQLException.class)
+                        .hasMessageContaining("permission denied");
+            }
+        }
+    }
+
+    @Test
+    @Order(16)
+    @DisplayName("16. reports_app no puede ejecutar DDL ni adoptar el rol reports_owner")
+    void test16_reportsAppCannotExecuteDdlOrAdoptOwnerRole() throws Exception {
         try (Connection conn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), "reports_app", "app_pass");
-             PreparedStatement ps = conn.prepareStatement(
-                     "INSERT INTO reports.inbox_deduplicacion " +
-                             "(event_id, id_recepcion, received_at, estado_inbox, lease_token, leased_at, first_received_at) " +
-                             "VALUES (?, 1, now(), 'RESERVADO', ?, now(), now())")) {
-            ps.setObject(1, UUID.randomUUID());
-            ps.setObject(2, UUID.randomUUID());
+             Statement stmt = conn.createStatement()) {
 
-            assertThatThrownBy(ps::executeUpdate)
+            // Intento DDL directo
+            assertThatThrownBy(() -> stmt.execute("CREATE TABLE reports.test_unauthorized (id INT)"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("permission denied");
+
+            // Intento escalar a reports_owner
+            assertThatThrownBy(() -> stmt.execute("SET ROLE reports_owner"))
                     .isInstanceOf(SQLException.class)
                     .hasMessageContaining("permission denied");
         }
     }
 
     @Test
-    @Order(15)
-    @DisplayName("15. Las secuencias no quedan expuestas con privilegios innecesarios a reports_app")
-    void test15_sequencesNotOverPrivileged() throws Exception {
+    @Order(17)
+    @DisplayName("17. Las secuencias no quedan expuestas con privilegios innecesarios a reports_app")
+    void test17_sequencesNotOverPrivileged() throws Exception {
         try (Connection conn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
              PreparedStatement ps = conn.prepareStatement(
@@ -454,9 +502,9 @@ class FlywayPostgreSqlIntegrationTest {
     }
 
     @Test
-    @Order(16)
-    @DisplayName("16. Flyway valida y verifica el esquema después de aplicarlo")
-    void test16_flywayValidatesSchema() {
+    @Order(18)
+    @DisplayName("18. Flyway valida y verifica el esquema después de aplicarlo")
+    void test18_flywayValidatesSchema() {
         flyway.validate();
     }
 }

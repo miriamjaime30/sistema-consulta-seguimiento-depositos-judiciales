@@ -16,6 +16,7 @@ spring:
     serialization:
       write-dates-as-timestamps: false
 
+  # Conexión Runtime de la Aplicación (Mínimo Privilegio: reports_app)
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:reports_db}}
     username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:reports_app}}
@@ -29,9 +30,13 @@ spring:
       idle-timeout: 600000
       max-lifetime: 1800000
 
+  # Conexión de Migración Flyway (Separación de Roles: reports_migrator)
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:false}
-    baseline-on-migrate: true
+    url: ${SPRING_FLYWAY_URL:${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:reports_db}}}
+    user: ${SPRING_FLYWAY_USER:${FLYWAY_USER:reports_migrator}}
+    password: ${SPRING_FLYWAY_PASSWORD:${FLYWAY_PASSWORD:dev_migrator_pass}}
+    baseline-on-migrate: false
     schemas: reports
     locations: classpath:db/migration
 

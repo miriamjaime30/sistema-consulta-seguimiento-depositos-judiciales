@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Pruebas unitarias de estructura, sintaxis y validación de restricciones
  * de las migraciones Flyway V1, V2, V3 y V4 para reports-service (PostgreSQL 16).
  * <p>
- * Verifica el cumplimiento estricto de las directivas de persistencia de TASK-JUD-06-E-02-IMPLEMENT-01.
+ * Verifica el cumplimiento estricto de las directivas de persistencia y seguridad
+ * de TASK-JUD-06-E-02-VERIFY-01.
  */
 @DisplayName("Pruebas Unitarias de Estructura Flyway V1-V4 (PostgreSQL 16)")
 class FlywayMigrationStructureTest {
@@ -35,19 +36,39 @@ class FlywayMigrationStructureTest {
         return readMigrationSql(filename).replaceAll("\\s+", " ");
     }
 
+    private String readConfigFile() throws Exception {
+        ClassPathResource resource = new ClassPathResource("application.yml");
+        assertThat(resource.exists())
+                .as("El archivo application.yml debe existir en classpath:")
+                .isTrue();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
+            return reader.lines().collect(Collectors.joining("\n"));
+        }
+    }
+
     @Nested
     @DisplayName("V1 — Inicialización de Esquema y Roles (V1__init_reports_schema_and_permissions.sql)")
     class V1SchemaAndPermissionsTests {
 
         @Test
-        @DisplayName("V1 debe crear el esquema reports y gestionar contexto de ejecución")
+        @DisplayName("V1 debe crear el esquema reports y asignar propiedad a reports_owner")
         void v1CreatesReportsSchema() throws Exception {
             String sql = readNormalizedMigrationSql("V1__init_reports_schema_and_permissions.sql");
 
             assertThat(sql).containsIgnoringCase("CREATE SCHEMA IF NOT EXISTS reports;");
-            assertThat(sql).containsIgnoringCase("reports_owner");
-            assertThat(sql).containsIgnoringCase("ALTER SCHEMA reports OWNER TO reports_owner");
+            assertThat(sql).containsIgnoringCase("ALTER SCHEMA reports OWNER TO reports_owner;");
             assertThat(sql).containsIgnoringCase("REVOKE ALL ON SCHEMA reports FROM PUBLIC;");
+        }
+
+        @Test
+        @DisplayName("V1 debe fallar explícitamente si faltan roles obligatorios o membresía de migración")
+        void v1FailsExplicitlyWhenRolesMissing() throws Exception {
+            String sql = readNormalizedMigrationSql("V1__init_reports_schema_and_permissions.sql");
+
+            assertThat(sql).containsIgnoringCase("El rol obligatorio reports_owner no existe");
+            assertThat(sql).containsIgnoringCase("El rol obligatorio reports_app no existe");
+            assertThat(sql).containsIgnoringCase("pg_has_role(CURRENT_USER, 'reports_owner', 'MEMBER')");
+            assertThat(sql).containsIgnoringCase("SET ROLE reports_owner");
         }
 
         @Test
@@ -74,6 +95,9 @@ class FlywayMigrationStructureTest {
 
             assertThat(sql).containsIgnoringCase("GRANT USAGE ON SCHEMA reports TO reports_app");
             assertThat(sql.toUpperCase()).doesNotContain("GRANT ALL ON SCHEMA reports TO reports_app");
+            assertThat(sql.toUpperCase()).doesNotContain("GRANT INSERT ON");
+            assertThat(sql.toUpperCase()).doesNotContain("GRANT UPDATE ON");
+            assertThat(sql.toUpperCase()).doesNotContain("GRANT DELETE ON");
         }
     }
 
@@ -202,14 +226,44 @@ class FlywayMigrationStructureTest {
         }
 
         @Test
-        @DisplayName("V4 debe implementar trigger de inmutabilidad append-only que impida UPDATE y DELETE")
-        void v4ImplementsImmutabilityTrigger() throws Exception {
+        @DisplayName("V4 debe implementar triggers de inmutabilidad append-only para UPDATE, DELETE y TRUNCATE")
+        void v4ImplementsImmutabilityTriggers() throws Exception {
             String sql = readNormalizedMigrationSql("V4__create_audit_log_table.sql");
 
             assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_prevent_audit_log_modification()");
             assertThat(sql).containsIgnoringCase("trg_protect_audit_log_immutability");
             assertThat(sql).containsIgnoringCase("BEFORE UPDATE OR DELETE ON reports.log_auditoria_operacion");
+
+            // Protección de sentencia frente a TRUNCATE
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_prevent_audit_log_truncate()");
+            assertThat(sql).containsIgnoringCase("trg_protect_audit_log_truncate");
+            assertThat(sql).containsIgnoringCase("BEFORE TRUNCATE ON reports.log_auditoria_operacion");
+            assertThat(sql).containsIgnoringCase("FOR EACH STATEMENT");
             assertThat(sql).containsIgnoringCase("55000"); // SQLSTATE object_not_in_prerequisite_state
+        }
+    }
+
+    @Nested
+    @DisplayName("Configuración y Separación de Roles en application.yml")
+    class FlywayConfigurationAndRolesTests {
+
+        @Test
+        @DisplayName("application.yml debe desactivar baseline-on-migrate explícitamente")
+        void baselineOnMigrateIsDisabled() throws Exception {
+            String config = readConfigFile();
+
+            assertThat(config).containsIgnoringCase("baseline-on-migrate: false");
+            assertThat(config).doesNotContain("baseline-on-migrate: true");
+        }
+
+        @Test
+        @DisplayName("application.yml debe separar conexión runtime (reports_app) de migración (reports_migrator)")
+        void connectionSeparationIsConfigured() throws Exception {
+            String config = readConfigFile();
+
+            assertThat(config).containsIgnoringCase("reports_app");
+            assertThat(config).containsIgnoringCase("reports_migrator");
+            assertThat(config).containsIgnoringCase("initialization-fail-timeout: -1");
         }
     }
 }

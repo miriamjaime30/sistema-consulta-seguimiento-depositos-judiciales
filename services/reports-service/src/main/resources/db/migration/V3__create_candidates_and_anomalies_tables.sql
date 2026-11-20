@@ -6,13 +6,20 @@
 -- Base de datos: PostgreSQL 16
 -- ====================================================================
 
+-- 1. Verificación obligatoria de contexto de propietario
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'reports_owner') THEN
-        IF pg_has_role(CURRENT_USER, 'reports_owner', 'MEMBER') THEN
-            EXECUTE 'SET ROLE reports_owner';
-        END IF;
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'reports_owner') THEN
+        RAISE EXCEPTION 'El rol obligatorio reports_owner no existe.'
+            USING ERRCODE = '02000';
     END IF;
+
+    IF NOT pg_has_role(CURRENT_USER, 'reports_owner', 'MEMBER') THEN
+        RAISE EXCEPTION 'El usuario actual % no es miembro del rol reports_owner.', CURRENT_USER
+            USING ERRCODE = '42501';
+    END IF;
+
+    EXECUTE 'SET ROLE reports_owner';
 END
 $$;
 
