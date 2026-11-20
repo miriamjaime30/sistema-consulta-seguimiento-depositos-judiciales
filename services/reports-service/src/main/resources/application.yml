@@ -1,0 +1,42 @@
+# ═══════════════════════════════════════════════════════════════════
+# Reports Service — Configuración Base Aislada
+# TASK-JUD-06-E-01: Sin dependencias de PostgreSQL ni RabbitMQ
+# ═══════════════════════════════════════════════════════════════════
+server:
+  port: 8083
+  error:
+    include-stacktrace: never
+    include-message: always
+
+spring:
+  application:
+    name: reports-service
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+# ── Protección AMQP: Consumidor Desactivado por Defecto ───────────
+app:
+  rabbitmq:
+    listener:
+      enabled: false
+
+# ── Actuator y Observabilidad (Health Check Sin Datos Sensibles) ──
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+  info:
+    env:
+      enabled: false
+
+# ── Logging ──────────────────────────────────────────────────────
+logging:
+  level:
+    root: INFO
+    pe.gob.pj.ayacucho.reports: INFO
