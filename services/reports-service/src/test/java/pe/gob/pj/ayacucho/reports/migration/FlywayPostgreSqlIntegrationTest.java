@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Verifica los criterios obligatorios de persistencia para TASK-JUD-06-E-02-VERIFY-01.
  * Si Docker no se encuentra activo en el entorno de ejecución, la prueba se omite de forma segura.
  */
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @DisplayName("Pruebas de Integración Flyway V1-V4 contra PostgreSQL 16 Real (Testcontainers)")
 class FlywayPostgreSqlIntegrationTest {
@@ -71,7 +71,11 @@ class FlywayPostgreSqlIntegrationTest {
                     "        CREATE ROLE reports_app WITH LOGIN PASSWORD 'app_pass' NOCREATEDB;\n" +
                     "    END IF;\n" +
                     "END\n" +
-                    "$$;");
+                    "$$;\n" +
+                    "GRANT CONNECT, CREATE ON DATABASE " + postgres.getDatabaseName() + " TO reports_owner;\n" +
+                    "GRANT CONNECT, CREATE ON DATABASE " + postgres.getDatabaseName() + " TO reports_migrator;\n" +
+                    "GRANT CONNECT ON DATABASE " + postgres.getDatabaseName() + " TO reports_app;\n" +
+                    "CREATE SCHEMA IF NOT EXISTS reports AUTHORIZATION reports_owner;");
         }
 
         // 2. Configurar Flyway conectado como reports_migrator
