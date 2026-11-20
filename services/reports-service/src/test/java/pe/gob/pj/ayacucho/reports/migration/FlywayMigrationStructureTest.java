@@ -14,11 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Pruebas unitarias de estructura, sintaxis y validación de restricciones
- * de las migraciones Flyway V1, V2, V3, V4, V5 y V6 para reports-service (PostgreSQL 16).
+ * de las migraciones Flyway V1, V2, V3, V4, V5, V6 y V7 para reports-service (PostgreSQL 16).
  * <p>
  * Verifica el cumplimiento estricto de las directivas de persistencia y seguridad.
  */
-@DisplayName("Pruebas Unitarias de Estructura Flyway V1-V6 (PostgreSQL 16)")
+@DisplayName("Pruebas Unitarias de Estructura Flyway V1-V7 (PostgreSQL 16)")
 class FlywayMigrationStructureTest {
 
     private String readMigrationSql(String filename) throws Exception {
@@ -366,6 +366,62 @@ class FlywayMigrationStructureTest {
             assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_recepcion_v6");
             assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_reclamar_inbox_pendientes");
             assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_reclamar_inbox_pendientes");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("TO reports_app;");
+            assertThat(sql).containsIgnoringCase("OWNER TO reports_owner;");
+        }
+    }
+
+    @Nested
+    @DisplayName("V7 — Endurecimiento de Inbox, Sin Routing Key Falsa y Protección DLQ (V7__inbox_hardening_and_routing_fix.sql)")
+    class V7HardeningTests {
+
+        @Test
+        @DisplayName("V7 debe eliminar el DEFAULT artificial en routing_key (H-01)")
+        void v7DropsDefaultOnRoutingKey() throws Exception {
+            String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
+
+            assertThat(sql).containsIgnoringCase("ALTER TABLE reports.inbox_recepcion_amqp");
+            assertThat(sql).containsIgnoringCase("ALTER COLUMN routing_key DROP DEFAULT");
+        }
+
+        @Test
+        @DisplayName("V7 actualiza fn_registrar_recepcion_v6 sin fallback a routing key falsa (H-01)")
+        void v7UpdatesFnRegistrarRecepcionWithoutFalseDefault() throws Exception {
+            String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_registrar_recepcion_v6");
+            assertThat(sql).doesNotContain("COALESCE(p_routing_key, 'judicial.expediente.registrado')");
+        }
+
+        @Test
+        @DisplayName("V7 actualiza fn_reclamar_recepciones_huerfanas admitiendo EN_PROCESO (H-02)")
+        void v7UpdatesFnReclamarRecepcionesHuerfanasForEnProceso() throws Exception {
+            String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_reclamar_recepciones_huerfanas");
+            assertThat(sql).containsIgnoringCase("rx.estado_recepcion IN ('RECIBIDO', 'EN_PROCESO')");
+        }
+
+        @Test
+        @DisplayName("V7 protege estado terminal en fn_registrar_dlq_outbox con CASE (H-03)")
+        void v7ProtectsTerminalStatesInDlqOutbox() throws Exception {
+            String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("CASE WHEN reports.inbox_dlq_outbox.estado_publicacion IN ('PUBLICADO', 'FALLIDO')");
+        }
+
+        @Test
+        @DisplayName("V7 mantiene privilegios mínimos revocando de PUBLIC y concediendo solo a reports_app")
+        void v7MaintainsMinimalPrivileges() throws Exception {
+            String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
+
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_registrar_recepcion_v6");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_recepcion_v6");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_reclamar_recepciones_huerfanas");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_reclamar_recepciones_huerfanas");
             assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_registrar_dlq_outbox");
             assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_dlq_outbox");
             assertThat(sql).containsIgnoringCase("TO reports_app;");

@@ -1,6 +1,6 @@
 # ═══════════════════════════════════════════════════════════════════
 # Reports Service — Configuración Base Aislada
-# TASK-JUD-06-E-02: Persistencia Base PostgreSQL 16 y Flyway
+# TASK-JUD-06-E-03: Consumidor AMQP, Sweeper Durable y DLQ Publisher
 # ═══════════════════════════════════════════════════════════════════
 server:
   port: 8083
@@ -40,11 +40,46 @@ spring:
     schemas: reports
     locations: classpath:db/migration
 
-# ── Protección AMQP: Consumidor Desactivado por Defecto ───────────
+  # Conexión AMQP RabbitMQ
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 1
+        concurrency: 1
+        auto-startup: ${app.rabbitmq.listener.enabled:false}
+
+# ── Configuración AMQP, Inbox Sweeper y DLQ Publisher ──────────────
 app:
   rabbitmq:
     listener:
-      enabled: false
+      enabled: ${RABBITMQ_LISTENER_ENABLED:false}
+    exchange: ${RABBITMQ_EXCHANGE:scs.judicial.events}
+    queue: ${RABBITMQ_QUEUE:scs.judicial.expediente-eventos.queue}
+    routing-key: ${RABBITMQ_ROUTING_KEY:judicial.expediente.*}
+    dlx: ${RABBITMQ_DLX:scs.judicial.expediente.dlx}
+    dlq: ${RABBITMQ_DLQ:scs.judicial.expediente-eventos.dlq}
+    dlq-routing-key: ${RABBITMQ_DLQ_ROUTING_KEY:judicial.expediente.dlq}
+  inbox:
+    sweeper:
+      enabled: ${INBOX_SWEEPER_ENABLED:false}
+      delay-ms: ${INBOX_SWEEPER_DELAY_MS:5000}
+      batch-size: ${INBOX_SWEEPER_BATCH_SIZE:50}
+      orphan-age-seconds: ${INBOX_SWEEPER_ORPHAN_AGE_SECONDS:30}
+      lease-duration-seconds: ${INBOX_SWEEPER_LEASE_SECONDS:60}
+    dlq-publisher:
+      enabled: ${DLQ_PUBLISHER_ENABLED:false}
+      delay-ms: ${DLQ_PUBLISHER_DELAY_MS:5000}
+      batch-size: ${DLQ_PUBLISHER_BATCH_SIZE:50}
+      lease-seconds: ${DLQ_PUBLISHER_LEASE_SECONDS:60}
 
 # ── Actuator y Observabilidad (Health Check Sin Datos Sensibles) ──
 management:
