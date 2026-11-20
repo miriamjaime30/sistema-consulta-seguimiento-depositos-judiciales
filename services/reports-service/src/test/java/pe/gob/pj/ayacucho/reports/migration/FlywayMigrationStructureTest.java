@@ -244,6 +244,59 @@ class FlywayMigrationStructureTest {
     }
 
     @Nested
+    @DisplayName("V5 — Fencing, Leases, Funciones Seguras y Locks (V5__create_fencing_leases_and_security_functions.sql)")
+    class V5FencingAndSecurityFunctionsTests {
+
+        @Test
+        @DisplayName("V5 debe extender inbox_deduplicacion con lease_expires_at e intentos")
+        void v5ExtendsDeduplicacionTable() throws Exception {
+            String sql = readNormalizedMigrationSql("V5__create_fencing_leases_and_security_functions.sql");
+
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ(6)");
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS intentos INTEGER");
+            assertThat(sql).containsIgnoringCase("chk_inbox_dedup_intentos");
+            assertThat(sql).containsIgnoringCase("chk_inbox_dedup_lease_expiry");
+        }
+
+        @Test
+        @DisplayName("V5 debe definir funciones con SECURITY DEFINER y search_path seguro")
+        void v5DefinesSecurityDefinerFunctions() throws Exception {
+            String sql = readNormalizedMigrationSql("V5__create_fencing_leases_and_security_functions.sql");
+
+            assertThat(sql).containsIgnoringCase("fn_adquirir_lease");
+            assertThat(sql).containsIgnoringCase("fn_transicionar_inbox");
+            assertThat(sql).containsIgnoringCase("fn_confirmar_evento");
+            assertThat(sql).containsIgnoringCase("fn_renovar_lease");
+            assertThat(sql).containsIgnoringCase("fn_registrar_recepcion");
+            assertThat(sql).containsIgnoringCase("fn_registrar_candidato");
+            assertThat(sql).containsIgnoringCase("fn_registrar_anomalia");
+            assertThat(sql).containsIgnoringCase("SECURITY DEFINER");
+            assertThat(sql).containsIgnoringCase("SET search_path = reports, pg_temp");
+        }
+
+        @Test
+        @DisplayName("V5 debe revocar EXECUTE de PUBLIC y conceder solo a reports_app")
+        void v5SecuresPrivilegesToReportsApp() throws Exception {
+            String sql = readNormalizedMigrationSql("V5__create_fencing_leases_and_security_functions.sql");
+
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_adquirir_lease");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_adquirir_lease");
+            assertThat(sql).containsIgnoringCase("TO reports_app;");
+            assertThat(sql).containsIgnoringCase("OWNER TO reports_owner;");
+        }
+
+        @Test
+        @DisplayName("V5 debe implementar el protocolo de Advisory Locks (L1 escritor, L1 exclusivo, L2 corte)")
+        void v5ImplementsAdvisoryLocksProtocol() throws Exception {
+            String sql = readNormalizedMigrationSql("V5__create_fencing_leases_and_security_functions.sql");
+
+            assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock_shared(918273, 1)");
+            assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock(918273, 1)");
+            assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock(918273, 2)");
+        }
+    }
+
+    @Nested
     @DisplayName("Configuración y Separación de Roles en application.yml")
     class FlywayConfigurationAndRolesTests {
 
