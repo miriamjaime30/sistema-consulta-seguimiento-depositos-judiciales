@@ -14,12 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Pruebas unitarias de estructura, sintaxis y validación de restricciones
- * de las migraciones Flyway V1, V2, V3 y V4 para reports-service (PostgreSQL 16).
+ * de las migraciones Flyway V1, V2, V3, V4, V5 y V6 para reports-service (PostgreSQL 16).
  * <p>
- * Verifica el cumplimiento estricto de las directivas de persistencia y seguridad
- * de TASK-JUD-06-E-02-VERIFY-01.
+ * Verifica el cumplimiento estricto de las directivas de persistencia y seguridad.
  */
-@DisplayName("Pruebas Unitarias de Estructura Flyway V1-V4 (PostgreSQL 16)")
+@DisplayName("Pruebas Unitarias de Estructura Flyway V1-V6 (PostgreSQL 16)")
 class FlywayMigrationStructureTest {
 
     private String readMigrationSql(String filename) throws Exception {
@@ -293,6 +292,84 @@ class FlywayMigrationStructureTest {
             assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock_shared(918273, 1)");
             assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock(918273, 1)");
             assertThat(sql).containsIgnoringCase("pg_advisory_xact_lock(918273, 2)");
+        }
+    }
+
+    @Nested
+    @DisplayName("V6 — Inbox Durable, Full Jitter, Fencing y DLQ Terminal (V6__inbox_durable_recovery_and_dlq.sql)")
+    class V6InboxDurableRecoveryTests {
+
+        @Test
+        @DisplayName("V6 debe extender inbox_recepcion_amqp con routing_key, message_id y estado_recepcion")
+        void v6ExtendsInboxRecepcion() throws Exception {
+            String sql = readNormalizedMigrationSql("V6__inbox_durable_recovery_and_dlq.sql");
+
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS routing_key VARCHAR(150)");
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS message_id VARCHAR(100)");
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS estado_recepcion VARCHAR(30)");
+            assertThat(sql).containsIgnoringCase("chk_inbox_recepcion_estado");
+            assertThat(sql).containsIgnoringCase("idx_inbox_recepcion_huerfanos");
+        }
+
+        @Test
+        @DisplayName("V6 debe extender inbox_deduplicacion con proximo_intento_en, motivo_ultimo_fallo y worker_id")
+        void v6ExtendsInboxDeduplicacion() throws Exception {
+            String sql = readNormalizedMigrationSql("V6__inbox_durable_recovery_and_dlq.sql");
+
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS proximo_intento_en TIMESTAMPTZ(6)");
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS motivo_ultimo_fallo TEXT");
+            assertThat(sql).containsIgnoringCase("ADD COLUMN IF NOT EXISTS worker_id VARCHAR(100)");
+            assertThat(sql).containsIgnoringCase("idx_inbox_dedup_proximo_intento");
+        }
+
+        @Test
+        @DisplayName("V6 debe crear la tabla inbox_dlq_outbox con restricciones de estado, intentos e idempotency_key")
+        void v6CreatesDlqOutboxTable() throws Exception {
+            String sql = readNormalizedMigrationSql("V6__inbox_durable_recovery_and_dlq.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE TABLE IF NOT EXISTS reports.inbox_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("id_dlq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY");
+            assertThat(sql).containsIgnoringCase("event_id UUID NULL");
+            assertThat(sql).containsIgnoringCase("raw_message_bytes BYTEA NOT NULL");
+            assertThat(sql).containsIgnoringCase("estado_publicacion VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE'");
+            assertThat(sql).containsIgnoringCase("idempotency_key VARCHAR(128) NOT NULL UNIQUE");
+            assertThat(sql).containsIgnoringCase("chk_dlq_outbox_intentos");
+            assertThat(sql).containsIgnoringCase("chk_dlq_outbox_estado");
+            assertThat(sql).containsIgnoringCase("idx_inbox_dlq_outbox_pendientes");
+        }
+
+        @Test
+        @DisplayName("V6 debe implementar las funciones SECURITY DEFINER con search_path seguro")
+        void v6DefinesSecurityDefinerFunctions() throws Exception {
+            String sql = readNormalizedMigrationSql("V6__inbox_durable_recovery_and_dlq.sql");
+
+            assertThat(sql).containsIgnoringCase("fn_registrar_recepcion_v6");
+            assertThat(sql).containsIgnoringCase("fn_actualizar_estado_recepcion");
+            assertThat(sql).containsIgnoringCase("fn_registrar_fallo_transitorio_inbox");
+            assertThat(sql).containsIgnoringCase("fn_reclamar_inbox_pendientes");
+            assertThat(sql).containsIgnoringCase("fn_reclamar_recepciones_huerfanas");
+            assertThat(sql).containsIgnoringCase("fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("fn_reclamar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("fn_confirmar_publicacion_dlq");
+            assertThat(sql).containsIgnoringCase("fn_fallar_publicacion_dlq");
+
+            assertThat(sql).containsIgnoringCase("SECURITY DEFINER");
+            assertThat(sql).containsIgnoringCase("SET search_path = reports, pg_temp");
+        }
+
+        @Test
+        @DisplayName("V6 debe revocar privilegios de PUBLIC y conceder solo EXECUTE a reports_app")
+        void v6SecuresPermissionsToReportsApp() throws Exception {
+            String sql = readNormalizedMigrationSql("V6__inbox_durable_recovery_and_dlq.sql");
+
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_registrar_recepcion_v6");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_recepcion_v6");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_reclamar_inbox_pendientes");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_reclamar_inbox_pendientes");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_dlq_outbox");
+            assertThat(sql).containsIgnoringCase("TO reports_app;");
+            assertThat(sql).containsIgnoringCase("OWNER TO reports_owner;");
         }
     }
 

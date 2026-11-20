@@ -12,7 +12,7 @@ import java.sql.Statement;
 
 /**
  * Clase base para pruebas de integración contra PostgreSQL 16 aislado en Testcontainers 1.21.4.
- * Inicializa los roles de seguridad, permisos y aplica las migraciones Flyway V1-V5 en cada contenedor.
+ * Inicializa los roles de seguridad, permisos y aplica las migraciones Flyway V1-V6 en cada contenedor.
  */
 @Testcontainers
 public abstract class AbstractPostgreSqlIntegrationTest {
