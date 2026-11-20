@@ -62,6 +62,14 @@ app:
   rabbitmq:
     listener:
       enabled: ${RABBITMQ_LISTENER_ENABLED:false}
+      id: ${RABBITMQ_LISTENER_ID:expedienteEventoListenerContainer}
+      protection:
+        enabled: ${RABBITMQ_LISTENER_PROTECTION_ENABLED:true}
+        initial-interval-ms: ${RABBITMQ_LISTENER_PROTECTION_INITIAL_INTERVAL_MS:1000}
+        multiplier: ${RABBITMQ_LISTENER_PROTECTION_MULTIPLIER:2.0}
+        max-interval-ms: ${RABBITMQ_LISTENER_PROTECTION_MAX_INTERVAL_MS:30000}
+        jitter-ratio: ${RABBITMQ_LISTENER_PROTECTION_JITTER_RATIO:0.2}
+        ping-timeout-ms: ${RABBITMQ_LISTENER_PROTECTION_PING_TIMEOUT_MS:2000}
     exchange: ${RABBITMQ_EXCHANGE:scs.judicial.events}
     queue: ${RABBITMQ_QUEUE:scs.judicial.expediente-eventos.queue}
     routing-key: ${RABBITMQ_ROUTING_KEY:judicial.expediente.*}

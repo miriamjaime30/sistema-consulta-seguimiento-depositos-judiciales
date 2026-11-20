@@ -9,13 +9,13 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.AmqpHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
+import pe.gob.pj.ayacucho.reports.infrastructure.amqp.ListenerProtectionService;
 import pe.gob.pj.ayacucho.reports.service.InboxEventProcessor;
 import pe.gob.pj.ayacucho.reports.service.ProcessingOutcome;
 
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.UUID;
 
 /**
  * Consumidor AMQP para eventos judiciales del agregado Expediente (ECST V2).
@@ -24,7 +24,9 @@ import java.util.UUID;
  * garantizando la invariante de no pérdida de mensajes y ausencia de ciclos
  * infinitos de redelivery inmediato (anti-nack storms):
  * <ol>
- *   <li>TX-1 (REQUIRES_NEW): Persistencia inmutable de la trama binaria. Si falla, basicNack(requeue=true).</li>
+ *   <li>TX-1 (REQUIRES_NEW): Persistencia inmutable de la trama binaria. Si falla por indisponibilidad
+ *       de PostgreSQL, se activa ListenerProtectionService con backoff progresivo y se suspende
+ *       la recepción para prevenir tormentas de NACK.</li>
  *   <li>TX-2: Validación, canonización RFC 8785, control de versiones monotónicas y confirmación.</li>
  *   <li>TX-3: Si TX-2 experimenta fallo transitorio, se programa el reintento con Full Jitter
  *       y se emite basicAck(deliveryTag, false), trasladando la responsabilidad de recuperación
@@ -37,12 +39,18 @@ public class ExpedienteEventoConsumer {
     private static final Logger log = LoggerFactory.getLogger(ExpedienteEventoConsumer.class);
 
     private final InboxEventProcessor inboxEventProcessor;
+    private final ListenerProtectionService listenerProtectionService;
 
-    public ExpedienteEventoConsumer(InboxEventProcessor inboxEventProcessor) {
+    public ExpedienteEventoConsumer(
+            InboxEventProcessor inboxEventProcessor,
+            ListenerProtectionService listenerProtectionService
+    ) {
         this.inboxEventProcessor = inboxEventProcessor;
+        this.listenerProtectionService = listenerProtectionService;
     }
 
     @RabbitListener(
+            id = "${app.rabbitmq.listener.id:expedienteEventoListenerContainer}",
             queues = "${app.rabbitmq.queue:scs.judicial.expediente-eventos.queue}",
             containerFactory = "rabbitListenerContainerFactory",
             autoStartup = "${app.rabbitmq.listener.enabled:false}"
@@ -52,6 +60,17 @@ public class ExpedienteEventoConsumer {
             Channel channel,
             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag
     ) throws IOException {
+        // Guarda preventiva: si el listener está en período de protección, reencolar inmediatamente sin tocar BD
+        if (listenerProtectionService.isSuspended()) {
+            log.warn("Mensaje deliveryTag {} recibido mientras el listener está suspendido por protección de base de datos. Reencolando inmediatamente.", deliveryTag);
+            try {
+                channel.basicNack(deliveryTag, false, true);
+            } catch (Exception nackEx) {
+                log.debug("No se pudo emitir basicNack con listener suspendido: {}", nackEx.getMessage());
+            }
+            return;
+        }
+
         byte[] rawBytes = message.getBody();
         MessageProperties props = message.getMessageProperties();
         String routingKey = props != null ? props.getReceivedRoutingKey() : null;
@@ -67,10 +86,21 @@ public class ExpedienteEventoConsumer {
         // ═══════════════════════════════════════════════════════════════
         try {
             idRecepcion = inboxEventProcessor.persistirRecepcionTx1(rawBytes, routingKey, messageId, receivedAt);
+            listenerProtectionService.notificarExito();
         } catch (Exception e) {
             log.error("Fallo crítico en TX-1 (persistencia de trama). Reencolando mensaje en RabbitMQ: {}", e.getMessage(), e);
+
+            if (listenerProtectionService.isTransientDatabaseException(e)) {
+                log.warn("Detectada indisponibilidad transitoria de PostgreSQL en TX-1. Activando protección y suspensión temporal del listener.");
+                listenerProtectionService.notificarFalloBaseDatos(e);
+            }
+
             // Si la base de datos no pudo persistir los bytes, el mensaje debe reencolarse
-            channel.basicNack(deliveryTag, false, true);
+            try {
+                channel.basicNack(deliveryTag, false, true);
+            } catch (Exception nackEx) {
+                log.debug("No se pudo emitir basicNack tras fallo en TX-1: {}", nackEx.getMessage());
+            }
             return;
         }
 
@@ -100,7 +130,14 @@ public class ExpedienteEventoConsumer {
 
             } catch (Exception ex3) {
                 log.error("Fallo crítico en TX-3. Reencolando mensaje en RabbitMQ: {}", ex3.getMessage(), ex3);
-                channel.basicNack(deliveryTag, false, true);
+                if (listenerProtectionService.isTransientDatabaseException(ex3)) {
+                    listenerProtectionService.notificarFalloBaseDatos(ex3);
+                }
+                try {
+                    channel.basicNack(deliveryTag, false, true);
+                } catch (Exception nackEx) {
+                    log.debug("No se pudo emitir basicNack tras fallo en TX-3: {}", nackEx.getMessage());
+                }
             }
         }
     }
