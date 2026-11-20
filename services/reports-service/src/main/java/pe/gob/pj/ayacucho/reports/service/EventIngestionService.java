@@ -23,12 +23,13 @@ import java.util.UUID;
 /**
  * Servicio central de orquestación transaccional de ingesta, deduplicación y fencing de eventos.
  * <p>
- * Implementa las reglas de TASK-JUD-06-E-02-IMPLEMENT-02:
+ * Implementa las reglas de TASK-JUD-06-E-02-IMPLEMENT-02 y TASK-JUD-06-E-02-FIX-01:
  * <ul>
  *   <li>Adquisición atómica de lease con fencing token monotónico.</li>
  *   <li>Deduplicación por event_id distinguiendo duplicado exacto vs colisión de identidad.</li>
  *   <li>Detección y persistencia durable de colisiones causales sin pérdida silenciosa.</li>
  *   <li>Persistencia de anomalías en frontera independiente {@code REQUIRES_NEW}.</li>
+ *   <li>Aislamiento y restauración segura del {@link OperatorContextHolder} en bloque {@code finally}.</li>
  * </ul>
  * NOTA: NO implementa ni activa listener AMQP.
  */
@@ -56,7 +57,8 @@ public class EventIngestionService {
     }
 
     /**
-     * Procesa una trama recibida con deduplicación y fencing completo.
+     * Procesa una trama recibida tomando el operador ambiental del {@link OperatorContextHolder} si existiera,
+     * y garantizando que tras la ejecución el contexto ThreadLocal quede completamente restaurado/limpio.
      */
     @Transactional
     public IngestionResult ingerirEvento(
@@ -68,8 +70,68 @@ public class EventIngestionService {
             String jsonPayload,
             OffsetDateTime receivedAt
     ) {
-        operatorContextHolder.applyCurrentOperatorToSession();
+        UUID current = OperatorContextHolder.getOperator();
+        try {
+            return ingerirEvento(
+                    rawMessageBytes,
+                    eventIdDeclarado,
+                    aggregateType,
+                    aggregateId,
+                    aggregateVersion,
+                    jsonPayload,
+                    receivedAt,
+                    current
+            );
+        } finally {
+            OperatorContextHolder.clear();
+        }
+    }
 
+    /**
+     * Procesa una trama recibida con especificación explícita del operador institucional.
+     * Garantiza que el contexto anterior del hilo sea capturado y restaurado fielmente en el bloque {@code finally},
+     * tanto en terminación exitosa como ante cualquier excepción, impidiendo contaminación cruzada en hilos reutilizados.
+     */
+    @Transactional
+    public IngestionResult ingerirEvento(
+            byte[] rawMessageBytes,
+            UUID eventIdDeclarado,
+            String aggregateType,
+            String aggregateId,
+            Long aggregateVersion,
+            String jsonPayload,
+            OffsetDateTime receivedAt,
+            UUID operadorId
+    ) {
+        UUID previousOperator = OperatorContextHolder.getOperator();
+        try {
+            OperatorContextHolder.setOperator(operadorId);
+            operatorContextHolder.applyCurrentOperatorToSession();
+            return doIngerirEvento(
+                    rawMessageBytes,
+                    eventIdDeclarado,
+                    aggregateType,
+                    aggregateId,
+                    aggregateVersion,
+                    jsonPayload,
+                    receivedAt,
+                    operadorId
+            );
+        } finally {
+            OperatorContextHolder.restore(previousOperator);
+        }
+    }
+
+    private IngestionResult doIngerirEvento(
+            byte[] rawMessageBytes,
+            UUID eventIdDeclarado,
+            String aggregateType,
+            String aggregateId,
+            Long aggregateVersion,
+            String jsonPayload,
+            OffsetDateTime receivedAt,
+            UUID operadorId
+    ) {
         OffsetDateTime timestampRecepcion = receivedAt != null ? receivedAt : OffsetDateTime.now(ZoneOffset.UTC);
         String rawSha256 = sha256Hex(rawMessageBytes);
 
@@ -112,7 +174,7 @@ public class EventIngestionService {
                     "MENSAJE",
                     rawMessageBytes,
                     "Trama AMQP recibida sin identificador de evento (event_id nulo)",
-                    OperatorContextHolder.getOperator()
+                    operadorId
             );
             return IngestionResult.anomalia(null, idRecepcion, anomalia.idAnomalia(), "Trama sin event_id declarada anómala");
         }
@@ -149,7 +211,7 @@ public class EventIngestionService {
                     "EVENTO",
                     rawMessageBytes,
                     "Colisión de identidad: event_id duplicado con contenido y hash canónico divergente",
-                    OperatorContextHolder.getOperator()
+                    operadorId
             );
             return IngestionResult.anomalia(eventIdDeclarado, idRecepcion, anomalia.idAnomalia(), "Colisión de identidad detectada");
         }
@@ -176,7 +238,7 @@ public class EventIngestionService {
                     "EVENTO",
                     rawMessageBytes,
                     "Se agotó el límite máximo de 5 intentos para procesar el evento",
-                    OperatorContextHolder.getOperator()
+                    operadorId
             );
             return IngestionResult.anomalia(eventIdDeclarado, idRecepcion, anomalia.idAnomalia(), "Límite de 5 intentos excedido");
         }
@@ -225,7 +287,7 @@ public class EventIngestionService {
                         "AGREGADO",
                         rawMessageBytes,
                         "Colisión causal: la versión " + aggregateVersion + " de " + aggregateType + "/" + aggregateId + " ya fue ocupada por otro evento",
-                        OperatorContextHolder.getOperator()
+                        operadorId
                 );
 
                 leaseFencingRepository.transicionarInbox(
