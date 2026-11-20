@@ -58,7 +58,7 @@ public class EventIngestionService {
 
     /**
      * Procesa una trama recibida tomando el operador ambiental del {@link OperatorContextHolder} si existiera,
-     * y garantizando que tras la ejecución el contexto ThreadLocal quede completamente restaurado/limpio.
+     * delegando a la sobrecarga de 8 parámetros que preserva y restaura fielmente el contexto previo del hilo.
      */
     @Transactional
     public IngestionResult ingerirEvento(
@@ -70,21 +70,16 @@ public class EventIngestionService {
             String jsonPayload,
             OffsetDateTime receivedAt
     ) {
-        UUID current = OperatorContextHolder.getOperator();
-        try {
-            return ingerirEvento(
-                    rawMessageBytes,
-                    eventIdDeclarado,
-                    aggregateType,
-                    aggregateId,
-                    aggregateVersion,
-                    jsonPayload,
-                    receivedAt,
-                    current
-            );
-        } finally {
-            OperatorContextHolder.clear();
-        }
+        return ingerirEvento(
+                rawMessageBytes,
+                eventIdDeclarado,
+                aggregateType,
+                aggregateId,
+                aggregateVersion,
+                jsonPayload,
+                receivedAt,
+                OperatorContextHolder.getOperator()
+        );
     }
 
     /**

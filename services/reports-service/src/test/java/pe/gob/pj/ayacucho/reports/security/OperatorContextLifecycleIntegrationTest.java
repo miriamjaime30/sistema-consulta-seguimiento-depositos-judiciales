@@ -366,4 +366,175 @@ class OperatorContextLifecycleIntegrationTest {
             assertThat(rs.getObject("operador_id")).isNull();
         }
     }
+
+    @Test
+    @Order(8)
+    @DisplayName("8. Caso A: Sobrecarga de 7 parámetros en contexto anidado preserva operadorOuter al culminar con éxito")
+    void test08_sobrecarga7ParametrosContextoAnidadoPreservaOperadorOuter() {
+        UUID operadorOuter = UUID.randomUUID();
+        OperatorContextHolder.setOperator(operadorOuter);
+        assertThat(OperatorContextHolder.getOperator()).isEqualTo(operadorOuter);
+
+        UUID eventId = UUID.randomUUID();
+        byte[] payload = "{\"resolucion\":\"auto_7param_nested\"}".getBytes();
+
+        IngestionResult result = ingestionService.ingerirEvento(
+                payload,
+                eventId,
+                "EXPEDIENTE",
+                "EXP-7P-001",
+                1L,
+                "{\"resolucion\":\"auto_7param_nested\"}",
+                OffsetDateTime.now(ZoneOffset.UTC)
+        );
+
+        assertThat(result.status()).isEqualTo("PROCESADO");
+        assertThat(OperatorContextHolder.getOperator()).isEqualTo(operadorOuter);
+
+        OperatorContextHolder.clear();
+        assertThat(OperatorContextHolder.getOperator()).isNull();
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName("9. Caso B: Sobrecarga de 7 parámetros en contexto anidado preserva operadorOuter ante excepciones")
+    void test09_sobrecarga7ParametrosContextoAnidadoConExcepcionPreservaOperadorOuter() {
+        UUID operadorOuter = UUID.randomUUID();
+        OperatorContextHolder.setOperator(operadorOuter);
+        assertThat(OperatorContextHolder.getOperator()).isEqualTo(operadorOuter);
+
+        assertThatThrownBy(() -> ingestionService.ingerirEvento(
+                null,
+                UUID.randomUUID(),
+                "EXPEDIENTE",
+                "EXP-ERR-7P",
+                1L,
+                "{}",
+                OffsetDateTime.now(ZoneOffset.UTC)
+        )).isInstanceOf(NullPointerException.class);
+
+        assertThat(OperatorContextHolder.getOperator()).isEqualTo(operadorOuter);
+
+        OperatorContextHolder.clear();
+        assertThat(OperatorContextHolder.getOperator()).isNull();
+    }
+
+    @Test
+    @Order(10)
+    @DisplayName("10. Caso C: Sobrecarga de 7 parámetros sin operador permanece null y registra anomalía con operador_id null")
+    void test10_sobrecarga7ParametrosInvocacionSinOperadorPermaneceNull() throws Exception {
+        assertThat(OperatorContextHolder.getOperator()).isNull();
+
+        byte[] badBytes = "MALFORMED_7PARAM_C".getBytes();
+        IngestionResult result = ingestionService.ingerirEvento(
+                badBytes,
+                null,
+                null,
+                null,
+                null,
+                null,
+                OffsetDateTime.now(ZoneOffset.UTC)
+        );
+
+        assertThat(result.status()).isEqualTo("ANOMALIA_REGISTRADA");
+        assertThat(OperatorContextHolder.getOperator()).isNull();
+
+        try (Connection conn = createMigratorConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT operador_id FROM reports.anomalia_evento WHERE id_anomalia = ?")) {
+            ps.setLong(1, result.idAnomalia());
+            ResultSet rs = ps.executeQuery();
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getObject("operador_id")).isNull();
+        }
+    }
+
+    @Test
+    @Order(11)
+    @DisplayName("11. Caso D: Reutilización del mismo hilo con sobrecarga de 7 parámetros no mezcla identidades")
+    void test11_sobrecarga7ParametrosReutilizacionMismoHiloNoContamina() throws Exception {
+        ExecutorService singleThread = Executors.newSingleThreadExecutor();
+
+        UUID operadorA = UUID.randomUUID();
+        UUID operadorOuter = UUID.randomUUID();
+
+        // Sub-paso 1: Invocación con operador A en el hilo reutilizado (usando 8 parámetros)
+        Future<IngestionResult> f1 = singleThread.submit(() -> {
+            assertThat(OperatorContextHolder.getOperator()).isNull();
+            IngestionResult r = ingestionService.ingerirEvento(
+                    "MALFORMED_7P_REUSE_1".getBytes(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    OffsetDateTime.now(ZoneOffset.UTC),
+                    operadorA
+            );
+            assertThat(OperatorContextHolder.getOperator()).isNull();
+            return r;
+        });
+        IngestionResult res1 = f1.get();
+
+        // Sub-paso 2: Invocación sin operador en el MISMO hilo reutilizado usando sobrecarga de 7 parámetros
+        Future<IngestionResult> f2 = singleThread.submit(() -> {
+            assertThat(OperatorContextHolder.getOperator()).isNull();
+            IngestionResult r = ingestionService.ingerirEvento(
+                    "MALFORMED_7P_REUSE_2".getBytes(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    OffsetDateTime.now(ZoneOffset.UTC)
+            );
+            assertThat(OperatorContextHolder.getOperator()).isNull();
+            return r;
+        });
+        IngestionResult res2 = f2.get();
+
+        // Sub-paso 3: Invocación anidada en el MISMO hilo reutilizado fijando operadorOuter y usando sobrecarga de 7 parámetros
+        Future<IngestionResult> f3 = singleThread.submit(() -> {
+            assertThat(OperatorContextHolder.getOperator()).isNull();
+            OperatorContextHolder.setOperator(operadorOuter);
+            try {
+                IngestionResult r = ingestionService.ingerirEvento(
+                        "MALFORMED_7P_REUSE_3".getBytes(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        OffsetDateTime.now(ZoneOffset.UTC)
+                );
+                // El contexto exterior operadorOuter DEBE estar intacto al terminar la invocación de 7 parámetros
+                assertThat(OperatorContextHolder.getOperator()).isEqualTo(operadorOuter);
+                return r;
+            } finally {
+                OperatorContextHolder.clear();
+            }
+        });
+        IngestionResult res3 = f3.get();
+
+        singleThread.shutdown();
+
+        // Sub-paso 4: Verificación en base de datos para asegurar estricto aislamiento
+        try (Connection conn = createMigratorConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT operador_id FROM reports.anomalia_evento WHERE id_anomalia = ?")) {
+
+            ps.setLong(1, res1.idAnomalia());
+            ResultSet rs1 = ps.executeQuery();
+            assertThat(rs1.next()).isTrue();
+            assertThat(rs1.getObject("operador_id", UUID.class)).isEqualTo(operadorA);
+
+            ps.setLong(1, res2.idAnomalia());
+            ResultSet rs2 = ps.executeQuery();
+            assertThat(rs2.next()).isTrue();
+            assertThat(rs2.getObject("operador_id")).isNull();
+
+            ps.setLong(1, res3.idAnomalia());
+            ResultSet rs3 = ps.executeQuery();
+            assertThat(rs3.next()).isTrue();
+            assertThat(rs3.getObject("operador_id", UUID.class)).isEqualTo(operadorOuter);
+        }
+    }
 }
