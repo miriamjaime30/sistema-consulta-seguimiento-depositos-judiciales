@@ -1,0 +1,104 @@
+# =====================================================================
+# SCS - Corte Superior de Justicia de Ayacucho
+# Sistema Web de Consulta y Seguimiento de Depósitos Judiciales
+# Definición de Infraestructura Local con Docker Compose
+# =====================================================================
+
+name: scs-corte-superior
+
+services:
+  # -------------------------------------------------------------------
+  # PostgreSQL — Base de Datos Relacional para Microservicios
+  # Instancia única con bases de datos lógicas aisladas para desarrollo.
+  # En producción se emplearán instancias gestionadas independientes.
+  # -------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: scs_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres_dev_master_pass}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/01-init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    networks:
+      - scs_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # -------------------------------------------------------------------
+  # Redis — Caché Distribuido y Protección de Fuerza Bruta
+  # Utilizado para el conteo de intentos de inicio de sesión y bloqueos.
+  # -------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: scs_redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-dev_redis_pass}", "--appendonly", "yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev_redis_pass}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    networks:
+      - scs_network
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # -------------------------------------------------------------------
+  # RabbitMQ — Broker de Mensajería y Eventos Asíncronos
+  # Interfaz web de administración en puerto 15672 y protocolo AMQP en 5672.
+  # -------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: scs_rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rabbit_dev}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit_dev_pass}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    networks:
+      - scs_network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+# ---------------------------------------------------------------------
+# Red Local de Microservicios
+# ---------------------------------------------------------------------
+networks:
+  scs_network:
+    name: scs_network
+    driver: bridge
+
+# ---------------------------------------------------------------------
+# Volúmenes Nombrados para Persistencia Local
+# ---------------------------------------------------------------------
+volumes:
+  pgdata:
+    name: scs_pgdata
+  redisdata:
+    name: scs_redisdata
+  rabbitmqdata:
+    name: scs_rabbitmqdata

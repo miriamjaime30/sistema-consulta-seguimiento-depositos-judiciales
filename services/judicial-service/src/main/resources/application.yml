@@ -32,7 +32,8 @@ spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:127.0.0.1}
     port: ${RABBITMQ_PORT:5672}
-    username: ${RABBITMQ_USER:rabbit_dev}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    username: ${RABBITMQ_USER:${RABBITMQ_USERNAME:rabbit_dev}}
     password: ${RABBITMQ_PASSWORD:rabbit_dev_pass}
     publisher-confirm-type: correlated
     publisher-returns: true
