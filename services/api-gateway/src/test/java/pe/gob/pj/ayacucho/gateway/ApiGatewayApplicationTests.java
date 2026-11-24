@@ -712,8 +712,9 @@ class ApiGatewayApplicationTests {
     @Test
     @Order(22)
     @DisplayName("22. Retorno 503 Service Unavailable en formato RFC 7807 ante caída de reports-service")
-    void test22_reportsServiceUnavailable503() throws IOException {
-        // Cerrar reportsMockServer para provocar fallo de conexión real
+    void test22_reportsServiceUnavailable503() throws IOException, InterruptedException {
+        // Esperar a que concluya el retardo remanente del test 21 (2.5s) para liberar el socket antes de apagar
+        Thread.sleep(1600);
         reportsMockServer.shutdown();
 
         webTestClient.get()
