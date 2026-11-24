@@ -11,10 +11,12 @@ import { ProtectedRoute } from './ProtectedRoute'
 export const AppRoutes: React.FC = () => {
   return (
     <Routes>
-      {/* Rutas públicas */}
+      {/* Inicio informativo ciudadano y acceso institucional */}
       <Route path="/" element={<HomePage />} />
-      <Route path="/seguimiento" element={<ConsultaPage />} />
       <Route path="/login" element={<LoginPage />} />
+
+      {/* Consulta y trazabilidad: si no hay sesión muestra vista informativa; con sesión aplica REPORTE_CONSULTAR */}
+      <Route path="/seguimiento" element={<ConsultaPage />} />
 
       {/* Área judicial: requiere PERSONAL_JUDICIAL o PERSONAL_VALIDADOR */}
       <Route
@@ -26,7 +28,7 @@ export const AppRoutes: React.FC = () => {
         }
       />
 
-      {/* Área administrativa: requiere ADMINISTRADOR */}
+      {/* Área administrativa: requiere ADMINISTRADOR (sin permisos automáticos de reportes judiciales) */}
       <Route
         path="/admin"
         element={

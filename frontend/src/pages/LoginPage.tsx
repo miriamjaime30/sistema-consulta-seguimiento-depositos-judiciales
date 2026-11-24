@@ -1,25 +1,33 @@
-import React, { useState } from 'react'
-import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { Landmark, Shield, KeyRound, AlertCircle, Sparkles } from 'lucide-react'
+import React, { useState, useEffect } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { Landmark, Sparkles, Shield, KeyRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
 import { Alert } from '../components/common/Alert'
 import { ApiError } from '../types/api.types'
 
+/**
+ * Página de acceso institucional respaldada por identity-service (`POST /api/v1/auth/login`).
+ *
+ * Seguridad:
+ * - No contiene contraseñas ni credenciales reales codificadas en código fuente.
+ * - Cualquier asistencia de evaluación sintética en desarrollo queda estrictamente aislada
+ *   bajo `import.meta.env.DEV && !import.meta.env.PROD` y activación explícita por variable local,
+ *   eliminándose por dead-code elimination en el build de producción.
+ */
 export const LoginPage: React.FC = () => {
-  const { login, isAuthenticated } = useAuth()
+  const { login, isAuthenticated, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/seguimiento'
+  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/'
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Si ya está autenticado, redirigir
-  React.useEffect(() => {
+  useEffect(() => {
     if (isAuthenticated) {
       navigate(from, { replace: true })
     }
@@ -28,6 +36,7 @@ export const LoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    clearSessionExpiredNotice()
 
     if (!username.trim() || !password) {
       setError('Por favor complete su usuario y contraseña institucional.')
@@ -44,6 +53,10 @@ export const LoginPage: React.FC = () => {
           setError('Credenciales incorrectas. Verifique su usuario y contraseña institucional.')
         } else if (err.status === 423) {
           setError('Cuenta temporalmente bloqueada por reiterados intentos fallidos. Intente más tarde.')
+        } else if (err.status === 403) {
+          setError('La cuenta de usuario se encuentra inactiva o sin acceso autorizado.')
+        } else if (err.status === 503) {
+          setError('El servicio de autenticación no se encuentra disponible temporalmente.')
         } else {
           setError(err.message || 'Error al comunicarse con el servicio de identidad.')
         }
@@ -55,16 +68,19 @@ export const LoginPage: React.FC = () => {
     }
   }
 
-  const fillSyntheticCredentials = (user: string, pass: string) => {
-    setUsername(user)
-    setPassword(pass)
-    setError(null)
-  }
+  // Solo habilitado en desarrollo local cuando se activa explícitamente via .env.local;
+  // Vite sustituye import.meta.env.DEV por false en builds de producción y elimina este bloque.
+  const showSyntheticDevShortcuts =
+    import.meta.env.DEV &&
+    !import.meta.env.PROD &&
+    import.meta.env.VITE_ENABLE_SYNTHETIC_ACCESS === 'true'
+
+  const devJudicialUser = import.meta.env.DEV ? import.meta.env.VITE_EVAL_JUDICIAL_USER || '' : ''
+  const devAdminUser = import.meta.env.DEV ? import.meta.env.VITE_EVAL_ADMIN_USER || '' : ''
 
   return (
     <div style={{ maxWidth: '480px', margin: '2rem auto' }}>
       <div className="pj-card" style={{ padding: '2.5rem 2rem' }}>
-        {/* Membrete institucional */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
           <div
             style={{
@@ -80,7 +96,7 @@ export const LoginPage: React.FC = () => {
               color: 'var(--pj-crimson)',
             }}
           >
-            <Landmark size={32} />
+            <Landmark size={32} aria-hidden="true" />
           </div>
 
           <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
@@ -94,27 +110,34 @@ export const LoginPage: React.FC = () => {
           </p>
         </div>
 
+        {sessionExpiredNotice && !error && (
+          <Alert variant="warning" title="Sesión Expirada" style={{ marginBottom: '1.5rem' }}>
+            Su sesión ha expirado o dejó de ser válida en el servidor (HTTP 401). Ingrese nuevamente sus credenciales.
+          </Alert>
+        )}
+
         {error && (
-          <Alert variant="danger" className="mb-4" style={{ marginBottom: '1.5rem' }}>
+          <Alert variant="danger" style={{ marginBottom: '1.5rem' }}>
             {error}
           </Alert>
         )}
 
-        <form onSubmit={handleSubmit} method="POST">
+        <form onSubmit={handleSubmit} action="/api/v1/auth/login" method="POST">
           <Input
-            label="Usuario Institucional"
+            label="Usuario Institucional o Correo"
             id="login-username"
             name="username"
             type="text"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="ej. operador.judicial"
+            placeholder="Ingrese su nombre de usuario"
             autoComplete="username"
-            spellCheck="false"
+            spellCheck={false}
             autoCapitalize="none"
             autoCorrect="off"
+            enterKeyHint="next"
             required
-            helperText="Identificador oficial asignado para acceso a la sede judicial."
+            helperText="Identificador oficial asignado en identity-service para personal autorizado."
           />
 
           <Input
@@ -124,8 +147,9 @@ export const LoginPage: React.FC = () => {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••••••"
+            placeholder="Ingrese su contraseña"
             autoComplete="current-password"
+            enterKeyHint="done"
             showPasswordToggle
             required
           />
@@ -140,57 +164,65 @@ export const LoginPage: React.FC = () => {
           </Button>
         </form>
 
-        {/* Panel de asistencia académica para evaluación con credenciales sintéticas */}
-        <div
-          style={{
-            marginTop: '2rem',
-            paddingTop: '1.5rem',
-            borderTop: '1px solid var(--pj-border)',
-            backgroundColor: 'var(--pj-sand-light)',
-            marginInline: '-2rem',
-            marginBottom: '-2.5rem',
-            paddingInline: '2rem',
-            paddingBottom: '2rem',
-            borderRadius: '0 0 var(--radius-md) var(--radius-md)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem', color: 'var(--pj-slate)' }}>
-            <Sparkles size={16} style={{ color: 'var(--pj-crimson)' }} />
-            <span style={{ fontSize: '0.825rem', fontWeight: 600 }}>
-              Credenciales Sintéticas de Evaluación
-            </span>
+        {showSyntheticDevShortcuts && (devJudicialUser || devAdminUser) && (
+          <div
+            data-testid="dev-eval-access-panel"
+            style={{
+              marginTop: '2rem',
+              paddingTop: '1.5rem',
+              borderTop: '1px solid var(--pj-border)',
+              backgroundColor: 'var(--pj-sand-light)',
+              marginInline: '-2rem',
+              marginBottom: '-2.5rem',
+              paddingInline: '2rem',
+              paddingBottom: '2rem',
+              borderRadius: '0 0 var(--radius-md) var(--radius-md)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem', color: 'var(--pj-slate)' }}>
+              <Sparkles size={16} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
+              <span style={{ fontSize: '0.825rem', fontWeight: 600 }}>
+                Asistencia de Evaluación Local (Solo Desarrollo)
+              </span>
+            </div>
+
+            <p style={{ fontSize: '0.785rem', color: 'var(--pj-slate-muted)', marginBottom: '0.85rem', lineHeight: 1.4 }}>
+              Autocompleta el identificador configurado en variables locales de entorno sin almacenar contraseñas en código:
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              {devJudicialUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername(devJudicialUser)
+                    setError(null)
+                  }}
+                  className="pj-btn pj-btn-secondary pj-btn-sm"
+                  style={{ justifyContent: 'flex-start', textAlign: 'left', width: '100%' }}
+                >
+                  <Shield size={14} style={{ color: 'var(--pj-success)' }} aria-hidden="true" />
+                  <span>Usar usuario judicial: {devJudicialUser}</span>
+                </button>
+              )}
+
+              {devAdminUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername(devAdminUser)
+                    setError(null)
+                  }}
+                  className="pj-btn pj-btn-secondary pj-btn-sm"
+                  style={{ justifyContent: 'flex-start', textAlign: 'left', width: '100%' }}
+                >
+                  <KeyRound size={14} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
+                  <span>Usar usuario administrador: {devAdminUser}</span>
+                </button>
+              )}
+            </div>
           </div>
-
-          <p style={{ fontSize: '0.785rem', color: 'var(--pj-slate-muted)', marginBottom: '0.85rem', lineHeight: 1.4 }}>
-            Haga clic para autocompletar con usuarios de prueba sembrados en <code>identity-service</code>:
-          </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={() => fillSyntheticCredentials('operador.judicial', 'Judicial#2026!')}
-              className="pj-btn pj-btn-secondary pj-btn-sm"
-              style={{ justifyContent: 'flex-start', textAlign: 'left', width: '100%' }}
-            >
-              <Shield size={14} style={{ color: 'var(--pj-success)' }} />
-              <div style={{ flex: 1 }}>
-                <strong>Personal Judicial:</strong> operador.judicial (REPORTE_CONSULTAR)
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => fillSyntheticCredentials('admin.general', 'Admin#2026!')}
-              className="pj-btn pj-btn-secondary pj-btn-sm"
-              style={{ justifyContent: 'flex-start', textAlign: 'left', width: '100%' }}
-            >
-              <KeyRound size={14} style={{ color: 'var(--pj-crimson)' }} />
-              <div style={{ flex: 1 }}>
-                <strong>Administrador:</strong> admin.general (Métricas y Diagnóstico)
-              </div>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   )

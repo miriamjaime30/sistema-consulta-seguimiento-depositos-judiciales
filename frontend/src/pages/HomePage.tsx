@@ -1,15 +1,15 @@
 import React from 'react'
-import { useNavigate, Link } from 'react-router-dom'
-import { Landmark, Search, ShieldCheck, Clock, FileCheck, ArrowRight, HelpCircle } from 'lucide-react'
-import { ExpedienteSearch } from '../components/judicial/ExpedienteSearch'
-import { Button } from '../components/common/Button'
+import { Link } from 'react-router-dom'
+import { Landmark, ShieldCheck, Lock, FileCheck2, ArrowRight, LogIn } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
+import { Alert } from '../components/common/Alert'
 
 export const HomePage: React.FC = () => {
-  const navigate = useNavigate()
+  const { isAuthenticated, hasRole, hasAuthority } = useAuth()
 
-  const handleSearch = (expedienteId: number) => {
-    navigate(`/seguimiento?expedienteId=${expedienteId}`)
-  }
+  const canConsultReports = isAuthenticated && hasAuthority('REPORTE_CONSULTAR')
+  const isJudicialStaff = isAuthenticated && (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR'))
+  const isAdmin = isAuthenticated && hasRole('ADMINISTRADOR')
 
   return (
     <div>
@@ -21,7 +21,7 @@ export const HomePage: React.FC = () => {
           marginBottom: '2.5rem',
         }}
       >
-        <div style={{ maxWidth: '820px' }}>
+        <div style={{ maxWidth: '860px' }}>
           <div
             style={{
               display: 'inline-flex',
@@ -36,29 +36,59 @@ export const HomePage: React.FC = () => {
               marginBottom: '1rem',
             }}
           >
-            <Landmark size={14} style={{ color: 'var(--pj-crimson)' }} />
-            <span>Corte Superior de Justicia de Ayacucho • Transparencia Jurisdiccional</span>
+            <Landmark size={14} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
+            <span>Corte Superior de Justicia de Ayacucho • Seguridad y Trazabilidad Jurisdiccional</span>
           </div>
 
-          <h1 style={{ fontSize: '2.4rem', marginBottom: '1rem', color: 'var(--pj-slate-dark)' }}>
-            Consulta y Seguimiento de Depósitos Judiciales
+          <h1 style={{ fontSize: '2.35rem', marginBottom: '1rem', color: 'var(--pj-slate-dark)' }}>
+            Sistema de Consulta y Seguimiento de Depósitos Judiciales
           </h1>
 
-          <p style={{ fontSize: '1.1rem', lineHeight: 1.6, color: 'var(--pj-slate-light)', marginBottom: '2rem' }}>
-            Plataforma pública para la verificación trazable del estado procesal y los movimientos de consignaciones judiciales en el Distrito Judicial de Ayacucho.
+          <p style={{ fontSize: '1.08rem', lineHeight: 1.6, color: 'var(--pj-slate-light)', marginBottom: '1.75rem' }}>
+            Plataforma arquitectónica orientada al registro controlado, validación de cuatro ojos y seguimiento cronológico inmutable de expedientes y consignaciones judiciales en el Distrito Judicial de Ayacucho.
           </p>
 
-          {/* Buscador Prominente */}
-          <div className="pj-card" style={{ backgroundColor: 'var(--pj-paper)', border: '1px solid var(--pj-border-strong)' }}>
-            <ExpedienteSearch onSearch={handleSearch} />
-          </div>
+          {/* Aviso transparente sobre consulta ciudadana y protección de datos judiciales */}
+          <Alert variant="info" title="Consulta Ciudadana para Beneficiarios en Etapa de Habilitación">
+            <p style={{ lineHeight: 1.55 }}>
+              Por estrictas reglas de confidencialidad y protección de datos judiciales,{' '}
+              <strong>no se permiten búsquedas públicas ni anónimas mediante el solo número de expediente o DNI</strong>.
+              El acceso de beneficiarios requiere autenticación individual y vinculación vigente verificada con la causa (<code>beneficiario_expediente</code> activa), mecanismo actualmente reservado para la siguiente fase del backend.
+            </p>
+            <div style={{ marginTop: '1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+              {!isAuthenticated && (
+                <Link to="/login" className="pj-btn pj-btn-primary pj-btn-sm">
+                  <LogIn size={15} aria-hidden="true" />
+                  <span>Acceso para Personal Autorizado</span>
+                </Link>
+              )}
+              {canConsultReports && (
+                <Link to="/seguimiento" className="pj-btn pj-btn-primary pj-btn-sm">
+                  <span>Ir a Trazabilidad de Reportes</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              )}
+              {isJudicialStaff && (
+                <Link to="/judicial" className="pj-btn pj-btn-outline pj-btn-sm">
+                  <span>Ir al Área Judicial</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              )}
+              {isAdmin && (
+                <Link to="/admin" className="pj-btn pj-btn-outline pj-btn-sm">
+                  <span>Ir a Administración y Métricas</span>
+                  <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+          </Alert>
         </div>
       </section>
 
-      {/* Guía en 3 Pasos para el Ciudadano / Beneficiario */}
-      <section style={{ marginBottom: '3rem' }}>
+      {/* Guía en 3 Pasos del Modelo Autorizado de Consulta */}
+      <section style={{ marginBottom: '2.5rem' }}>
         <h2 style={{ fontSize: '1.35rem', marginBottom: '1.5rem', color: 'var(--pj-slate-dark)' }}>
-          ¿Cómo realizar el seguimiento de su causa judicial?
+          ¿Cómo opera el acceso autorizado y la custodia de información?
         </h2>
 
         <div
@@ -68,7 +98,6 @@ export const HomePage: React.FC = () => {
             gap: '1.5rem',
           }}
         >
-          {/* Paso 1 */}
           <div className="pj-card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <div
               style={{
@@ -80,20 +109,17 @@ export const HomePage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--pj-crimson)',
-                fontWeight: 700,
-                fontSize: '1.1rem',
                 marginBottom: '1rem',
               }}
             >
-              1
+              <ShieldCheck size={20} aria-hidden="true" />
             </div>
-            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>Identifique su Expediente</h3>
+            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>1. Vinculación Formal en Despacho</h3>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5, color: 'var(--pj-slate-light)', flex: 1 }}>
-              Obtenga el código numérico o estándar de su causa (ejemplo: <code>120501</code> o <code>00123-2024-0-0501-JR-CI-01</code>) provisto en su cédula de notificación.
+              El personal judicial empadrona al beneficiario y registra la asociación temporal autorizada respecto a sus expedientes judiciales mediante control estricto de vigencia.
             </p>
           </div>
 
-          {/* Paso 2 */}
           <div className="pj-card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <div
               style={{
@@ -105,20 +131,17 @@ export const HomePage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--pj-crimson)',
-                fontWeight: 700,
-                fontSize: '1.1rem',
                 marginBottom: '1rem',
               }}
             >
-              2
+              <Lock size={20} aria-hidden="true" />
             </div>
-            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>Verifique la Integridad Causal</h3>
+            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>2. Autenticación y Autorización Perimetral</h3>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5, color: 'var(--pj-slate-light)', flex: 1 }}>
-              Consulte la línea de tiempo cronológica de versiones. Cada actualización procesal cuenta con garantías criptográficas de inmutabilidad y orden estricto.
+              Toda consulta hacia los microservicios pasa por el API Gateway con verificación criptográfica JWT RS256 y comprobación de privilegios por endpoint.
             </p>
           </div>
 
-          {/* Paso 3 */}
           <div className="pj-card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <div
               style={{
@@ -130,47 +153,16 @@ export const HomePage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: 'var(--pj-crimson)',
-                fontWeight: 700,
-                fontSize: '1.1rem',
                 marginBottom: '1rem',
               }}
             >
-              3
+              <FileCheck2 size={20} aria-hidden="true" />
             </div>
-            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>Consulte Depósitos Asociados</h3>
+            <h3 style={{ fontSize: '1.1rem', marginBottom: '0.5rem' }}>3. Trazabilidad Causal Inmutable</h3>
             <p style={{ fontSize: '0.875rem', lineHeight: 1.5, color: 'var(--pj-slate-light)', flex: 1 }}>
-              Revise las órdenes de consignación y estado de endoso emitidas por el Juzgado Especializado correspondiente.
+              Cada modificación aprobada mediante principio de cuatro ojos genera versiones inmutables y eventos auditables hacia el módulo de reportes.
             </p>
           </div>
-        </div>
-      </section>
-
-      {/* Acceso Rápido a Casos de Demostración Sembrados */}
-      <section
-        style={{
-          backgroundColor: 'var(--pj-sand-light)',
-          border: '1px solid var(--pj-border)',
-          borderRadius: 'var(--radius-md)',
-          padding: '1.75rem 2rem',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-          <div>
-            <h3 style={{ fontSize: '1.15rem', color: 'var(--pj-slate-dark)' }}>
-              ¿Desea explorar un expediente de prueba?
-            </h3>
-            <p style={{ fontSize: '0.875rem', color: 'var(--pj-slate-light)', marginTop: '0.25rem' }}>
-              Consulte el expediente de prueba <code>#120501</code> precargado en las bases de datos de la Corte Superior de Ayacucho.
-            </p>
-          </div>
-
-          <Button
-            variant="outline"
-            onClick={() => handleSearch(120501)}
-            icon={<ArrowRight size={16} />}
-          >
-            Ver Expediente #120501
-          </Button>
         </div>
       </section>
     </div>

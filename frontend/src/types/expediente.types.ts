@@ -1,5 +1,8 @@
+/**
+ * Versión individual de expediente procesada en reports-service (ExpedienteVersionDto.java).
+ */
 export interface ExpedienteVersion {
-  aggregateVersion: number
+  version: number
   numeroExpediente: string
   distritoJudicial: string
   tipoOrgano: string
@@ -12,6 +15,9 @@ export interface ExpedienteVersion {
   causalStatus: string
 }
 
+/**
+ * Línea de tiempo causal de versiones del expediente (ExpedienteTimelineResponseDto.java).
+ */
 export interface ExpedienteTimeline {
   expedienteId: number
   numeroExpediente: string
@@ -25,6 +31,9 @@ export interface ExpedienteTimeline {
   versiones: ExpedienteVersion[]
 }
 
+/**
+ * Resumen consolidado del último estado conocido del expediente (ExpedienteResumenResponseDto.java).
+ */
 export interface ExpedienteResumen {
   expedienteId: number
   numeroExpediente: string
@@ -43,8 +52,11 @@ export interface ExpedienteResumen {
   tieneAnomalias: boolean
 }
 
+/**
+ * Expediente judicial en judicial-service (ExpedienteResponse.java).
+ */
 export interface ExpedienteJudicial {
-  id: number
+  idExpediente: number
   numeroExpediente: string
   anio: number
   codigoDistritoJudicial: string
@@ -52,12 +64,17 @@ export interface ExpedienteJudicial {
   especialidad: string
   numeroJuzgado: string
   estado: string
-  materia: string
-  fechaRegistro: string
-  fechaActualizacion: string
-  versionAgregado: number
+  materia?: string | null
+  juez?: string | null
+  secretario?: string | null
+  creadoEn: string
+  actualizadoEn: string
+  versionAgregado?: number | null
 }
 
+/**
+ * DTO de entrada para registrar expediente (RegistrarExpedienteRequest.java).
+ */
 export interface CrearExpedienteRequest {
   numeroExpediente: string
   anio: number
@@ -65,6 +82,7 @@ export interface CrearExpedienteRequest {
   tipoOrgano: string
   especialidad: string
   numeroJuzgado: string
-  materia: string
-  estado: string
+  materia?: string
+  juez?: string
+  secretario?: string
 }

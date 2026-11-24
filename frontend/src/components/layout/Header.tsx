@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { LogIn, LogOut, Shield, FileText, Search, User, Menu, X, Landmark } from 'lucide-react'
+import { LogIn, LogOut, Shield, FileText, Search, Menu, X, Landmark } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
 
@@ -12,11 +12,14 @@ export const Header: React.FC = () => {
 
   const handleLogout = () => {
     logout()
+    setMobileMenuOpen(false)
     navigate('/login')
   }
 
-  const isJudicial = hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR') || hasAuthority('REPORTE_CONSULTAR')
+  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend
+  const isJudicial = hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')
   const isAdmin = hasRole('ADMINISTRADOR')
+  const canViewSeguimientoNav = !isAuthenticated || hasAuthority('REPORTE_CONSULTAR')
 
   return (
     <header style={{ borderBottom: '1px solid var(--pj-border)', backgroundColor: 'var(--pj-paper)' }}>
@@ -35,11 +38,11 @@ export const Header: React.FC = () => {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Landmark size={14} style={{ color: '#d1cbc0' }} />
+          <Landmark size={14} style={{ color: '#d1cbc0' }} aria-hidden="true" />
           <span style={{ fontWeight: 600, letterSpacing: '0.02em' }}>
             PODER JUDICIAL DEL PERÚ
           </span>
-          <span style={{ color: '#88909c' }}>|</span>
+          <span style={{ color: '#88909c' }} aria-hidden="true">|</span>
           <span style={{ color: '#d1cbc0' }}>Corte Superior de Justicia de Ayacucho</span>
         </div>
 
@@ -66,7 +69,7 @@ export const Header: React.FC = () => {
       {/* Cabecera Principal */}
       <div className="container" style={{ paddingBlock: '0.9rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-          {/* Logo y Nombre del Sistema */}
+          {/* Contenedor institucional (logotipo oficial cuando esté disponible, sin distorsión ni filtros) */}
           <Link
             to="/"
             style={{
@@ -77,10 +80,10 @@ export const Header: React.FC = () => {
               color: 'inherit',
             }}
           >
-            {/* Contenedor del logotipo oficial */}
             <div
+              data-testid="institutional-logo-slot"
               style={{
-                width: '46px',
+                minWidth: '46px',
                 height: '46px',
                 display: 'flex',
                 alignItems: 'center',
@@ -95,12 +98,17 @@ export const Header: React.FC = () => {
                   style={{
                     maxHeight: '46px',
                     maxWidth: '46px',
+                    width: 'auto',
+                    height: 'auto',
                     objectFit: 'contain',
+                    display: 'block',
                   }}
                   onError={() => setImgError(true)}
                 />
               ) : (
                 <div
+                  data-testid="institutional-logo-fallback"
+                  title="Logotipo oficial pendiente (frontend/public/assets/logo-pj.png)"
                   style={{
                     width: '42px',
                     height: '42px',
@@ -113,7 +121,7 @@ export const Header: React.FC = () => {
                     color: 'var(--pj-crimson)',
                   }}
                 >
-                  <Landmark size={24} />
+                  <Landmark size={24} aria-hidden="true" />
                 </div>
               )}
             </div>
@@ -145,11 +153,6 @@ export const Header: React.FC = () => {
 
           {/* Navegación para Escritorio */}
           <nav
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '1.25rem',
-            }}
             aria-label="Navegación principal"
             className="desktop-nav"
           >
@@ -165,25 +168,27 @@ export const Header: React.FC = () => {
                 textDecoration: 'none',
               }}
             >
-              <Search size={16} />
-              <span>Inicio / Consulta</span>
+              <Search size={16} aria-hidden="true" />
+              <span>Inicio</span>
             </Link>
 
-            <Link
-              to="/seguimiento"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                color: 'var(--pj-slate)',
-                textDecoration: 'none',
-              }}
-            >
-              <FileText size={16} />
-              <span>Seguimiento Causal</span>
-            </Link>
+            {canViewSeguimientoNav && (
+              <Link
+                to="/seguimiento"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--pj-slate)',
+                  textDecoration: 'none',
+                }}
+              >
+                <FileText size={16} aria-hidden="true" />
+                <span>{isAuthenticated ? 'Trazabilidad de Reportes' : 'Consulta Ciudadana'}</span>
+              </Link>
+            )}
 
             {isJudicial && (
               <Link
@@ -198,7 +203,7 @@ export const Header: React.FC = () => {
                   textDecoration: 'none',
                 }}
               >
-                <Shield size={16} />
+                <Shield size={16} aria-hidden="true" />
                 <span>Área Judicial</span>
               </Link>
             )}
@@ -216,13 +221,12 @@ export const Header: React.FC = () => {
                   textDecoration: 'none',
                 }}
               >
-                <Shield size={16} />
+                <Shield size={16} aria-hidden="true" />
                 <span>Administración</span>
               </Link>
             )}
 
-            {/* Separador vertical sutil */}
-            <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--pj-border)' }} />
+            <div style={{ width: '1px', height: '24px', backgroundColor: 'var(--pj-border)' }} aria-hidden="true" />
 
             {/* Estado de Autenticación */}
             {isAuthenticated && user ? (
@@ -245,7 +249,7 @@ export const Header: React.FC = () => {
                   title="Cerrar sesión institucional"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                 >
-                  <LogOut size={14} />
+                  <LogOut size={14} aria-hidden="true" />
                   <span>Salir</span>
                 </button>
               </div>
@@ -255,35 +259,39 @@ export const Header: React.FC = () => {
                 className="pj-btn pj-btn-primary pj-btn-sm"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
               >
-                <LogIn size={15} />
+                <LogIn size={15} aria-hidden="true" />
                 <span>Acceso Institucional</span>
               </Link>
             )}
           </nav>
 
-          {/* Botón de Menú Móvil */}
+          {/* Botón de Menú Móvil con estado ARIA accesible */}
           <button
             type="button"
             className="mobile-menu-btn"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label={mobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-nav-menu"
+            aria-label={mobileMenuOpen ? 'Cerrar menú de navegación' : 'Abrir menú de navegación'}
             style={{
-              display: 'none',
               background: 'none',
               border: '1px solid var(--pj-border)',
               borderRadius: 'var(--radius-sm)',
               padding: '0.45rem',
+              minWidth: '44px',
+              minHeight: '44px',
               color: 'var(--pj-slate)',
               cursor: 'pointer',
             }}
           >
-            {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+            {mobileMenuOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
           </button>
         </div>
 
         {/* Desplegable Menú Móvil */}
         {mobileMenuOpen && (
           <nav
+            id="mobile-nav-menu"
             style={{
               marginTop: '1rem',
               paddingTop: '1rem',
@@ -299,15 +307,17 @@ export const Header: React.FC = () => {
               onClick={() => setMobileMenuOpen(false)}
               style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
             >
-              Inicio / Consulta
+              Inicio
             </Link>
-            <Link
-              to="/seguimiento"
-              onClick={() => setMobileMenuOpen(false)}
-              style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
-            >
-              Seguimiento Causal
-            </Link>
+            {canViewSeguimientoNav && (
+              <Link
+                to="/seguimiento"
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
+              >
+                {isAuthenticated ? 'Trazabilidad de Reportes' : 'Consulta Ciudadana'}
+              </Link>
+            )}
             {isJudicial && (
               <Link
                 to="/judicial"
@@ -350,12 +360,22 @@ export const Header: React.FC = () => {
       </div>
 
       <style>{`
+        .desktop-nav {
+          display: flex;
+          align-items: center;
+          gap: 1.25rem;
+        }
+        .mobile-menu-btn {
+          display: none;
+        }
         @media (max-width: 820px) {
           .desktop-nav {
-            display: none !important;
+            display: none;
           }
           .mobile-menu-btn {
-            display: block !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
           }
         }
       `}</style>

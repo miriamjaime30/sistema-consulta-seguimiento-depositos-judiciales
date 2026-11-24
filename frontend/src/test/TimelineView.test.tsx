@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { TimelineView } from '../components/judicial/TimelineView'
 import { ExpedienteTimeline } from '../types/expediente.types'
 
-describe('TimelineView', () => {
+describe('TimelineView (Alineado con ExpedienteVersionDto.java)', () => {
   const mockTimeline: ExpedienteTimeline = {
     expedienteId: 120501,
     numeroExpediente: '00123-2024-0-0501-JR-CI-01',
@@ -16,10 +16,10 @@ describe('TimelineView', () => {
     totalVersionesFaltantes: 0,
     versiones: [
       {
-        aggregateVersion: 1,
+        version: 1,
         numeroExpediente: '00123-2024-0-0501-JR-CI-01',
-        distritoJudicial: '0501',
-        tipoOrgano: 'JUZGADO ESPECIALIZADO',
+        distritoJudicial: 'AYAC',
+        tipoOrgano: 'JE',
         especialidad: 'CIVIL',
         numeroJuzgado: '01',
         estado: 'EN_TRAMITE',
@@ -29,10 +29,10 @@ describe('TimelineView', () => {
         causalStatus: 'PROCESADO',
       },
       {
-        aggregateVersion: 2,
+        version: 2,
         numeroExpediente: '00123-2024-0-0501-JR-CI-01',
-        distritoJudicial: '0501',
-        tipoOrgano: 'JUZGADO ESPECIALIZADO',
+        distritoJudicial: 'AYAC',
+        tipoOrgano: 'JE',
         especialidad: 'CIVIL',
         numeroJuzgado: '01',
         estado: 'EN_EJECUCION',
@@ -44,7 +44,7 @@ describe('TimelineView', () => {
     ],
   }
 
-  it('debe renderizar el historial de versiones en orden ascendente con sus estados', () => {
+  it('debe renderizar el historial de versiones usando el campo real version del DTO', () => {
     render(<TimelineView timeline={mockTimeline} />)
 
     expect(screen.getByText('Línea de Tiempo Jurisdiccional')).toBeInTheDocument()

@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Shield, FilePlus, DollarSign, Search, CheckCircle2 } from 'lucide-react'
+import { Shield, FilePlus, Search } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
@@ -10,9 +10,17 @@ import { DepositoJudicial } from '../types/deposito.types'
 import { ApiError } from '../types/api.types'
 import { Badge, mapEstadoToBadgeVariant } from '../components/common/Badge'
 
+/**
+ * Área operativa de judicial-service.
+ * Alineación estricta con RBAC real del backend:
+ * - Consulta de expedientes y depósitos (`GET`): PERSONAL_JUDICIAL, PERSONAL_VALIDADOR, ADMINISTRADOR.
+ * - Registro de expedientes (`POST`): únicamente PERSONAL_JUDICIAL o ADMINISTRADOR (PERSONAL_VALIDADOR recibe 403).
+ */
 export const JudicialAreaPage: React.FC = () => {
-  const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState<'consultar' | 'nuevo-expediente' | 'nuevo-deposito'>('consultar')
+  const { user, hasRole } = useAuth()
+  const canRegisterExpediente = hasRole('PERSONAL_JUDICIAL') || hasRole('ADMINISTRADOR')
+
+  const [activeTab, setActiveTab] = useState<'consultar' | 'nuevo-expediente'>('consultar')
 
   // Estado para consulta de expediente
   const [searchExpId, setSearchExpId] = useState('')
@@ -20,16 +28,17 @@ export const JudicialAreaPage: React.FC = () => {
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
 
-  // Estado para creación de expediente
+  // Estado para creación de expediente (campos y límites alineados a RegistrarExpedienteRequest.java)
   const [nuevoExp, setNuevoExp] = useState({
     numeroExpediente: '',
     anio: 2026,
-    codigoDistritoJudicial: '0501',
-    tipoOrgano: 'JUZGADO ESPECIALIZADO',
-    especialidad: 'CIVIL',
-    numeroJuzgado: '01',
-    materia: 'INDEMNIZACION POR DAÑOS',
-    estado: 'EN_TRAMITE',
+    codigoDistritoJudicial: 'AYAC', // Placeholder configurable DT-01
+    tipoOrgano: 'JE', // @Size(max = 5)
+    especialidad: 'CIVIL', // @Size(max = 10)
+    numeroJuzgado: '01', // @Size(max = 5)
+    materia: '',
+    juez: '',
+    secretario: '',
   })
   const [createExpLoading, setCreateExpLoading] = useState(false)
   const [createExpSuccess, setCreateExpSuccess] = useState<string | null>(null)
@@ -57,10 +66,18 @@ export const JudicialAreaPage: React.FC = () => {
       const data = await judicialService.getExpediente(id)
       setExpedienteResult(data)
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setSearchError(`Expediente #${id} no encontrado en judicial-service.`)
+      if (err instanceof ApiError) {
+        if (err.status === 404) {
+          setSearchError(`Expediente #${id} no encontrado en judicial-service.`)
+        } else if (err.status === 403) {
+          setSearchError('Acceso denegado (HTTP 403 Forbidden). No cuenta con permisos suficientes.')
+        } else if (err.status === 401) {
+          setSearchError('Sesión inválida o expirada (HTTP 401 Unauthorized).')
+        } else {
+          setSearchError(err.message || 'Error al consultar expediente.')
+        }
       } else {
-        setSearchError(err instanceof Error ? err.message : 'Error al consultar expediente.')
+        setSearchError('Error de conexión con judicial-service.')
       }
     } finally {
       setSearchLoading(false)
@@ -69,6 +86,8 @@ export const JudicialAreaPage: React.FC = () => {
 
   const handleCreateExpediente = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canRegisterExpediente) return
+
     setCreateExpError(null)
     setCreateExpSuccess(null)
 
@@ -79,20 +98,43 @@ export const JudicialAreaPage: React.FC = () => {
 
     setCreateExpLoading(true)
     try {
-      const created = await judicialService.crearExpediente(nuevoExp)
-      setCreateExpSuccess(`Expediente registrado exitosamente con ID #${created.id} (Número: ${created.numeroExpediente}).`)
+      const created = await judicialService.crearExpediente({
+        numeroExpediente: nuevoExp.numeroExpediente.trim(),
+        anio: nuevoExp.anio,
+        codigoDistritoJudicial: nuevoExp.codigoDistritoJudicial.trim(),
+        tipoOrgano: nuevoExp.tipoOrgano.trim(),
+        especialidad: nuevoExp.especialidad.trim(),
+        numeroJuzgado: nuevoExp.numeroJuzgado.trim(),
+        materia: nuevoExp.materia.trim() || undefined,
+        juez: nuevoExp.juez.trim() || undefined,
+        secretario: nuevoExp.secretario.trim() || undefined,
+      })
+      setCreateExpSuccess(
+        `Expediente registrado exitosamente con ID #${created.idExpediente} (Número: ${created.numeroExpediente}).`
+      )
       setNuevoExp({
         numeroExpediente: '',
         anio: 2026,
-        codigoDistritoJudicial: '0501',
-        tipoOrgano: 'JUZGADO ESPECIALIZADO',
+        codigoDistritoJudicial: 'AYAC',
+        tipoOrgano: 'JE',
         especialidad: 'CIVIL',
         numeroJuzgado: '01',
-        materia: 'INDEMNIZACION POR DAÑOS',
-        estado: 'EN_TRAMITE',
+        materia: '',
+        juez: '',
+        secretario: '',
       })
     } catch (err) {
-      setCreateExpError(err instanceof Error ? err.message : 'Error al registrar causa judicial.')
+      if (err instanceof ApiError) {
+        if (err.status === 403) {
+          setCreateExpError('Acceso denegado (HTTP 403 Forbidden). Su rol no está autorizado para registrar expedientes.')
+        } else if (err.status === 401) {
+          setCreateExpError('Sesión inválida o expirada (HTTP 401 Unauthorized).')
+        } else {
+          setCreateExpError(err.message || 'Error al registrar causa judicial.')
+        }
+      } else {
+        setCreateExpError('Error de conexión al registrar causa judicial.')
+      }
     } finally {
       setCreateExpLoading(false)
     }
@@ -114,10 +156,18 @@ export const JudicialAreaPage: React.FC = () => {
       const data = await judicialService.getDeposito(id)
       setDepositoResult(data)
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setDepError(`Depósito #${id} no encontrado en el sistema.`)
+      if (err instanceof ApiError) {
+        if (err.status === 404) {
+          setDepError(`Depósito #${id} no encontrado en el sistema.`)
+        } else if (err.status === 403) {
+          setDepError('Acceso denegado (HTTP 403 Forbidden).')
+        } else if (err.status === 401) {
+          setDepError('Sesión inválida o expirada (HTTP 401 Unauthorized).')
+        } else {
+          setDepError(err.message || 'Error al consultar depósito.')
+        }
       } else {
-        setDepError(err instanceof Error ? err.message : 'Error al consultar depósito.')
+        setDepError('Error de conexión al consultar depósito.')
       }
     } finally {
       setDepLoading(false)
@@ -128,7 +178,7 @@ export const JudicialAreaPage: React.FC = () => {
     <div>
       <div style={{ marginBottom: '2rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem', color: 'var(--pj-crimson)' }}>
-          <Shield size={20} />
+          <Shield size={20} aria-hidden="true" />
           <span style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             Despacho Judicial • Personal Autorizado
           </span>
@@ -137,10 +187,17 @@ export const JudicialAreaPage: React.FC = () => {
         <p style={{ fontSize: '0.925rem', color: 'var(--pj-slate-light)', marginTop: '0.25rem' }}>
           Operador autenticado: <strong>{user?.username}</strong> ({user?.id})
         </p>
+        {!canRegisterExpediente && (
+          <div style={{ marginTop: '0.75rem' }}>
+            <Badge variant="info">Perfil de Validación / Consulta únicamente (sin permisos de alta de expedientes)</Badge>
+          </div>
+        )}
       </div>
 
-      {/* Pestañas de navegación de operaciones */}
+      {/* Pestañas visibles según permisos reales */}
       <div
+        role="tablist"
+        aria-label="Operaciones judiciales"
         style={{
           display: 'flex',
           gap: '0.5rem',
@@ -150,6 +207,8 @@ export const JudicialAreaPage: React.FC = () => {
       >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'consultar'}
           onClick={() => setActiveTab('consultar')}
           className="pj-btn pj-btn-sm"
           style={{
@@ -160,30 +219,34 @@ export const JudicialAreaPage: React.FC = () => {
             fontWeight: 600,
           }}
         >
-          <Search size={15} />
+          <Search size={15} aria-hidden="true" />
           <span>Consultar Expediente / Depósito</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('nuevo-expediente')}
-          className="pj-btn pj-btn-sm"
-          style={{
-            borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
-            borderBottom: activeTab === 'nuevo-expediente' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
-            backgroundColor: activeTab === 'nuevo-expediente' ? 'var(--pj-paper)' : 'transparent',
-            color: activeTab === 'nuevo-expediente' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
-            fontWeight: 600,
-          }}
-        >
-          <FilePlus size={15} />
-          <span>Registrar Nuevo Expediente</span>
-        </button>
+        {canRegisterExpediente && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'nuevo-expediente'}
+            onClick={() => setActiveTab('nuevo-expediente')}
+            className="pj-btn pj-btn-sm"
+            style={{
+              borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
+              borderBottom: activeTab === 'nuevo-expediente' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
+              backgroundColor: activeTab === 'nuevo-expediente' ? 'var(--pj-paper)' : 'transparent',
+              color: activeTab === 'nuevo-expediente' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
+              fontWeight: 600,
+            }}
+          >
+            <FilePlus size={15} aria-hidden="true" />
+            <span>Registrar Nuevo Expediente</span>
+          </button>
+        )}
       </div>
 
       {/* Pestaña: Consultar */}
       {activeTab === 'consultar' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '2rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2rem' }}>
           {/* Consulta de Expediente */}
           <div className="pj-card">
             <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>Consultar Causa en judicial-service</h2>
@@ -193,7 +256,8 @@ export const JudicialAreaPage: React.FC = () => {
                 id="search-exp-id"
                 value={searchExpId}
                 onChange={(e) => setSearchExpId(e.target.value)}
-                placeholder="Ejemplo: 1 ó 120501"
+                placeholder="Ingrese ID numérico de causa"
+                inputMode="numeric"
                 required
               />
               <Button type="submit" variant="primary" loading={searchLoading}>
@@ -212,10 +276,13 @@ export const JudicialAreaPage: React.FC = () => {
                   </Badge>
                 </div>
                 <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <div><strong>ID Causa:</strong> {expedienteResult.id}</div>
-                  <div><strong>Materia:</strong> {expedienteResult.materia}</div>
-                  <div><strong>Órgano:</strong> {expedienteResult.tipoOrgano} (Juzgado {expedienteResult.numeroJuzgado})</div>
-                  <div><strong>Versión Agregado:</strong> v{expedienteResult.versionAgregado}</div>
+                  <div><strong>ID Causa:</strong> {expedienteResult.idExpediente}</div>
+                  <div><strong>Año / Distrito:</strong> {expedienteResult.anio} • {expedienteResult.codigoDistritoJudicial}</div>
+                  <div><strong>Materia:</strong> {expedienteResult.materia || 'No especificada'}</div>
+                  <div><strong>Órgano:</strong> {expedienteResult.tipoOrgano} • {expedienteResult.especialidad} (Juzgado {expedienteResult.numeroJuzgado})</div>
+                  {expedienteResult.versionAgregado != null && (
+                    <div><strong>Versión Agregado:</strong> v{expedienteResult.versionAgregado}</div>
+                  )}
                 </div>
               </div>
             )}
@@ -230,7 +297,8 @@ export const JudicialAreaPage: React.FC = () => {
                 id="search-dep-id"
                 value={searchDepId}
                 onChange={(e) => setSearchDepId(e.target.value)}
-                placeholder="Ejemplo: 101"
+                placeholder="Ingrese ID numérico de depósito"
+                inputMode="numeric"
                 required
               />
               <Button type="submit" variant="secondary" loading={depLoading}>
@@ -243,13 +311,19 @@ export const JudicialAreaPage: React.FC = () => {
             {depositoResult && (
               <div style={{ borderTop: '1px solid var(--pj-border)', paddingTop: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h3 style={{ fontSize: '1.05rem' }}>Certificado: {depositoResult.codigoDeposito}</h3>
-                  <Badge variant="success">{depositoResult.estado}</Badge>
+                  <h3 style={{ fontSize: '1.05rem' }}>N° Depósito: {depositoResult.numeroDeposito}</h3>
+                  <Badge variant={mapEstadoToBadgeVariant(depositoResult.estadoDeposito)}>
+                    {depositoResult.estadoDeposito}
+                  </Badge>
                 </div>
                 <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <div><strong>ID Depósito:</strong> {depositoResult.idDeposito}</div>
                   <div><strong>Monto Consignado:</strong> {depositoResult.moneda} {depositoResult.monto}</div>
-                  <div><strong>Beneficiario:</strong> {depositoResult.beneficiarioNombres} ({depositoResult.beneficiarioTipoDoc} {depositoResult.beneficiarioNumDoc})</div>
-                  <div><strong>Expediente Vinculado:</strong> #{depositoResult.expedienteId}</div>
+                  <div><strong>Depositante:</strong> {depositoResult.depositante}</div>
+                  <div><strong>Expediente Vinculado:</strong> #{depositoResult.idExpediente}</div>
+                  {depositoResult.idBeneficiario != null && (
+                    <div><strong>ID Beneficiario Asociado:</strong> #{depositoResult.idBeneficiario}</div>
+                  )}
                 </div>
               </div>
             )}
@@ -257,12 +331,12 @@ export const JudicialAreaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Pestaña: Registrar Nuevo Expediente */}
-      {activeTab === 'nuevo-expediente' && (
+      {/* Pestaña: Registrar Nuevo Expediente (solo PERSONAL_JUDICIAL / ADMINISTRADOR) */}
+      {activeTab === 'nuevo-expediente' && canRegisterExpediente && (
         <div className="pj-card" style={{ maxWidth: '640px' }}>
           <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>Apertura de Expediente Judicial</h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--pj-slate-muted)', marginBottom: '1.5rem' }}>
-            La creación del expediente generará una transacción de negocio en <code>judicial-service</code> con atribución jurídica directa a su UUID autenticado y emitirá un evento outbox.
+            El registro atribuirá la autoría al UUID autenticado de su sesión y generará un evento outbox hacia <code>reports-service</code>.
           </p>
 
           {createExpSuccess && (
@@ -283,7 +357,8 @@ export const JudicialAreaPage: React.FC = () => {
               id="new-exp-numero"
               value={nuevoExp.numeroExpediente}
               onChange={(e) => setNuevoExp({ ...nuevoExp, numeroExpediente: e.target.value })}
-              placeholder="00124-2026-0-0501-JR-CI-01"
+              placeholder="Ej. 00124-2026-0-0501-JR-CI-01"
+              maxLength={40}
               required
             />
 
@@ -292,32 +367,46 @@ export const JudicialAreaPage: React.FC = () => {
                 label="Año Judicial"
                 id="new-exp-anio"
                 type="number"
+                min={2000}
+                max={2100}
                 value={nuevoExp.anio}
-                onChange={(e) => setNuevoExp({ ...nuevoExp, anio: parseInt(e.target.value, 10) })}
+                onChange={(e) => setNuevoExp({ ...nuevoExp, anio: parseInt(e.target.value, 10) || 2026 })}
                 required
               />
               <Input
-                label="Distrito Judicial"
+                label="Código Distrito Judicial (DT-01)"
                 id="new-exp-distrito"
                 value={nuevoExp.codigoDistritoJudicial}
                 onChange={(e) => setNuevoExp({ ...nuevoExp, codigoDistritoJudicial: e.target.value })}
+                maxLength={10}
+                helperText="Placeholder académico configurable"
                 required
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
+              <Input
+                label="Tipo Órgano (máx. 5)"
+                id="new-exp-organo"
+                value={nuevoExp.tipoOrgano}
+                onChange={(e) => setNuevoExp({ ...nuevoExp, tipoOrgano: e.target.value })}
+                maxLength={5}
+                required
+              />
               <Input
                 label="Especialidad"
                 id="new-exp-especialidad"
                 value={nuevoExp.especialidad}
                 onChange={(e) => setNuevoExp({ ...nuevoExp, especialidad: e.target.value })}
+                maxLength={10}
                 required
               />
               <Input
-                label="Número de Juzgado"
+                label="N° Juzgado"
                 id="new-exp-juzgado"
                 value={nuevoExp.numeroJuzgado}
                 onChange={(e) => setNuevoExp({ ...nuevoExp, numeroJuzgado: e.target.value })}
+                maxLength={5}
                 required
               />
             </div>
@@ -327,7 +416,8 @@ export const JudicialAreaPage: React.FC = () => {
               id="new-exp-materia"
               value={nuevoExp.materia}
               onChange={(e) => setNuevoExp({ ...nuevoExp, materia: e.target.value })}
-              required
+              maxLength={150}
+              placeholder="Ej. Alimentos / Obligación de dar suma de dinero"
             />
 
             <Button type="submit" variant="primary" loading={createExpLoading} style={{ marginTop: '0.5rem' }}>

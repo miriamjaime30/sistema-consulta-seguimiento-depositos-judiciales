@@ -1,23 +1,35 @@
+/**
+ * Depósito judicial en judicial-service (DepositoResponse.java).
+ */
 export interface DepositoJudicial {
-  id: number
-  expedienteId: number
-  codigoDeposito: string
-  monto: number
+  idDeposito: number
+  idExpediente: number | null
+  idBeneficiario: number | null
+  numeroDeposito: string
+  depositante: string
   moneda: string
-  beneficiarioTipoDoc: string
-  beneficiarioNumDoc: string
-  beneficiarioNombres: string
-  estado: string
+  monto: number
+  estadoDeposito: string
   fechaEmision: string
-  fechaEstado?: string
+  versionControl: number
+  creadoEn: string
+  actualizadoEn: string
 }
 
+/**
+ * DTO de entrada para registrar depósito judicial (RegistrarDepositoRequest.java).
+ */
 export interface CrearDepositoRequest {
-  expedienteId: number
-  codigoDeposito: string
+  idExpediente: number
+  idBeneficiario?: number | null
+  numeroDeposito: string
+  depositante: string
+  moneda?: string
   monto: number
-  moneda: string
-  beneficiarioTipoDoc: string
-  beneficiarioNumDoc: string
-  beneficiarioNombres: string
+  fechaEmision: string
+  organoJurisdiccional: string
+  secretario: string
+  demandante: string
+  demandado: string
+  motivoDeposito?: string
 }

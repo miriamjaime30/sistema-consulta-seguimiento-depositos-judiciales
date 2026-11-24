@@ -1,9 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { LoginPage } from '../pages/LoginPage'
 import { AuthProvider } from '../context/AuthContext'
 import { authService } from '../services/auth.service'
+import { ApiError } from '../types/api.types'
 
 const renderWithProviders = (ui: React.ReactElement) => {
   return render(
@@ -13,34 +14,48 @@ const renderWithProviders = (ui: React.ReactElement) => {
   )
 }
 
-describe('LoginPage', () => {
-  it('debe renderizar el membrete institucional y los campos de acceso', () => {
-    renderWithProviders(<LoginPage />)
+describe('LoginPage (Autenticación y Seguridad)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('debe renderizar formulario institucional con autocomplete estándar y sin credenciales codificadas', () => {
+    const { container } = renderWithProviders(<LoginPage />)
 
     expect(screen.getByText('PODER JUDICIAL DEL PERÚ', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
-    expect(screen.getByLabelText(/Usuario Institucional/i)).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('••••••••••••')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Iniciar Sesión Segura/i })).toBeInTheDocument()
+
+    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
+
+    expect(userInput).toHaveAttribute('autocomplete', 'username')
+    expect(userInput).toHaveAttribute('enterkeyhint', 'next')
+    expect(passInput).toHaveAttribute('autocomplete', 'current-password')
+    expect(passInput).toHaveAttribute('enterkeyhint', 'done')
+    expect(container.querySelector('form')).toHaveAttribute('method', 'POST')
+    expect(container.querySelector('form')).toHaveAttribute('action', '/api/v1/auth/login')
+
+    // No deben existir accesos sintéticos ni contraseñas codificadas visibles
+    expect(screen.queryByTestId('dev-eval-access-panel')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Judicial#2026!/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Admin#2026!/i)).not.toBeInTheDocument()
   })
 
-  it('debe permitir autocompletar credenciales sintéticas de Personal Judicial', () => {
+  it('no debe habilitar accesos sintéticos cuando se simula modo producción', () => {
+    vi.stubEnv('DEV', false as unknown as string)
+    vi.stubEnv('PROD', true as unknown as string)
+    vi.stubEnv('VITE_ENABLE_SYNTHETIC_ACCESS', 'true')
+
     renderWithProviders(<LoginPage />)
 
-    const fillButton = screen.getByText(/Personal Judicial:/i)
-    fireEvent.click(fillButton)
-
-    const userInput = screen.getByLabelText(/Usuario Institucional/i) as HTMLInputElement
-    const passInput = screen.getByPlaceholderText('••••••••••••') as HTMLInputElement
-
-    expect(userInput.value).toBe('operador.judicial')
-    expect(passInput.value).toBe('Judicial#2026!')
+    expect(screen.queryByTestId('dev-eval-access-panel')).not.toBeInTheDocument()
   })
 
   it('debe permitir alternar la visibilidad de la contraseña con aria-pressed', () => {
     renderWithProviders(<LoginPage />)
 
-    const passInput = screen.getByPlaceholderText('••••••••••••') as HTMLInputElement
+    const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
     expect(passInput.type).toBe('password')
 
     const toggleBtn = screen.getByRole('button', { name: /Ver contraseña/i })
@@ -52,19 +67,29 @@ describe('LoginPage', () => {
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('debe mostrar error accesible al fallar la autenticación', async () => {
-    vi.spyOn(authService, 'login').mockRejectedValueOnce(new Error('Credenciales inválidas'))
+  it('debe invocar el endpoint real de login y mostrar alerta accesible ante HTTP 401 sin registrar contraseña o JWT', async () => {
+    const loginSpy = vi
+      .spyOn(authService, 'login')
+      .mockRejectedValueOnce(new ApiError(401, 'Credenciales inválidas'))
+    const consoleSpy = vi.spyOn(console, 'error')
 
     renderWithProviders(<LoginPage />)
 
-    const fillButton = screen.getByText(/Personal Judicial:/i)
-    fireEvent.click(fillButton)
-
-    const submitBtn = screen.getByRole('button', { name: /Iniciar Sesión Segura/i })
-    fireEvent.click(submitBtn)
+    fireEvent.change(screen.getByLabelText(/Usuario Institucional o Correo/i), {
+      target: { value: 'usuario.prueba' },
+    })
+    fireEvent.change(screen.getByLabelText(/^Contraseña/i), {
+      target: { value: 'ClaveTemporal#1' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent(/Credenciales incorrectas/i)
     })
+    expect(loginSpy).toHaveBeenCalledWith({
+      username: 'usuario.prueba',
+      password: 'ClaveTemporal#1',
+    })
+    expect(consoleSpy).not.toHaveBeenCalled()
   })
 })

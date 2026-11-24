@@ -1,5 +1,5 @@
 import React from 'react'
-import { Landmark, ShieldAlert, ExternalLink } from 'lucide-react'
+import { Landmark, ShieldAlert } from 'lucide-react'
 
 export const Footer: React.FC = () => {
   return (
@@ -23,7 +23,7 @@ export const Footer: React.FC = () => {
           {/* Identificación institucional */}
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-              <Landmark size={20} style={{ color: 'var(--pj-crimson)' }} />
+              <Landmark size={20} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
               <span style={{ fontFamily: 'var(--font-editorial)', fontWeight: 700, fontSize: '1rem', color: 'var(--pj-slate-dark)' }}>
                 Poder Judicial del Perú
               </span>
@@ -36,24 +36,24 @@ export const Footer: React.FC = () => {
 
           {/* Información procesal */}
           <div>
-            <h4 style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--pj-slate-dark)', marginBottom: '0.75rem' }}>
-              Garantías de Transparencia
-            </h4>
+            <h2 style={{ fontFamily: 'var(--font-sans)', fontSize: '0.9rem', fontWeight: 600, color: 'var(--pj-slate-dark)', marginBottom: '0.75rem' }}>
+              Garantías de Seguridad y Trazabilidad
+            </h2>
             <p style={{ fontSize: '0.85rem', lineHeight: 1.6, color: 'var(--pj-slate-light)' }}>
-              La plataforma preserva el historial cronológico estricto de eventos jurisdiccionales mediante arquitectura de eventos causalmente inmutable.
+              El acceso a expedientes y depósitos requiere autenticación y autorización explícita vigente. La plataforma preserva el historial cronológico estricto de eventos mediante arquitectura causal inmutable.
             </p>
           </div>
 
           {/* Advertencia académica */}
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem' }}>
-              <ShieldAlert size={18} style={{ color: 'var(--pj-warning)' }} />
-              <h4 style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--pj-slate-dark)' }}>
+              <ShieldAlert size={18} style={{ color: 'var(--pj-warning)' }} aria-hidden="true" />
+              <h2 style={{ fontFamily: 'var(--font-sans)', fontSize: '0.9rem', fontWeight: 600, color: 'var(--pj-slate-dark)' }}>
                 Aviso Importante
-              </h4>
+              </h2>
             </div>
             <p style={{ fontSize: '0.825rem', lineHeight: 1.5, color: 'var(--pj-slate-light)' }}>
-              <strong>«Prototipo académico no oficial»</strong> desarrollado con fines de validación técnica de arquitectura de software. No constituye una implementación oficial ni procesa fondos bancarios reales.
+              <strong>«Prototipo académico no oficial»</strong> desarrollado con fines de validación técnica de arquitectura de software. No constituye una plataforma institucional oficial ni autoriza cobros bancarios.
             </p>
           </div>
         </div>
@@ -73,11 +73,11 @@ export const Footer: React.FC = () => {
           }}
         >
           <div>
-            © 2026 Corte Superior de Justicia de Ayacucho • Todos los derechos reservados.
+            © 2026 Corte Superior de Justicia de Ayacucho • Prototipo académico no oficial
           </div>
           <div style={{ display: 'flex', gap: '1.25rem' }}>
-            <span>Versión 1.0.0 (TASK-FE-01)</span>
-            <span>Seguridad RS256 • RFC 7807</span>
+            <span>Versión 1.0.1 (TASK-FE-01-VERIFY-01)</span>
+            <span>JWT RS256 • RFC 7807</span>
           </div>
         </div>
       </div>

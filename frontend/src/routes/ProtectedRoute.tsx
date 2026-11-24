@@ -2,7 +2,6 @@ import React from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { Alert } from '../components/common/Alert'
-import { ShieldAlert } from 'lucide-react'
 
 export interface ProtectedRouteProps {
   children: React.ReactNode
@@ -10,6 +9,12 @@ export interface ProtectedRouteProps {
   requiredAuthority?: string
 }
 
+/**
+ * Guardia de ruta de interfaz basado en el payload decodificado de sesión.
+ * Nota de seguridad: Este control únicamente ordena la navegación en cliente;
+ * toda verificación criptográfica RS256 y autorización definitiva (@PreAuthorize)
+ * se ejecuta obligatoriamente en API Gateway y cada microservicio backend.
+ */
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredRole,
@@ -30,7 +35,6 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 
-  // Comprobar roles requeridos
   if (requiredRole) {
     const roles = Array.isArray(requiredRole) ? requiredRole : [requiredRole]
     const matchesRole = roles.some((r) => hasRole(r))
@@ -40,11 +44,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
           <Alert variant="danger" title="Acceso Denegado (HTTP 403 Forbidden)">
             <p>
-              Su cuenta (<strong>{user.username}</strong>) no cuenta con el perfil requerido (
+              Su cuenta (<strong>{user.username}</strong>) no cuenta con el rol requerido (
               {roles.join(' o ')}) para acceder a este módulo institucional.
             </p>
             <p style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--pj-slate-light)' }}>
-              Por estrictas directivas de seguridad jurídica del Poder Judicial, las operaciones están aisladas por rol funcional.
+              Por directivas de seguridad jurídica del Poder Judicial, las funciones jurisdiccionales,
+              de validación y administrativas se encuentran estrictamente segregadas.
             </p>
           </Alert>
         </div>
@@ -52,13 +57,13 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     }
   }
 
-  // Comprobar permisos requeridos
   if (requiredAuthority && !hasAuthority(requiredAuthority)) {
     return (
       <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
         <Alert variant="danger" title="Permiso Insuficiente (HTTP 403 Forbidden)">
           <p>
-            Su cuenta requiere el permiso específico <code>{requiredAuthority}</code> para ejecutar esta operación.
+            Su cuenta (<strong>{user.username}</strong>) no posee el permiso específico{' '}
+            <code>{requiredAuthority}</code> requerido para acceder a esta vista.
           </p>
         </Alert>
       </div>

@@ -1,7 +1,7 @@
 import React from 'react'
 import { ExpedienteResumen } from '../../types/expediente.types'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
-import { CheckCircle2, AlertTriangle, Calendar, Layers, Scale, Landmark } from 'lucide-react'
+import { CheckCircle2, AlertTriangle, Layers, Scale, Landmark } from 'lucide-react'
 
 export interface ResumenCardProps {
   resumen: ExpedienteResumen

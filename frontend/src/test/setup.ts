@@ -4,5 +4,7 @@ import { cleanup } from '@testing-library/react'
 
 afterEach(() => {
   cleanup()
-  sessionStorage.clear()
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.clear()
+  }
 })

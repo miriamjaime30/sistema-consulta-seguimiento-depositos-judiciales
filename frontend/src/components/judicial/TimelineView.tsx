@@ -52,7 +52,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
             fontSize: '0.875rem',
           }}
         >
-          <AlertOctagon size={18} />
+          <AlertOctagon size={18} aria-hidden="true" />
           <div>
             <strong>Discontinuidad causal detectada:</strong> Faltan las versiones{' '}
             {timeline.versionesFaltantes.join(', ')} del expediente en la proyección.
@@ -62,7 +62,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
 
       {/* Listado cronológico vertical */}
       <div style={{ position: 'relative', paddingLeft: '2rem' }}>
-        {/* Línea vertical conectora continua */}
         <div
           style={{
             position: 'absolute',
@@ -79,7 +78,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
           const isLatest = index === timeline.versiones.length - 1
           return (
             <div
-              key={v.aggregateVersion}
+              key={`${v.version}-${index}`}
               style={{
                 position: 'relative',
                 marginBottom: isLatest ? 0 : '1.75rem',
@@ -139,7 +138,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
                         color: 'var(--pj-slate-dark)',
                       }}
                     >
-                      v{v.aggregateVersion}
+                      v{v.version}
                     </span>
                     <span style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--pj-slate-dark)' }}>
                       {v.estado || 'ACTUALIZACIÓN'}
@@ -178,7 +177,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
                 >
                   <div>
                     <span style={{ color: 'var(--pj-slate-muted)' }}>Materia: </span>
-                    <span style={{ fontWeight: 500 }}>{v.materia || 'Civil'}</span>
+                    <span style={{ fontWeight: 500 }}>{v.materia || 'No especificada'}</span>
                   </div>
 
                   <div>
@@ -187,7 +186,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--pj-slate-light)' }}>
-                    <Clock size={14} style={{ color: 'var(--pj-slate-muted)' }} />
+                    <Clock size={14} style={{ color: 'var(--pj-slate-muted)' }} aria-hidden="true" />
                     <span>{formatDate(v.fechaActualizacion || v.fechaRegistro)}</span>
                   </div>
                 </div>

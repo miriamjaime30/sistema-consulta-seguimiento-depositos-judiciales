@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, Link } from 'react-router-dom'
 import { ExpedienteSearch } from '../components/judicial/ExpedienteSearch'
 import { ResumenCard } from '../components/judicial/ResumenCard'
 import { TimelineView } from '../components/judicial/TimelineView'
@@ -9,14 +9,31 @@ import { reportsService } from '../services/reports.service'
 import { ExpedienteResumen, ExpedienteTimeline } from '../types/expediente.types'
 import { ApiError } from '../types/api.types'
 import { useAuth } from '../context/AuthContext'
-import { ShieldAlert, Info } from 'lucide-react'
+import { Info, Lock, LogIn } from 'lucide-react'
 
+/**
+ * Vista de consulta y trazabilidad causal respaldada por reports-service:
+ * - GET /api/v1/reports/expedientes/{expedienteId}/resumen
+ * - GET /api/v1/reports/expedientes/{expedienteId}/timeline
+ *
+ * Restricciones de seguridad verificadas contra ExpedienteReportController:
+ * - Ambos endpoints requieren JWT RS256 válido y permiso `REPORTE_CONSULTAR`.
+ * - No existe aún un flujo público ni rol `BENEFICIARIO` en el backend; el conocimiento
+ *   del número de expediente no constituye autorización de consulta.
+ * - Cuando no existe sesión autenticada se presenta una vista informativa sin buscador ni datos sintéticos.
+ * - Cuando existe sesión sin `REPORTE_CONSULTAR` (ej. ADMINISTRADOR) se deniega explícitamente sin consultar al servidor.
+ */
 export const ConsultaPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
-  const initialId = searchParams.get('expedienteId') ? parseInt(searchParams.get('expedienteId')!, 10) : undefined
+  const rawInitialId = searchParams.get('expedienteId')
+  const parsedInitialId = rawInitialId ? parseInt(rawInitialId, 10) : undefined
 
-  const { isAuthenticated, hasAuthority } = useAuth()
-  const [expedienteId, setExpedienteId] = useState<number | undefined>(initialId)
+  const { user, isAuthenticated, loading: authLoading, hasAuthority } = useAuth()
+  const canQueryReports = isAuthenticated && hasAuthority('REPORTE_CONSULTAR')
+
+  const [expedienteId, setExpedienteId] = useState<number | undefined>(
+    parsedInitialId && !isNaN(parsedInitialId) && parsedInitialId > 0 ? parsedInitialId : undefined
+  )
   const [resumen, setResumen] = useState<ExpedienteResumen | null>(null)
   const [timeline, setTimeline] = useState<ExpedienteTimeline | null>(null)
   const [loading, setLoading] = useState<boolean>(false)
@@ -24,12 +41,15 @@ export const ConsultaPage: React.FC = () => {
   const [errorDetails, setErrorDetails] = useState<string | null>(null)
 
   const fetchExpedienteData = async (id: number) => {
+    if (!canQueryReports) {
+      return
+    }
+
     setLoading(true)
     setError(null)
     setErrorDetails(null)
 
     try {
-      // Peticiones concurrentes en paralelo a los endpoints de reports-service
       const [resumenData, timelineData] = await Promise.all([
         reportsService.getResumen(id),
         reportsService.getTimeline(id),
@@ -48,13 +68,13 @@ export const ConsultaPage: React.FC = () => {
           setErrorDetails('No se encontraron registros causales o el expediente aún no ha sido indexado en reports-service.')
         } else if (err.status === 403) {
           setError('Acceso denegado (HTTP 403 Forbidden).')
-          setErrorDetails('Se requiere el permiso judicial REPORTE_CONSULTAR para consultar este historial. Inicie sesión con una cuenta autorizada.')
+          setErrorDetails('El servidor rechazó la solicitud por carecer del permiso REPORTE_CONSULTAR.')
         } else if (err.status === 400) {
           setError('Identificador de expediente inválido (HTTP 400 Bad Request).')
-          setErrorDetails('El número de expediente debe ser un entero positivo mayor a cero.')
+          setErrorDetails('El identificador de expediente debe ser un entero positivo mayor a cero.')
         } else if (err.status === 401) {
           setError('Sesión requerida o expirada (HTTP 401 Unauthorized).')
-          setErrorDetails('Por favor inicie sesión para acceder a las proyecciones de reportes.')
+          setErrorDetails('Por favor inicie sesión nuevamente para acceder a las proyecciones de reportes.')
         } else {
           setError(err.message || 'Error al consultar el expediente.')
         }
@@ -67,16 +87,83 @@ export const ConsultaPage: React.FC = () => {
   }
 
   useEffect(() => {
-    if (initialId && !isNaN(initialId) && initialId > 0) {
-      fetchExpedienteData(initialId)
+    if (!authLoading && canQueryReports && parsedInitialId && !isNaN(parsedInitialId) && parsedInitialId > 0) {
+      void fetchExpedienteData(parsedInitialId)
     }
-  }, [initialId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, canQueryReports, parsedInitialId])
 
   const handleSearch = (id: number) => {
     setExpedienteId(id)
-    fetchExpedienteData(id)
+    void fetchExpedienteData(id)
   }
 
+  if (authLoading) {
+    return (
+      <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--pj-slate-muted)' }}>
+        Verificando contexto de autorización...
+      </div>
+    )
+  }
+
+  // Caso 1: Usuario no autenticado (ciudadano / visitante) -> experiencia informativa SIN buscador público
+  if (!isAuthenticated || !user) {
+    return (
+      <div style={{ maxWidth: '760px', margin: '1rem auto' }}>
+        <div className="pj-card" style={{ padding: '2rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--pj-crimson)', marginBottom: '0.75rem' }}>
+            <Lock size={20} aria-hidden="true" />
+            <span style={{ fontSize: '0.825rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Consulta Protegida por Autorización
+            </span>
+          </div>
+
+          <h1 style={{ fontSize: '1.75rem', marginBottom: '0.85rem' }}>
+            Consulta y Seguimiento de Expedientes
+          </h1>
+
+          <Alert variant="warning" title="Consulta ciudadana directa aún no habilitada" style={{ marginBottom: '1.25rem' }}>
+            <p style={{ lineHeight: 1.55 }}>
+              Los servicios de consulta de trazabilidad (<code>/api/v1/reports/expedientes/...</code>) requieren autenticación JWT RS256 y permiso <code>REPORTE_CONSULTAR</code>. Conforme a la arquitectura del sistema, no se habilita búsqueda pública ni consulta anónima por simple número de expediente o DNI.
+            </p>
+          </Alert>
+
+          <p style={{ fontSize: '0.925rem', lineHeight: 1.6, color: 'var(--pj-slate-light)', marginBottom: '1.5rem' }}>
+            La vinculación de beneficiarios (<code>beneficiario_expediente</code>) se administra actualmente de forma interna por personal del despacho en <code>judicial-service</code>. Cuando el sistema incorpore autenticación ciudadana específica para beneficiarios autorizados, esta sección permitirá consultar sus causas vinculadas de forma segura.
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <Link to="/login" className="pj-btn pj-btn-primary">
+              <LogIn size={16} aria-hidden="true" />
+              <span>Acceso para Personal Autorizado</span>
+            </Link>
+            <Link to="/" className="pj-btn pj-btn-secondary">
+              Volver al Inicio
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Caso 2: Usuario autenticado sin permiso REPORTE_CONSULTAR (ej. ADMINISTRADOR) -> 403 sin formulario
+  if (!canQueryReports) {
+    return (
+      <div style={{ maxWidth: '680px', margin: '2rem auto' }}>
+        <Alert variant="danger" title="Acceso Denegado (HTTP 403 Forbidden)">
+          <p>
+            Su cuenta (<strong>{user.username}</strong>) no cuenta con el privilegio{' '}
+            <code>REPORTE_CONSULTAR</code> requerido por <code>reports-service</code>.
+          </p>
+          <p style={{ marginTop: '0.5rem', fontSize: '0.875rem', color: 'var(--pj-slate-light)' }}>
+            El rol <code>ADMINISTRADOR</code> gestiona usuarios y diagnóstico operacional de eventos, pero no posee permisos automáticos para consultar expedientes o proyecciones jurisdiccionales.
+          </p>
+        </Alert>
+      </div>
+    )
+  }
+
+  // Caso 3: Personal autorizado con REPORTE_CONSULTAR
   return (
     <div>
       <div style={{ marginBottom: '2rem' }}>
@@ -84,11 +171,11 @@ export const ConsultaPage: React.FC = () => {
           Consulta y Trazabilidad de Causas Judiciales
         </h1>
         <p style={{ fontSize: '0.95rem', color: 'var(--pj-slate-light)' }}>
-          Consulte la ficha procesal consolidada y la secuencia temporal cronológica de versiones causales.
+          Consulta autorizada (permiso <code>REPORTE_CONSULTAR</code>) del resumen consolidado y línea de tiempo causal de versiones.
         </p>
       </div>
 
-      {/* Buscador de expediente */}
+      {/* Buscador de expediente exclusivo para personal con REPORTE_CONSULTAR */}
       <div className="pj-card" style={{ marginBottom: '2rem' }}>
         <ExpedienteSearch
           onSearch={handleSearch}
@@ -97,14 +184,6 @@ export const ConsultaPage: React.FC = () => {
         />
       </div>
 
-      {/* Mensaje de advertencia de autenticación si no tiene permiso */}
-      {isAuthenticated && !hasAuthority('REPORTE_CONSULTAR') && (
-        <Alert variant="warning" style={{ marginBottom: '1.5rem' }} title="Privilegio Jurisdiccional Requerido">
-          Su cuenta autenticada no posee la autorización <code>REPORTE_CONSULTAR</code>. Conforme a las reglas de seguridad institucional, los usuarios con rol exclusivamente administrativo no pueden consultar expedientes jurisdiccionales.
-        </Alert>
-      )}
-
-      {/* Estado de carga con Skeleton */}
       {loading && (
         <div>
           <div className="pj-card" style={{ marginBottom: '1.5rem' }}>
@@ -125,14 +204,12 @@ export const ConsultaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Estado de Error */}
       {error && !loading && (
         <Alert variant="danger" title={error} style={{ marginBottom: '2rem' }}>
           {errorDetails && <p style={{ marginTop: '0.25rem' }}>{errorDetails}</p>}
         </Alert>
       )}
 
-      {/* Resultados de la consulta */}
       {!loading && resumen && timeline && (
         <div>
           <ResumenCard resumen={resumen} />
@@ -140,7 +217,6 @@ export const ConsultaPage: React.FC = () => {
         </div>
       )}
 
-      {/* Estado inicial sin búsqueda */}
       {!loading && !resumen && !error && (
         <div
           style={{
@@ -151,12 +227,12 @@ export const ConsultaPage: React.FC = () => {
             borderRadius: 'var(--radius-md)',
           }}
         >
-          <Info size={36} style={{ color: 'var(--pj-slate-muted)', margin: '0 auto 0.75rem' }} />
-          <h3 style={{ fontSize: '1.15rem', color: 'var(--pj-slate)' }}>
+          <Info size={36} style={{ color: 'var(--pj-slate-muted)', margin: '0 auto 0.75rem' }} aria-hidden="true" />
+          <h2 style={{ fontSize: '1.15rem', color: 'var(--pj-slate)' }}>
             Ningún expediente seleccionado
-          </h3>
+          </h2>
           <p style={{ fontSize: '0.875rem', color: 'var(--pj-slate-muted)', marginTop: '0.35rem' }}>
-            Ingrese un número o identificador de causa en el buscador superior para recuperar su historial.
+            Ingrese el identificador numérico de una causa autorizada en el buscador superior para recuperar su proyección causal.
           </p>
         </div>
       )}

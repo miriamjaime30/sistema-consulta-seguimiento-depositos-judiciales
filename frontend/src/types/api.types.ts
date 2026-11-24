@@ -1,12 +1,18 @@
 export interface ProblemDetails {
+  // Campos estándar RFC 7807 (api-gateway, identity-service, reports-service)
   type?: string
-  title: string
+  title?: string
   status: number
-  detail: string
+  detail?: string
   instance?: string
   timestamp?: string
   correlationId?: string
-  invalidParams?: Array<{ name: string; reason: string }>
+  invalidParams?: Array<{ name: string; reason: string }> | Record<string, string>
+  // Campos propios de judicial-service GlobalExceptionHandler
+  error?: string
+  mensaje?: string
+  path?: string
+  errores?: string[]
 }
 
 export class ApiError extends Error {
