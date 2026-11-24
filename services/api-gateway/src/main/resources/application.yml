@@ -1,0 +1,78 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:3000}
+        response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:5s}
+      routes:
+        # 1. Identity Service - JWKS público
+        - id: identity-service-jwks
+          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/.well-known/jwks.json
+            - Method=GET
+
+        # 2. Identity Service - Autenticación (/login, /refresh públicos; /logout protegido)
+        - id: identity-service-auth
+          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/auth/**
+
+        # 3. Identity Service - Roles y Permisos (Protegidos)
+        - id: identity-service-roles-permissions
+          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/roles/**,/api/v1/permissions/**
+
+        # 4. Identity Service - Gestión de Usuarios (Protegido)
+        - id: identity-service-users
+          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/users/**
+
+        # 5. Judicial Service - Expedientes, Depósitos, Beneficiarios, Asociaciones, Solicitudes (Protegidos)
+        - id: judicial-service
+          uri: ${JUDICIAL_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/expedientes/**,/api/v1/depositos/**,/api/v1/beneficiarios/**,/api/v1/asociaciones/**,/api/v1/solicitudes-cambio/**
+
+        # 6. Reports Service (puerto 8083):
+        # Diferido hasta TASK-REP-01 (Actualmente solo es consumidor asíncrono RabbitMQ y carece de API REST).
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+app:
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER_URI:https://pj.ayacucho.gob.pe/identity}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+  info:
+    env:
+      enabled: true
+
+logging:
+  level:
+    root: INFO
+    pe.gob.pj.ayacucho.gateway: DEBUG
+    org.springframework.cloud.gateway: DEBUG
+    org.springframework.security: DEBUG
+    org.springframework.web.cors: DEBUG
