@@ -3,13 +3,17 @@ package pe.gob.pj.ayacucho.judicial.integration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ExpedienteResponse;
@@ -19,8 +23,6 @@ import pe.gob.pj.ayacucho.judicial.expediente.service.ExpedienteService;
 import pe.gob.pj.ayacucho.judicial.shared.domain.OutboxEvent;
 import pe.gob.pj.ayacucho.judicial.shared.repository.OutboxEventRepository;
 
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * TASK-JUD-06-B: Pruebas de integración reales contra PostgreSQL 16 (puerto 5433).
+ * TASK-JUD-06-B / TASK-INT-06: Pruebas de integración reales contra PostgreSQL 16 (Testcontainers).
  * Valida la emisión transaccional de eventos Outbox V2 para el agregado Expediente:
  * - Atomicidad y rollback integral de transacciones
  * - Versionado monotónico (v1 -> v2 -> v3)
@@ -41,19 +43,25 @@ import static org.junit.jupiter.api.Assertions.*;
  * - Restricciones de unicidad uq_outbox_agregado_version_v2
  * - Control de concurrencia optimista mediante @Version (version_control)
  */
+@Testcontainers
 @SpringBootTest
 @ActiveProfiles("postgres")
-@EnabledIf("isPostgreSqlAvailable")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class ExpedienteOutboxV2RealIntegrationTest {
 
-    static boolean isPostgreSqlAvailable() {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5433), 500);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+    @Container
+    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("test_judicial_db")
+            .withUsername("judicial_admin")
+            .withPassword("judicial_admin_pass");
+
+    @DynamicPropertySource
+    static void configureDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.flyway.user", postgres::getUsername);
+        registry.add("spring.flyway.password", postgres::getPassword);
     }
 
     @Autowired

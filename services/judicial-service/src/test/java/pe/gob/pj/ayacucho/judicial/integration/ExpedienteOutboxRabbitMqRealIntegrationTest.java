@@ -3,7 +3,6 @@ package pe.gob.pj.ayacucho.judicial.integration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
@@ -18,6 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ExpedienteResponse;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.RegistrarExpedienteRequest;
@@ -30,8 +35,6 @@ import pe.gob.pj.ayacucho.judicial.shared.event.JudicialEventRouting;
 import pe.gob.pj.ayacucho.judicial.shared.repository.OutboxEventRepository;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxPublisherService;
 
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -43,8 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * TASK-JUD-06-C-02: Suite de validación de integración real con PostgreSQL 16 y RabbitMQ
- * para eventos del agregado Expediente (EXPEDIENTE_REGISTRADO, EXPEDIENTE_ACTUALIZADO).
+ * TASK-JUD-06-C-02 / TASK-INT-06: Suite de validación de integración real con PostgreSQL 16 y RabbitMQ
+ * para eventos del agregado Expediente (EXPEDIENTE_REGISTRADO, EXPEDIENTE_ACTUALIZADO) mediante Testcontainers.
  *
  * <p>Verificaciones cubiertas:
  * <ol>
@@ -58,26 +61,32 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>Aislamiento de contingencia mediante DLX y DLQ sin ciclos.</li>
  * </ol>
  */
+@Testcontainers
 @SpringBootTest
 @ActiveProfiles("postgres")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@EnabledIf("isInfrastructureAvailable")
 public class ExpedienteOutboxRabbitMqRealIntegrationTest {
 
-    static boolean isInfrastructureAvailable() {
-        boolean pgOk = false;
-        boolean rabbitOk = false;
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5433), 500);
-            pgOk = true;
-        } catch (Exception ignored) {
-        }
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5672), 500);
-            rabbitOk = true;
-        } catch (Exception ignored) {
-        }
-        return pgOk && rabbitOk;
+    @Container
+    private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("test_judicial_db")
+            .withUsername("judicial_admin")
+            .withPassword("judicial_admin_pass");
+
+    @Container
+    private static final RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:3-management-alpine");
+
+    @DynamicPropertySource
+    static void configureDynamicProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.flyway.user", postgres::getUsername);
+        registry.add("spring.flyway.password", postgres::getPassword);
+        registry.add("spring.rabbitmq.host", rabbitmq::getHost);
+        registry.add("spring.rabbitmq.port", rabbitmq::getAmqpPort);
+        registry.add("spring.rabbitmq.username", rabbitmq::getAdminUsername);
+        registry.add("spring.rabbitmq.password", rabbitmq::getAdminPassword);
     }
 
     @Autowired
