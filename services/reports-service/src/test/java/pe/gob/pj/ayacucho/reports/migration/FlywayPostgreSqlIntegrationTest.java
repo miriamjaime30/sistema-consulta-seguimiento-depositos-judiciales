@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Si Docker no se encuentra activo en el entorno de ejecución, la prueba se
  * omite de forma segura.
  */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @DisplayName("Pruebas de Integración Flyway V1-V7 contra PostgreSQL 16 Real (Testcontainers)")
 class FlywayPostgreSqlIntegrationTest {
@@ -98,28 +98,28 @@ class FlywayPostgreSqlIntegrationTest {
                                 .load();
         }
 
-    @Test
-    @Order(1)
-    @DisplayName("1. Flyway aplica V1–V7 desde una base limpia")
-    void test01_flywayAppliesAllMigrations() {
-        int applied = flyway.migrate().migrationsExecuted;
-        assertThat(applied).isEqualTo(7);
-    }
+        @Test
+        @Order(1)
+        @DisplayName("1. Flyway aplica V1–V7 desde una base limpia")
+        void test01_flywayAppliesAllMigrations() {
+                int applied = flyway.migrate().migrationsExecuted;
+                assertThat(applied).isEqualTo(7);
+        }
 
-    @Test
-    @Order(2)
-    @DisplayName("2. Flyway registra correctamente el historial de migraciones de forma idempotente")
-    void test02_flywayHistoryRecordedCorrectly() {
-        MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSize(7);
-        assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
-        assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
-        assertThat(applied[2].getVersion().getVersion()).isEqualTo("3");
-        assertThat(applied[3].getVersion().getVersion()).isEqualTo("4");
-        assertThat(applied[4].getVersion().getVersion()).isEqualTo("5");
-        assertThat(applied[5].getVersion().getVersion()).isEqualTo("6");
-        assertThat(applied[6].getVersion().getVersion()).isEqualTo("7");
-    }
+        @Test
+        @Order(2)
+        @DisplayName("2. Flyway registra correctamente el historial de migraciones de forma idempotente")
+        void test02_flywayHistoryRecordedCorrectly() {
+                MigrationInfo[] applied = flyway.info().applied();
+                assertThat(applied).hasSize(7);
+                assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
+                assertThat(applied[1].getVersion().getVersion()).isEqualTo("2");
+                assertThat(applied[2].getVersion().getVersion()).isEqualTo("3");
+                assertThat(applied[3].getVersion().getVersion()).isEqualTo("4");
+                assertThat(applied[4].getVersion().getVersion()).isEqualTo("5");
+                assertThat(applied[5].getVersion().getVersion()).isEqualTo("6");
+                assertThat(applied[6].getVersion().getVersion()).isEqualTo("7");
+        }
 
         @Test
         @Order(3)

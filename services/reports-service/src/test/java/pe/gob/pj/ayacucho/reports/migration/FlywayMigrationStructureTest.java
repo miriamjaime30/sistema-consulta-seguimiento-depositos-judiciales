@@ -14,9 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Pruebas unitarias de estructura, sintaxis y validación de restricciones
- * de las migraciones Flyway V1, V2, V3, V4, V5, V6 y V7 para reports-service (PostgreSQL 16).
+ * de las migraciones Flyway V1, V2, V3, V4, V5, V6 y V7 para reports-service
+ * (PostgreSQL 16).
  * <p>
- * Verifica el cumplimiento estricto de las directivas de persistencia y seguridad.
+ * Verifica el cumplimiento estricto de las directivas de persistencia y
+ * seguridad.
  */
 @DisplayName("Pruebas Unitarias de Estructura Flyway V1-V7 (PostgreSQL 16)")
 class FlywayMigrationStructureTest {
@@ -26,7 +28,8 @@ class FlywayMigrationStructureTest {
         assertThat(resource.exists())
                 .as("El script de migración %s debe existir en classpath:db/migration/", filename)
                 .isTrue();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
             return reader.lines().collect(Collectors.joining("\n"));
         }
     }
@@ -40,7 +43,8 @@ class FlywayMigrationStructureTest {
         assertThat(resource.exists())
                 .as("El archivo application.yml debe existir en classpath:")
                 .isTrue();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
             return reader.lines().collect(Collectors.joining("\n"));
         }
     }
@@ -84,7 +88,8 @@ class FlywayMigrationStructureTest {
         void v1RevokesDefaultRoutinesFromPublic() throws Exception {
             String sql = readNormalizedMigrationSql("V1__init_reports_schema_and_permissions.sql");
 
-            assertThat(sql).containsIgnoringCase("ALTER DEFAULT PRIVILEGES IN SCHEMA reports REVOKE EXECUTE ON ROUTINES FROM PUBLIC;");
+            assertThat(sql).containsIgnoringCase(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA reports REVOKE EXECUTE ON ROUTINES FROM PUBLIC;");
         }
 
         @Test
@@ -163,7 +168,8 @@ class FlywayMigrationStructureTest {
         void v2DoesNotContainInvalidForeignKey() throws Exception {
             String sql = readNormalizedMigrationSql("V2__create_reception_and_deduplication_tables.sql");
 
-            assertThat(sql.toUpperCase()).doesNotContain("FOREIGN KEY (ID_RECEPCION) REFERENCES REPORTS.INBOX_RECEPCION_AMQP");
+            assertThat(sql.toUpperCase())
+                    .doesNotContain("FOREIGN KEY (ID_RECEPCION) REFERENCES REPORTS.INBOX_RECEPCION_AMQP");
             assertThat(sql.toUpperCase()).doesNotContain("REFERENCES REPORTS.INBOX_RECEPCION_AMQP(ID_RECEPCION)");
         }
     }
@@ -179,7 +185,8 @@ class FlywayMigrationStructureTest {
 
             assertThat(sql).containsIgnoringCase("CREATE TABLE IF NOT EXISTS reports.evento_candidato");
             assertThat(sql).containsIgnoringCase("CONSTRAINT uq_evento_candidato_event_id UNIQUE (event_id)");
-            assertThat(sql).containsIgnoringCase("CONSTRAINT uq_evento_candidato_aggregate_version UNIQUE (aggregate_type, aggregate_id, aggregate_version)");
+            assertThat(sql).containsIgnoringCase(
+                    "CONSTRAINT uq_evento_candidato_aggregate_version UNIQUE (aggregate_type, aggregate_id, aggregate_version)");
             assertThat(sql).containsIgnoringCase("aggregate_version >= 0");
             assertThat(sql).containsIgnoringCase("byte_length > 0");
         }
@@ -191,7 +198,8 @@ class FlywayMigrationStructureTest {
 
             assertThat(sql).containsIgnoringCase("CREATE TABLE IF NOT EXISTS reports.anomalia_evento");
             assertThat(sql).containsIgnoringCase("idempotency_key VARCHAR(128) NOT NULL");
-            assertThat(sql).containsIgnoringCase("CONSTRAINT uq_anomalia_evento_idempotency_key UNIQUE (idempotency_key)");
+            assertThat(sql)
+                    .containsIgnoringCase("CONSTRAINT uq_anomalia_evento_idempotency_key UNIQUE (idempotency_key)");
             assertThat(sql).containsIgnoringCase("event_id UUID NULL");
             assertThat(sql).containsIgnoringCase("raw_message_bytes BYTEA NOT NULL");
             assertThat(sql).containsIgnoringCase("estado_anomalia VARCHAR(30) NOT NULL DEFAULT 'ABIERTA'");
@@ -229,7 +237,8 @@ class FlywayMigrationStructureTest {
         void v4ImplementsImmutabilityTriggers() throws Exception {
             String sql = readNormalizedMigrationSql("V4__create_audit_log_table.sql");
 
-            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_prevent_audit_log_modification()");
+            assertThat(sql)
+                    .containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_prevent_audit_log_modification()");
             assertThat(sql).containsIgnoringCase("trg_protect_audit_log_immutability");
             assertThat(sql).containsIgnoringCase("BEFORE UPDATE OR DELETE ON reports.log_auditoria_operacion");
 
@@ -400,7 +409,8 @@ class FlywayMigrationStructureTest {
         void v7UpdatesFnReclamarRecepcionesHuerfanasForEnProceso() throws Exception {
             String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
 
-            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_reclamar_recepciones_huerfanas");
+            assertThat(sql)
+                    .containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_reclamar_recepciones_huerfanas");
             assertThat(sql).containsIgnoringCase("rx.estado_recepcion IN ('RECIBIDO', 'EN_PROCESO')");
         }
 
@@ -410,7 +420,8 @@ class FlywayMigrationStructureTest {
             String sql = readNormalizedMigrationSql("V7__inbox_hardening_and_routing_fix.sql");
 
             assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_registrar_dlq_outbox");
-            assertThat(sql).containsIgnoringCase("CASE WHEN reports.inbox_dlq_outbox.estado_publicacion IN ('PUBLICADO', 'FALLIDO')");
+            assertThat(sql).containsIgnoringCase(
+                    "CASE WHEN reports.inbox_dlq_outbox.estado_publicacion IN ('PUBLICADO', 'FALLIDO')");
         }
 
         @Test
@@ -426,6 +437,62 @@ class FlywayMigrationStructureTest {
             assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_registrar_dlq_outbox");
             assertThat(sql).containsIgnoringCase("TO reports_app;");
             assertThat(sql).containsIgnoringCase("OWNER TO reports_owner;");
+        }
+    }
+
+    @Nested
+    @DisplayName("V8 — Funciones de Lectura Seguras (V8__consultas_reportes_y_funciones_lectura.sql)")
+    class V8ReadModelsAndSecurityFunctionsTests {
+
+        @Test
+        @DisplayName("V8 debe implementar fn_consultar_timeline_expediente con SECURITY DEFINER y search_path seguro")
+        void v8ImplementsFnConsultarTimelineExpediente() throws Exception {
+            String sql = readNormalizedMigrationSql("V8__consultas_reportes_y_funciones_lectura.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_consultar_timeline_expediente(p_expediente_id BIGINT)");
+            assertThat(sql).containsIgnoringCase("SECURITY DEFINER");
+            assertThat(sql).containsIgnoringCase("SET search_path = pg_catalog, reports");
+            assertThat(sql).containsIgnoringCase("p_expediente_id IS NULL OR p_expediente_id <= 0");
+            assertThat(sql).containsIgnoringCase("ORDER BY ec.aggregate_version ASC");
+            assertThat(sql).containsIgnoringCase("ALTER FUNCTION reports.fn_consultar_timeline_expediente(BIGINT) OWNER TO reports_owner;");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_consultar_timeline_expediente(BIGINT) FROM PUBLIC;");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_consultar_timeline_expediente(BIGINT) TO reports_app;");
+        }
+
+        @Test
+        @DisplayName("V8 debe implementar fn_consultar_resumen_expediente con métricas de integridad causal")
+        void v8ImplementsFnConsultarResumenExpediente() throws Exception {
+            String sql = readNormalizedMigrationSql("V8__consultas_reportes_y_funciones_lectura.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_consultar_resumen_expediente(p_expediente_id BIGINT)");
+            assertThat(sql).containsIgnoringCase("SECURITY DEFINER");
+            assertThat(sql).containsIgnoringCase("SET search_path = pg_catalog, reports");
+            assertThat(sql).containsIgnoringCase("es_historial_completo");
+            assertThat(sql).containsIgnoringCase("tiene_anomalias");
+            assertThat(sql).containsIgnoringCase("ALTER FUNCTION reports.fn_consultar_resumen_expediente(BIGINT) OWNER TO reports_owner;");
+            assertThat(sql).containsIgnoringCase("REVOKE ALL ON FUNCTION reports.fn_consultar_resumen_expediente(BIGINT) FROM PUBLIC;");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_consultar_resumen_expediente(BIGINT) TO reports_app;");
+        }
+
+        @Test
+        @DisplayName("V8 debe implementar fn_consultar_estado_evento y fn_consultar_metricas_anomalias")
+        void v8ImplementsDiagnosticFunctions() throws Exception {
+            String sql = readNormalizedMigrationSql("V8__consultas_reportes_y_funciones_lectura.sql");
+
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_consultar_estado_evento(p_event_id UUID)");
+            assertThat(sql).containsIgnoringCase("CREATE OR REPLACE FUNCTION reports.fn_consultar_metricas_anomalias()");
+            assertThat(sql).containsIgnoringCase("ALTER FUNCTION reports.fn_consultar_estado_evento(UUID) OWNER TO reports_owner;");
+            assertThat(sql).containsIgnoringCase("ALTER FUNCTION reports.fn_consultar_metricas_anomalias() OWNER TO reports_owner;");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_consultar_estado_evento(UUID) TO reports_app;");
+            assertThat(sql).containsIgnoringCase("GRANT EXECUTE ON FUNCTION reports.fn_consultar_metricas_anomalias() TO reports_app;");
+        }
+
+        @Test
+        @DisplayName("V8 no debe conceder SELECT directo a reports_app")
+        void v8DoesNotGrantDirectSelectToReportsApp() throws Exception {
+            String sql = readNormalizedMigrationSql("V8__consultas_reportes_y_funciones_lectura.sql");
+
+            assertThat(sql.toUpperCase()).doesNotContain("GRANT SELECT ON");
         }
     }
 

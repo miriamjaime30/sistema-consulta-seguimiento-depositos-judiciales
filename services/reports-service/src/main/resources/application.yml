@@ -89,6 +89,12 @@ app:
       batch-size: ${DLQ_PUBLISHER_BATCH_SIZE:50}
       lease-seconds: ${DLQ_PUBLISHER_LEASE_SECONDS:60}
 
+# ── Seguridad JWT (Validación local RS256 contra JWKS de identity-service)
+security:
+  jwt:
+    issuer: ${SECURITY_JWT_ISSUER:https://pj.ayacucho.gob.pe/identity}
+    jwks-uri: ${SECURITY_JWT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
 # ── Actuator y Observabilidad (Health Check Sin Datos Sensibles) ──
 management:
   endpoints:

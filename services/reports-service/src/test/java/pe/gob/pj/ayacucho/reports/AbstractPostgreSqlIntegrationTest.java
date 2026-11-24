@@ -14,7 +14,7 @@ import java.sql.Statement;
  * Clase base para pruebas de integración contra PostgreSQL 16 aislado en Testcontainers 1.21.4.
  * Inicializa los roles de seguridad, permisos y aplica las migraciones Flyway V1-V7 en cada contenedor.
  */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 public abstract class AbstractPostgreSqlIntegrationTest {
 
     @Container
@@ -25,6 +25,9 @@ public abstract class AbstractPostgreSqlIntegrationTest {
 
     @BeforeAll
     public static void setUpBaseInfrastructure() throws Exception {
+        if (!postgres.isRunning()) {
+            return;
+        }
         try (Connection conn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
              Statement stmt = conn.createStatement()) {
