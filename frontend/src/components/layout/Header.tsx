@@ -83,8 +83,8 @@ export const Header: React.FC = () => {
             <div
               data-testid="institutional-logo-slot"
               style={{
-                minWidth: '46px',
-                height: '46px',
+                minWidth: '60px',
+                height: '48px',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -96,8 +96,8 @@ export const Header: React.FC = () => {
                   src="/assets/logo-pj.png"
                   alt="Escudo Oficial del Poder Judicial del Perú"
                   style={{
-                    maxHeight: '46px',
-                    maxWidth: '46px',
+                    maxHeight: '48px',
+                    maxWidth: '72px',
                     width: 'auto',
                     height: 'auto',
                     objectFit: 'contain',

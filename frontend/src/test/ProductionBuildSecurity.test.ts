@@ -56,5 +56,10 @@ describe('Verificación de Seguridad en Build de Producción (Vite)', () => {
     for (const pattern of forbiddenPatterns) {
       expect(bundleContent).not.toContain(pattern)
     }
+
+    const builtLogoPath = path.join(tempOutDir, 'assets', 'logo-pj.png')
+    expect(fs.existsSync(builtLogoPath)).toBe(true)
+    const builtLogoStats = fs.statSync(builtLogoPath)
+    expect(builtLogoStats.size).toBeGreaterThan(10000)
   }, 30000)
 })

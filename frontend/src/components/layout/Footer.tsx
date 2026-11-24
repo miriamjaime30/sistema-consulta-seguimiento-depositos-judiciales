@@ -1,5 +1,5 @@
 import React from 'react'
-import { Landmark, ShieldAlert } from 'lucide-react'
+import { ShieldAlert } from 'lucide-react'
 
 export const Footer: React.FC = () => {
   return (
@@ -22,8 +22,21 @@ export const Footer: React.FC = () => {
         >
           {/* Identificación institucional */}
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-              <Landmark size={20} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <img
+                src="/assets/logo-pj.png"
+                alt="Escudo Oficial del Poder Judicial del Perú"
+                data-testid="footer-logo-img"
+                style={{
+                  maxHeight: '42px',
+                  maxWidth: '64px',
+                  width: 'auto',
+                  height: 'auto',
+                  objectFit: 'contain',
+                  display: 'block',
+                  flexShrink: 0,
+                }}
+              />
               <span style={{ fontFamily: 'var(--font-editorial)', fontWeight: 700, fontSize: '1rem', color: 'var(--pj-slate-dark)' }}>
                 Poder Judicial del Perú
               </span>

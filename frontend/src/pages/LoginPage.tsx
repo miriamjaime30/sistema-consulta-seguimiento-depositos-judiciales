@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { Landmark, Sparkles, Shield, KeyRound } from 'lucide-react'
+import { Sparkles, Shield, KeyRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
@@ -83,20 +83,26 @@ export const LoginPage: React.FC = () => {
       <div className="pj-card" style={{ padding: '2.5rem 2rem' }}>
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
           <div
+            data-testid="login-logo-slot"
             style={{
-              width: '60px',
-              height: '60px',
-              margin: '0 auto 1rem',
-              borderRadius: 'var(--radius-sm)',
-              backgroundColor: 'var(--pj-crimson-tint)',
-              border: '1px solid var(--pj-border)',
+              margin: '0 auto 1.25rem',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--pj-crimson)',
             }}
           >
-            <Landmark size={32} aria-hidden="true" />
+            <img
+              src="/assets/logo-pj.png"
+              alt="Escudo Oficial del Poder Judicial del Perú"
+              style={{
+                maxHeight: '88px',
+                maxWidth: '140px',
+                width: 'auto',
+                height: 'auto',
+                objectFit: 'contain',
+                display: 'block',
+              }}
+            />
           </div>
 
           <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
