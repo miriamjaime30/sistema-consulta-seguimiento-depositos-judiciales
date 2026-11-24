@@ -1,0 +1,273 @@
+@import './variables.css';
+
+/* Modern Reset */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--pj-slate-dark);
+  background-color: var(--pj-ivory);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Enlaces y botones base */
+a {
+  color: var(--pj-crimson);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+a:hover {
+  color: var(--pj-crimson-dark);
+  text-decoration: underline;
+}
+
+/* Focus outline de alto contraste accesible */
+:focus-visible {
+  outline: 2px solid var(--pj-crimson);
+  outline-offset: 2px;
+}
+
+/* Tipografía Editorial */
+h1, h2, h3, .font-editorial {
+  font-family: var(--font-editorial);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--pj-slate-dark);
+}
+
+h1 {
+  font-size: 1.85rem;
+  line-height: 1.25;
+}
+
+h2 {
+  font-size: 1.45rem;
+  line-height: 1.3;
+}
+
+h3 {
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+
+p {
+  color: var(--pj-slate-light);
+}
+
+/* Formularios accesibles según modern-web-guidance */
+label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--pj-slate);
+  margin-bottom: 0.35rem;
+}
+
+input, select, textarea {
+  width: 100%;
+  font-family: inherit;
+  font-size: max(1rem, 1em); /* Previene zoom en iOS */
+  min-height: 44px;
+  padding: 0.5rem 0.85rem;
+  color: var(--pj-slate-dark);
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border-strong);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--pj-crimson);
+  box-shadow: 0 0 0 3px rgba(139, 29, 36, 0.12);
+}
+
+input:disabled, select:disabled, textarea:disabled {
+  background-color: var(--pj-sand);
+  color: var(--pj-slate-muted);
+  cursor: not-allowed;
+}
+
+/* Botones institucionales */
+.pj-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: inherit;
+  font-size: 0.925rem;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0.55rem 1.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+
+.pj-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pj-btn-primary {
+  background-color: var(--pj-crimson);
+  color: #ffffff;
+  border-color: var(--pj-crimson-dark);
+}
+
+.pj-btn-primary:hover:not(:disabled) {
+  background-color: var(--pj-crimson-dark);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.pj-btn-secondary {
+  background-color: var(--pj-sand);
+  color: var(--pj-slate);
+  border-color: var(--pj-border);
+}
+
+.pj-btn-secondary:hover:not(:disabled) {
+  background-color: var(--pj-border);
+  color: var(--pj-slate-dark);
+  text-decoration: none;
+}
+
+.pj-btn-outline {
+  background-color: transparent;
+  color: var(--pj-crimson);
+  border-color: var(--pj-crimson);
+}
+
+.pj-btn-outline:hover:not(:disabled) {
+  background-color: var(--pj-crimson-tint);
+  text-decoration: none;
+}
+
+.pj-btn-sm {
+  min-height: 36px;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.85rem;
+}
+
+/* Superficies y contenedores sobrios */
+.pj-card {
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border);
+  border-radius: var(--radius-md);
+  padding: 1.5rem;
+  box-shadow: var(--shadow-card);
+}
+
+.pj-table-container {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--pj-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--pj-paper);
+}
+
+.pj-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.pj-table th {
+  background-color: var(--pj-sand-light);
+  color: var(--pj-slate);
+  font-weight: 600;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--pj-border);
+  font-size: 0.825rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pj-table td {
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--pj-border);
+  color: var(--pj-slate-dark);
+}
+
+.pj-table tr:last-child td {
+  border-bottom: none;
+}
+
+.pj-table tr:hover td {
+  background-color: #fdfcfb;
+}
+
+/* Badges de estado procesal */
+.pj-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.785rem;
+  font-weight: 600;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  line-height: 1.2;
+}
+
+.pj-badge-success {
+  background-color: var(--pj-success-bg);
+  color: var(--pj-success);
+  border-color: var(--pj-success-border);
+}
+
+.pj-badge-warning {
+  background-color: var(--pj-warning-bg);
+  color: var(--pj-warning);
+  border-color: var(--pj-warning-border);
+}
+
+.pj-badge-danger {
+  background-color: var(--pj-danger-bg);
+  color: var(--pj-danger);
+  border-color: var(--pj-danger-border);
+}
+
+.pj-badge-info {
+  background-color: var(--pj-info-bg);
+  color: var(--pj-info);
+  border-color: var(--pj-info-border);
+}
+
+.pj-badge-neutral {
+  background-color: var(--pj-sand);
+  color: var(--pj-slate);
+  border-color: var(--pj-border);
+}
+
+/* Layout helpers */
+.container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+
+@media (max-width: 640px) {
+  .container {
+    padding-inline: 1rem;
+  }
+}

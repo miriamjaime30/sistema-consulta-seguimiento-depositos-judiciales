@@ -1,0 +1,55 @@
+:root {
+  /* Identidad cromática institucional — Poder Judicial / CSJ Ayacucho */
+  --pj-crimson: #8b1d24;
+  --pj-crimson-dark: #6f151b;
+  --pj-crimson-light: #ab252d;
+  --pj-crimson-tint: #fcf4f4;
+
+  --pj-slate: #2b303a;
+  --pj-slate-dark: #1a1e24;
+  --pj-slate-light: #484f5c;
+  --pj-slate-muted: #6e7683;
+
+  --pj-paper: #ffffff;
+  --pj-ivory: #fcfbfa;
+  --pj-sand: #f4f1ea;
+  --pj-sand-light: #faf9f6;
+
+  --pj-border: #e3ded6;
+  --pj-border-strong: #c9c3b8;
+
+  /* Estados jurídicos y operacionales */
+  --pj-success: #1e5e3a;
+  --pj-success-bg: #eef7f2;
+  --pj-success-border: #c4e4d1;
+
+  --pj-warning: #87550e;
+  --pj-warning-bg: #fcf7ed;
+  --pj-warning-border: #ecd8b3;
+
+  --pj-danger: #8b1d24;
+  --pj-danger-bg: #fcf4f4;
+  --pj-danger-border: #f2c7ca;
+
+  --pj-info: #1b4b75;
+  --pj-info-bg: #edf4fa;
+  --pj-info-border: #c4dbed;
+
+  /* Tipografía */
+  --font-editorial: "Georgia", "Baskerville", "Times New Roman", serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Radios y sombras discretas (no tarjetas redondeadas de IA) */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --shadow-subtle: 0 1px 2px rgba(27, 31, 35, 0.04);
+  --shadow-card: 0 1px 3px rgba(27, 31, 35, 0.06), 0 1px 2px rgba(27, 31, 35, 0.04);
+  --shadow-dropdown: 0 4px 12px rgba(27, 31, 35, 0.08);
+
+  /* Dimensiones y espaciados */
+  --tap-target-min: 48px;
+  --container-max: 1200px;
+}
