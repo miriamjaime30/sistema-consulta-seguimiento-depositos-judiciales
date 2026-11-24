@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
 import java.util.List;
 import java.util.Map;
@@ -36,7 +37,7 @@ public class SolicitudCambioController {
     public ResponseEntity<SolicitudCambioResponse> registrar(
             @Valid @RequestBody RegistrarSolicitudCambioRequest request,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idUsuario = UUID.fromString(auth.getName());
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(solicitudService.registrar(request, idUsuario, httpReq.getRemoteAddr()));
     }
@@ -76,7 +77,7 @@ public class SolicitudCambioController {
     public ResponseEntity<SolicitudCambioResponse> aprobar(
             @PathVariable Long id,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idValidador = UUID.fromString(auth.getName());
+        UUID idValidador = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.ok(solicitudService.aprobar(id, idValidador, httpReq.getRemoteAddr()));
     }
 
@@ -89,7 +90,7 @@ public class SolicitudCambioController {
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idValidador = UUID.fromString(auth.getName());
+        UUID idValidador = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.ok(solicitudService.observar(id,
             body.getOrDefault("motivo", ""), idValidador, httpReq.getRemoteAddr()));
     }
@@ -103,7 +104,7 @@ public class SolicitudCambioController {
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idValidador = UUID.fromString(auth.getName());
+        UUID idValidador = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.ok(solicitudService.rechazar(id,
             body.getOrDefault("motivo", ""), idValidador, httpReq.getRemoteAddr()));
     }

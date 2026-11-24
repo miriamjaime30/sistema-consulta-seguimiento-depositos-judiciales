@@ -62,7 +62,11 @@ class JwtAuthenticationFilterTest {
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         assertNotNull(auth);
-        assertEquals("carlos.mendoza", auth.getName());
+        assertEquals(subUuid, auth.getName());
+        assertTrue(auth.getPrincipal() instanceof JudicialUserPrincipal);
+        JudicialUserPrincipal principal = (JudicialUserPrincipal) auth.getPrincipal();
+        assertEquals(UUID.fromString(subUuid), principal.idUsuario());
+        assertEquals("carlos.mendoza", principal.username());
 
         Set<String> authorityStrings = new HashSet<>();
         for (GrantedAuthority ga : auth.getAuthorities()) {

@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
 import java.util.List;
 import java.util.UUID;
@@ -34,7 +35,7 @@ public class DepositoController {
     public ResponseEntity<DepositoResponse> registrar(
             @Valid @RequestBody RegistrarDepositoRequest request,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idUsuario = UUID.fromString(auth.getName());
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(depositoService.registrar(request, idUsuario, httpReq.getRemoteAddr()));
     }
@@ -75,7 +76,7 @@ public class DepositoController {
             @PathVariable Long id,
             @Valid @RequestBody NuevaVersionDepositoRequest request,
             Authentication auth, HttpServletRequest httpReq) {
-        UUID idUsuario = UUID.fromString(auth.getName());
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(depositoService.crearNuevaVersion(id, request, idUsuario, httpReq.getRemoteAddr()));
     }

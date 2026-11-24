@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
 import java.util.UUID;
 
@@ -37,7 +38,7 @@ public class BeneficiarioController {
             @Valid @RequestBody RegistrarBeneficiarioRequest request,
             Authentication auth,
             HttpServletRequest httpReq) {
-        UUID idUsuario = UUID.fromString(auth.getName());
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         BeneficiarioResponse response = beneficiarioService.registrar(request, idUsuario, httpReq.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }

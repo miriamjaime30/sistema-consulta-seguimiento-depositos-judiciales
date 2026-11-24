@@ -18,6 +18,7 @@ import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ExpedienteResponse;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.RegistrarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.service.ExpedienteService;
+import pe.gob.pj.ayacucho.judicial.shared.exception.GlobalExceptionHandler;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -46,12 +47,15 @@ class ExpedienteControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(expedienteController).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(expedienteController)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
     }
 
     @Test
-    @DisplayName("POST /api/v1/expedientes retorna 201 Created con ExpedienteResponse")
+    @DisplayName("POST /api/v1/expedientes retorna 201 Created con ExpedienteResponse y atribuye UUID real")
     void registrar_retorna201Created() throws Exception {
+        UUID expectedUserUuid = UUID.randomUUID();
         RegistrarExpedienteRequest req = new RegistrarExpedienteRequest(
             "00347-2024-0-AYAC-JR-FA-01", 2024, "AYAC", "JR", "FA", "01", "ALIMENTOS", "Dr. GARCIA", "Sra. LOPEZ"
         );
@@ -60,8 +64,9 @@ class ExpedienteControllerTest {
             "EN_TRAMITE", "ALIMENTOS", "Dr. GARCIA", "Sra. LOPEZ", Instant.now(), Instant.now(), 1L
         );
 
-        when(authentication.getName()).thenReturn(UUID.randomUUID().toString());
-        when(expedienteService.registrar(any(), any(), any())).thenReturn(resp);
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getName()).thenReturn(expectedUserUuid.toString());
+        when(expedienteService.registrar(any(), eq(expectedUserUuid), any())).thenReturn(resp);
 
         mockMvc.perform(post("/api/v1/expedientes")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -71,19 +76,23 @@ class ExpedienteControllerTest {
             .andExpect(jsonPath("$.idExpediente").value(1L))
             .andExpect(jsonPath("$.numeroExpediente").value("00347-2024-0-AYAC-JR-FA-01"))
             .andExpect(jsonPath("$.versionAgregado").value(1L));
+
+        verify(expedienteService).registrar(any(), eq(expectedUserUuid), any());
     }
 
     @Test
-    @DisplayName("PUT /api/v1/expedientes/{id} retorna 200 OK con versión actualizada")
+    @DisplayName("PUT /api/v1/expedientes/{id} retorna 200 OK con versión actualizada y atribuye UUID real")
     void actualizar_retorna200Ok() throws Exception {
+        UUID expectedUserUuid = UUID.randomUUID();
         ActualizarExpedienteRequest req = new ActualizarExpedienteRequest("EN_EJECUCION", "CIVIL", null, null);
         ExpedienteResponse resp = new ExpedienteResponse(
             1L, "00347-2024-0-AYAC-JR-FA-01", 2024, "AYAC", "JR", "FA", "01",
             "EN_EJECUCION", "CIVIL", "Dr. GARCIA", "Sra. LOPEZ", Instant.now(), Instant.now(), 2L
         );
 
-        when(authentication.getName()).thenReturn(UUID.randomUUID().toString());
-        when(expedienteService.actualizar(eq(1L), any(), any(), any())).thenReturn(resp);
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getName()).thenReturn(expectedUserUuid.toString());
+        when(expedienteService.actualizar(eq(1L), any(), eq(expectedUserUuid), any())).thenReturn(resp);
 
         mockMvc.perform(put("/api/v1/expedientes/1")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -92,6 +101,27 @@ class ExpedienteControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.estado").value("EN_EJECUCION"))
             .andExpect(jsonPath("$.versionAgregado").value(2L));
+
+        verify(expedienteService).actualizar(eq(1L), any(), eq(expectedUserUuid), any());
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/expedientes rechaza con 401 si authentication no está autenticado o es inválido (sin fallback de ceros)")
+    void registrar_rechazaCon401SinFallbackDeCeros() throws Exception {
+        RegistrarExpedienteRequest req = new RegistrarExpedienteRequest(
+            "00347-2024-0-AYAC-JR-FA-01", 2024, "AYAC", "JR", "FA", "01", "ALIMENTOS", "Dr. GARCIA", "Sra. LOPEZ"
+        );
+
+        when(authentication.isAuthenticated()).thenReturn(false);
+
+        mockMvc.perform(post("/api/v1/expedientes")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req))
+                .principal(authentication))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.status").value(401));
+
+        verifyNoInteractions(expedienteService);
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
 import java.util.UUID;
 
@@ -38,7 +39,7 @@ public class ExpedienteController {
             @Valid @RequestBody RegistrarExpedienteRequest request,
             Authentication auth,
             HttpServletRequest httpReq) {
-        UUID idUsuario = extraerIdUsuario(auth);
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         String ip = httpReq.getRemoteAddr();
         ExpedienteResponse response = expedienteService.registrar(request, idUsuario, ip);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -55,7 +56,7 @@ public class ExpedienteController {
             @Valid @RequestBody ActualizarExpedienteRequest request,
             Authentication auth,
             HttpServletRequest httpReq) {
-        UUID idUsuario = extraerIdUsuario(auth);
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
         String ip = httpReq.getRemoteAddr();
         ExpedienteResponse response = expedienteService.actualizar(id, request, idUsuario, ip);
         return ResponseEntity.ok(response);
@@ -77,18 +78,5 @@ public class ExpedienteController {
     @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
     public ResponseEntity<ExpedienteResponse> buscarPorNumero(@PathVariable String numero) {
         return ResponseEntity.ok(expedienteService.buscarPorNumero(numero));
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private UUID extraerIdUsuario(Authentication auth) {
-        if (auth == null || auth.getName() == null) {
-            return UUID.fromString("00000000-0000-0000-0000-000000000000");
-        }
-        try {
-            return UUID.fromString(auth.getName());
-        } catch (IllegalArgumentException e) {
-            return UUID.fromString("00000000-0000-0000-0000-000000000000");
-        }
     }
 }

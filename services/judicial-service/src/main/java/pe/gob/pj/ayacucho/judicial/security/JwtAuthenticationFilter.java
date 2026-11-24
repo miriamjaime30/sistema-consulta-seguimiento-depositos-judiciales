@@ -50,8 +50,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 JWTClaimsSet claims = tokenValidator.parseAndValidateClaims(token);
 
                 String subject = claims.getSubject();
+                UUID idUsuario = UUID.fromString(subject.trim());
                 String username = claims.getStringClaim("username");
-                String principal = username != null ? username : subject;
+                if (username == null || username.isBlank()) {
+                    username = subject;
+                }
+                JudicialUserPrincipal principal = new JudicialUserPrincipal(idUsuario, username);
 
                 Set<GrantedAuthority> authorities = new HashSet<>();
 
