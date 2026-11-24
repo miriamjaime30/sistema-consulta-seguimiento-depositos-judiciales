@@ -59,18 +59,27 @@ public class JwtTestHelper {
     }
 
     public String generateValidToken(String subject, String role) {
+        return generateValidToken(subject, List.of(role), List.of());
+    }
+
+    public String generateValidToken(String subject, List<String> roles, List<String> permissions) {
         Instant now = Instant.now();
-        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                 .subject(subject)
                 .issuer(DEFAULT_ISSUER)
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plusSeconds(3600)))
                 .jwtID(UUID.randomUUID().toString())
-                .claim("email", subject + "@pj.ayacucho.gob.pe")
-                .claim("roles", List.of(role))
-                .build();
+                .claim("email", subject + "@pj.ayacucho.gob.pe");
 
-        return sign(claims, this.signer, KEY_ID);
+        if (roles != null && !roles.isEmpty()) {
+            builder.claim("roles", roles);
+        }
+        if (permissions != null && !permissions.isEmpty()) {
+            builder.claim("permissions", permissions);
+        }
+
+        return sign(builder.build(), this.signer, KEY_ID);
     }
 
     public String generateExpiredToken(String subject) {

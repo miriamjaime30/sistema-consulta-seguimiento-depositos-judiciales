@@ -41,8 +41,11 @@ spring:
           predicates:
             - Path=/api/v1/expedientes/**,/api/v1/depositos/**,/api/v1/beneficiarios/**,/api/v1/asociaciones/**,/api/v1/solicitudes-cambio/**
 
-        # 6. Reports Service (puerto 8083):
-        # Diferido hasta TASK-REP-01 (Actualmente solo es consumidor asíncrono RabbitMQ y carece de API REST).
+        # 6. Reports Service - Consultas de Trazabilidad, Timeline y Diagnóstico (Protegidos)
+        - id: reports-service
+          uri: ${REPORTS_SERVICE_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/v1/reports/**
 
   security:
     oauth2:

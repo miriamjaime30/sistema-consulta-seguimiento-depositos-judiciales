@@ -31,6 +31,7 @@ class ApiGatewayApplicationTests {
     private static final JwtTestHelper jwtHelper = new JwtTestHelper();
     private static MockWebServer identityMockServer;
     private static MockWebServer judicialMockServer;
+    private static MockWebServer reportsMockServer;
 
     private static final Pattern UUID_PATTERN =
             Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -82,6 +83,10 @@ class ApiGatewayApplicationTests {
         // Servidor mock para judicial-service
         judicialMockServer = new MockWebServer();
         judicialMockServer.start();
+
+        // Servidor mock para reports-service
+        reportsMockServer = new MockWebServer();
+        reportsMockServer.start();
     }
 
     @AfterAll
@@ -96,12 +101,18 @@ class ApiGatewayApplicationTests {
                 judicialMockServer.shutdown();
             } catch (Exception ignored) {}
         }
+        if (reportsMockServer != null) {
+            try {
+                reportsMockServer.shutdown();
+            } catch (Exception ignored) {}
+        }
     }
 
     @DynamicPropertySource
     static void dynamicProperties(DynamicPropertyRegistry registry) {
         registry.add("IDENTITY_SERVICE_URL", () -> "http://localhost:" + identityMockServer.getPort());
         registry.add("JUDICIAL_SERVICE_URL", () -> "http://localhost:" + judicialMockServer.getPort());
+        registry.add("REPORTS_SERVICE_URL", () -> "http://localhost:" + reportsMockServer.getPort());
         registry.add("JWKS_URI", () -> "http://localhost:" + identityMockServer.getPort() + "/.well-known/jwks.json");
         registry.add("JWT_ISSUER_URI", () -> JwtTestHelper.DEFAULT_ISSUER);
         registry.add("CORS_ALLOWED_ORIGINS", () -> "http://localhost:3000,http://localhost:5173");
@@ -399,6 +410,314 @@ class ApiGatewayApplicationTests {
 
         webTestClient.get()
                 .uri("/api/v1/expedientes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(503)
+                .jsonPath("$.title").isEqualTo("Servicio no disponible")
+                .jsonPath("$.detail").isNotEmpty()
+                .jsonPath("$.correlationId").isNotEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 13: Enrutamiento a reports-service (/api/v1/reports/expedientes/{id}/timeline)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(13)
+    @DisplayName("13. Enrutamiento a reports-service (/timeline) con JWT válido y propagación de cabecera")
+    void test13_routingToReportsTimeline() throws InterruptedException {
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"expedienteId\":101,\"numeroExpediente\":\"00045-2026-0-0501-JR-PE-01\",\"totalEventos\":2}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentType(MediaType.APPLICATION_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.expedienteId").isEqualTo(101)
+                .jsonPath("$.numeroExpediente").isEqualTo("00045-2026-0-0501-JR-PE-01");
+
+        RecordedRequest req = takeRequestForPath(reportsMockServer, "/api/v1/reports/expedientes/101/timeline");
+        assertThat(req).isNotNull();
+        assertThat(req.getPath()).isEqualTo("/api/v1/reports/expedientes/101/timeline");
+        assertThat(req.getMethod()).isEqualTo("GET");
+        assertThat(req.getHeader("Authorization")).isEqualTo("Bearer " + validJwt);
+        assertThat(req.getHeader(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)).isNotEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 14: Enrutamiento a reports-service (/api/v1/reports/expedientes/{id}/resumen)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(14)
+    @DisplayName("14. Enrutamiento a reports-service (/resumen) con JWT válido")
+    void test14_routingToReportsResumen() throws InterruptedException {
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"expedienteId\":101,\"numeroExpediente\":\"00045-2026-0-0501-JR-PE-01\",\"estadoActual\":\"EN_TRAMITE\"}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/resumen")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentType(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.expedienteId").isEqualTo(101)
+                .jsonPath("$.estadoActual").isEqualTo("EN_TRAMITE");
+
+        RecordedRequest req = takeRequestForPath(reportsMockServer, "/api/v1/reports/expedientes/101/resumen");
+        assertThat(req).isNotNull();
+        assertThat(req.getPath()).isEqualTo("/api/v1/reports/expedientes/101/resumen");
+        assertThat(req.getHeader("Authorization")).isEqualTo("Bearer " + validJwt);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 15: Enrutamiento a reports-service (/api/v1/reports/events/{id}/status)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(15)
+    @DisplayName("15. Enrutamiento a reports-service (/events/{id}/status) con JWT válido")
+    void test15_routingToReportsEventStatus() throws InterruptedException {
+        String eventId = "d9b4c0de-0000-4000-8000-000000000001";
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"eventId\":\"" + eventId + "\",\"estadoProcesamiento\":\"PROCESADO\",\"tipoEvento\":\"EXPEDIENTE_REGISTRADO\"}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/events/" + eventId + "/status")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentType(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.eventId").isEqualTo(eventId)
+                .jsonPath("$.estadoProcesamiento").isEqualTo("PROCESADO");
+
+        RecordedRequest req = takeRequestForPath(reportsMockServer, "/api/v1/reports/events/" + eventId + "/status");
+        assertThat(req).isNotNull();
+        assertThat(req.getPath()).isEqualTo("/api/v1/reports/events/" + eventId + "/status");
+        assertThat(req.getHeader("Authorization")).isEqualTo("Bearer " + validJwt);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 16: Enrutamiento a reports-service (/api/v1/reports/anomalies/metrics)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(16)
+    @DisplayName("16. Enrutamiento a reports-service (/anomalies/metrics) con JWT válido")
+    void test16_routingToReportsAnomalyMetrics() throws InterruptedException {
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"totalAnomalias\":0,\"totalDuplicados\":0,\"totalInconsistencias\":0}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/anomalies/metrics")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentType(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.totalAnomalias").isEqualTo(0);
+
+        RecordedRequest req = takeRequestForPath(reportsMockServer, "/api/v1/reports/anomalies/metrics");
+        assertThat(req).isNotNull();
+        assertThat(req.getPath()).isEqualTo("/api/v1/reports/anomalies/metrics");
+        assertThat(req.getHeader("Authorization")).isEqualTo("Bearer " + validJwt);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 17: Rechazo de solicitudes a reports-service sin JWT (401 RFC 7807)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(17)
+    @DisplayName("17. Rechazo con 401 RFC 7807 ante solicitudes a reports-service sin cabecera Authorization")
+    void test17_reportsRequiresAuthentication401() {
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401)
+                .jsonPath("$.title").isEqualTo("No autorizado")
+                .jsonPath("$.detail").isNotEmpty()
+                .jsonPath("$.correlationId").isNotEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 18: Rechazo de solicitudes a reports-service con JWT expirado o inválido
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(18)
+    @DisplayName("18. Rechazo con 401 RFC 7807 ante tokens expirados, firmas inválidas o emisor incorrecto")
+    void test18_reportsRejectsInvalidOrExpiredJwt401() {
+        // Token expirado
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredJwt)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401);
+
+        // Firma inválida
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + invalidSignatureJwt)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401);
+
+        // Emisor incorrecto
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + wrongIssuerJwt)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 19: Propagación y conservación de X-Correlation-Id en reports-service
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(19)
+    @DisplayName("19. Generación, preservación y propagación de Correlation ID hacia reports-service")
+    void test19_reportsCorrelationIdPropagation() throws InterruptedException {
+        drainMockServer(reportsMockServer);
+
+        // Caso A: Sin cabecera entrante -> Generación automática
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"status\":\"ok\"}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().value(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER, val -> {
+                    assertThat(val).isNotNull();
+                    assertThat(UUID_PATTERN.matcher(val).matches()).isTrue();
+                });
+
+        RecordedRequest reqA = takeRequestForPath(reportsMockServer, "/api/v1/reports/expedientes/101/timeline");
+        assertThat(reqA).isNotNull();
+        String propagatedIdA = reqA.getHeader(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER);
+        assertThat(propagatedIdA).isNotNull();
+        assertThat(UUID_PATTERN.matcher(propagatedIdA).matches()).isTrue();
+
+        drainMockServer(reportsMockServer);
+
+        // Caso B: Con cabecera válida provista por el cliente
+        String customId = "trace-reports-custom-55555";
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"status\":\"ok\"}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .header(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER, customId)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER, customId);
+
+        RecordedRequest reqB = takeRequestForPath(reportsMockServer, "/api/v1/reports/expedientes/101/timeline");
+        assertThat(reqB).isNotNull();
+        assertThat(reqB.getHeader(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)).isEqualTo(customId);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 20: Retorno controlado de HTTP 403 Forbidden desde reports-service
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(20)
+    @DisplayName("20. Transmisión íntegra de HTTP 403 Forbidden cuando reports-service rechaza por falta de permisos")
+    void test20_reportsForbidden403Propagation() throws InterruptedException {
+        reportsMockServer.enqueue(new MockResponse()
+                .setResponseCode(403)
+                .setHeader("Content-Type", MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso REPORTE_CONSULTAR requerido\"}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(403)
+                .jsonPath("$.title").isEqualTo("Acceso denegado")
+                .jsonPath("$.detail").isEqualTo("Permiso REPORTE_CONSULTAR requerido");
+
+        RecordedRequest req = takeRequestForPath(reportsMockServer, "/api/v1/reports/expedientes/101/timeline");
+        assertThat(req).isNotNull();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 21: Timeout hacia reports-service (504 Gateway Timeout RFC 7807)
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(21)
+    @DisplayName("21. Retorno 504 Gateway Timeout en formato RFC 7807 ante retardo en reports-service")
+    void test21_reportsTimeout504() {
+        reportsMockServer.enqueue(new MockResponse()
+                .setHeadersDelay(2500, TimeUnit.MILLISECONDS)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"delayed\":true}"));
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.GATEWAY_TIMEOUT)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().exists(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(504)
+                .jsonPath("$.title").isEqualTo("Tiempo de espera agotado")
+                .jsonPath("$.detail").isNotEmpty()
+                .jsonPath("$.correlationId").isNotEmpty();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TEST 22: Caída de conectividad con reports-service (503 Service Unavailable)
+    // Se ejecuta al final cerrando reportsMockServer
+    // ─────────────────────────────────────────────────────────────────────────────
+    @Test
+    @Order(22)
+    @DisplayName("22. Retorno 503 Service Unavailable en formato RFC 7807 ante caída de reports-service")
+    void test22_reportsServiceUnavailable503() throws IOException {
+        // Cerrar reportsMockServer para provocar fallo de conexión real
+        reportsMockServer.shutdown();
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/101/timeline")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
                 .exchange()
                 .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
