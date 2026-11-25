@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react'
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import { LoginRequest, UserPrincipal } from '../types/auth.types'
 import { authService } from '../services/auth.service'
 import { apiClient } from '../services/api.client'
@@ -8,6 +8,7 @@ interface AuthContextType {
   isAuthenticated: boolean
   loading: boolean
   sessionExpiredNotice: boolean
+  sessionErrorNotice: string | null
   clearSessionExpiredNotice: () => void
   login: (credentials: LoginRequest) => Promise<void>
   logout: () => void
@@ -20,9 +21,13 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 const MAX_TIMEOUT_MS = 2_147_483_647
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserPrincipal | null>(null)
-  const [loading, setLoading] = useState<boolean>(true)
+  const [user, setUser] = useState<UserPrincipal | null>(() => authService.getCurrentUser())
+  const [loading, setLoading] = useState<boolean>(
+    () => !authService.getCurrentUser() && authService.hasRefreshToken()
+  )
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(false)
+  const [sessionErrorNotice, setSessionErrorNotice] = useState<string | null>(null)
+  const isManualLogoutRef = useRef<boolean>(false)
 
   const syncSessionFromStorage = useCallback(() => {
     const currentUser = authService.getCurrentUser()
@@ -30,68 +35,144 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return currentUser
   }, [])
 
-  // Restaurar usuario al iniciar y suscribirse a respuestas 401 / refresh del API Gateway
+  const recoverOrExpireSession = useCallback(
+    async (isActiveCheck?: () => boolean): Promise<void> => {
+      if (isManualLogoutRef.current) {
+        return
+      }
+      if (!authService.hasRefreshToken()) {
+        authService.clearLocalSession()
+        if (!isActiveCheck || isActiveCheck()) {
+          setUser(null)
+          setSessionExpiredNotice(true)
+          setSessionErrorNotice(null)
+        }
+        return
+      }
+
+      try {
+        const refreshed = await authService.refreshSession()
+        const decoded = authService.decodeToken(refreshed.accessToken)
+        if (!decoded || authService.isExpired(decoded)) {
+          authService.clearLocalSession()
+          if (!isActiveCheck || isActiveCheck()) {
+            setUser(null)
+            setSessionExpiredNotice(true)
+            setSessionErrorNotice(null)
+          }
+          return
+        }
+        if (!isActiveCheck || isActiveCheck()) {
+          setSessionExpiredNotice(false)
+          setSessionErrorNotice(null)
+          setUser(decoded)
+        }
+      } catch (err) {
+        // Ante rechazo de auth (400/401/403/423), notifyUnauthorized ya limpió storage y activó sessionExpiredNotice.
+        // Ante error transitorio de infraestructura (ej. 503 o red), preservamos refreshToken sin bucle ni falso "Sesión Expirada".
+        if (!authService.hasRefreshToken()) {
+          if (!isActiveCheck || isActiveCheck()) {
+            setUser(null)
+            setSessionExpiredNotice(true)
+            setSessionErrorNotice(null)
+          }
+        } else if (!isActiveCheck || isActiveCheck()) {
+          setUser(null)
+          setSessionExpiredNotice(false)
+          setSessionErrorNotice(
+            err instanceof Error && err.message
+              ? err.message
+              : 'El servicio de autenticación no se encuentra disponible temporalmente.'
+          )
+        }
+      }
+    },
+    []
+  )
+
+  // Suscribirse a respuestas 401 / refresh del API Gateway e intentar recuperación silenciosa al recargar página
   useEffect(() => {
-    syncSessionFromStorage()
-    setLoading(false)
+    let active = true
 
     const unsubscribeUnauthorized = apiClient.onUnauthorized(() => {
-      authService.clearLocalSession()
+      if (isManualLogoutRef.current) {
+        return
+      }
       setUser(null)
+      setSessionErrorNotice(null)
       setSessionExpiredNotice(true)
     })
 
     const unsubscribeRefreshed = apiClient.onTokenRefreshed(() => {
       setSessionExpiredNotice(false)
+      setSessionErrorNotice(null)
       syncSessionFromStorage()
     })
 
+    const existingUser = authService.getCurrentUser()
+    if (existingUser) {
+      setUser(existingUser)
+      setLoading(false)
+    } else if (authService.hasRefreshToken()) {
+      void recoverOrExpireSession(() => active).finally(() => {
+        if (active) {
+          setLoading(false)
+        }
+      })
+    } else {
+      setLoading(false)
+    }
+
     return () => {
+      active = false
       unsubscribeUnauthorized()
       unsubscribeRefreshed()
     }
-  }, [syncSessionFromStorage])
+  }, [syncSessionFromStorage, recoverOrExpireSession])
 
-  // Vigilar expiración temporal automática del token (exp) y reactivación de pestaña
+  // Vigilar expiración temporal automática del token (exp) y reactivación de pestaña sin borrar refreshToken válido
   useEffect(() => {
     if (!user) return
 
-    const handleSessionExpiry = () => {
-      authService.clearLocalSession()
-      setUser(null)
-      setSessionExpiredNotice(true)
+    let active = true
+
+    const handleVisibilityOrFocus = () => {
+      if (!authService.getCurrentUser()) {
+        void recoverOrExpireSession(() => active)
+      }
     }
 
     if (typeof user.exp === 'number' && Number.isFinite(user.exp)) {
       const remainingMs = user.exp * 1000 - Date.now()
       if (remainingMs <= 0) {
-        handleSessionExpiry()
-        return
-      }
-      const timeoutId = window.setTimeout(
-        handleSessionExpiry,
-        Math.min(remainingMs + 250, MAX_TIMEOUT_MS)
-      )
-
-      const handleVisibilityOrFocus = () => {
-        if (!authService.getCurrentUser()) {
-          setUser(null)
-          setSessionExpiredNotice(true)
+        void recoverOrExpireSession(() => active)
+        return () => {
+          active = false
         }
       }
+
+      const timeoutId = window.setTimeout(() => {
+        void recoverOrExpireSession(() => active)
+      }, Math.min(remainingMs + 250, MAX_TIMEOUT_MS))
 
       window.addEventListener('focus', handleVisibilityOrFocus)
       document.addEventListener('visibilitychange', handleVisibilityOrFocus)
 
       return () => {
+        active = false
         window.clearTimeout(timeoutId)
         window.removeEventListener('focus', handleVisibilityOrFocus)
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
       }
     }
-  }, [user])
+
+    return () => {
+      active = false
+    }
+  }, [user, recoverOrExpireSession])
 
   const login = useCallback(async (credentials: LoginRequest) => {
+    isManualLogoutRef.current = false
     setLoading(true)
     try {
       const response = await authService.login(credentials)
@@ -102,6 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('El token recibido del servicio de identidad no es válido o ya expiró.')
       }
       setSessionExpiredNotice(false)
+      setSessionErrorNotice(null)
       setUser(decodedUser)
     } finally {
       setLoading(false)
@@ -109,13 +191,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [])
 
   const logout = useCallback(() => {
+    isManualLogoutRef.current = true
     authService.logout()
     setSessionExpiredNotice(false)
+    setSessionErrorNotice(null)
     setUser(null)
+    window.setTimeout(() => {
+      isManualLogoutRef.current = false
+    }, 0)
   }, [])
 
   const clearSessionExpiredNotice = useCallback(() => {
     setSessionExpiredNotice(false)
+    setSessionErrorNotice(null)
   }, [])
 
   const hasRole = useCallback(
@@ -134,13 +222,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAuthenticated: user !== null,
       loading,
       sessionExpiredNotice,
+      sessionErrorNotice,
       clearSessionExpiredNotice,
       login,
       logout,
       hasRole,
       hasAuthority,
     }),
-    [user, loading, sessionExpiredNotice, clearSessionExpiredNotice, login, logout, hasRole, hasAuthority]
+    [user, loading, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice, login, logout, hasRole, hasAuthority]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

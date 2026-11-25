@@ -17,7 +17,7 @@ import { ApiError } from '../types/api.types'
  *   eliminándose por dead-code elimination en el build de producción.
  */
 export const LoginPage: React.FC = () => {
-  const { login, isAuthenticated, sessionExpiredNotice, clearSessionExpiredNotice } = useAuth()
+  const { login, isAuthenticated, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/'
@@ -119,6 +119,12 @@ export const LoginPage: React.FC = () => {
         {sessionExpiredNotice && !error && (
           <Alert variant="warning" title="Sesión Expirada" style={{ marginBottom: '1.5rem' }}>
             Su sesión ha expirado o dejó de ser válida en el servidor (HTTP 401). Ingrese nuevamente sus credenciales.
+          </Alert>
+        )}
+
+        {!sessionExpiredNotice && sessionErrorNotice && !error && (
+          <Alert variant="danger" title="Servicio de Autenticación No Disponible" style={{ marginBottom: '1.5rem' }}>
+            {sessionErrorNotice}
           </Alert>
         )}
 

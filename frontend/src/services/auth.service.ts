@@ -23,27 +23,17 @@ export class AuthService {
   async login(credentials: LoginRequest): Promise<AuthTokenResponse> {
     const response = await apiClient.post<AuthTokenResponse>('/auth/login', credentials)
     if (response?.accessToken) {
-      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.accessToken)
-      if (response.refreshToken) {
-        sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, response.refreshToken)
-      }
+      apiClient.storeTokens(response.accessToken, response.refreshToken)
     }
     return response
   }
 
   async refreshSession(): Promise<TokenResponse> {
-    const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
-    if (!refreshToken) {
-      throw new Error('No hay token de refresco disponible.')
-    }
-    const response = await apiClient.post<TokenResponse>('/auth/refresh', { refreshToken })
-    if (response?.accessToken) {
-      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.accessToken)
-      if (response.refreshToken) {
-        sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, response.refreshToken)
-      }
-    }
-    return response
+    return apiClient.refreshSession()
+  }
+
+  hasRefreshToken(): boolean {
+    return apiClient.hasRefreshToken()
   }
 
   /**
@@ -58,8 +48,7 @@ export class AuthService {
     try {
       accessToken = sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
       refreshToken = sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
-      sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
-      sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+      apiClient.clearTokens()
     } catch {
       return
     }
@@ -81,15 +70,10 @@ export class AuthService {
   }
 
   /**
-   * Elimina únicamente las credenciales en navegador (por ejemplo, tras detectar expiración o 401).
+   * Elimina todas las credenciales en navegador (cuando la sesión o refresh token ya no es válido).
    */
   clearLocalSession(): void {
-    try {
-      sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
-      sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
-    } catch {
-      // Ignorar si sessionStorage no está disponible
-    }
+    apiClient.clearTokens()
   }
 
   getToken(): string | null {
@@ -135,7 +119,8 @@ export class AuthService {
 
     const user = this.decodeToken(token)
     if (!user || this.isExpired(user)) {
-      this.clearLocalSession()
+      // F-01: Nunca borrar refreshToken cuando únicamente caducó el accessToken.
+      apiClient.clearAccessTokenOnly()
       return null
     }
 

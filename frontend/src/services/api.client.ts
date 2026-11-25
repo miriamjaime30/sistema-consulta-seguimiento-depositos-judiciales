@@ -46,7 +46,8 @@ function isJwtLocallyExpired(token: string): boolean {
 class ApiClient {
   private unauthorizedListeners = new Set<UnauthorizedListener>()
   private tokenRefreshedListeners = new Set<TokenRefreshedListener>()
-  private refreshPromise: Promise<string | null> | null = null
+  private refreshPromise: Promise<TokenResponse> | null = null
+  private sessionEpoch = 0
 
   onUnauthorized(listener: UnauthorizedListener): () => void {
     this.unauthorizedListeners.add(listener)
@@ -62,7 +63,28 @@ class ApiClient {
     }
   }
 
-  private clearStoredTokens(): void {
+  storeTokens(accessToken: string, refreshToken?: string | null): void {
+    this.sessionEpoch += 1
+    try {
+      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, accessToken)
+      if (refreshToken) {
+        sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken)
+      }
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }
+
+  clearAccessTokenOnly(): void {
+    try {
+      sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }
+
+  clearTokens(): void {
+    this.sessionEpoch += 1
     try {
       sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
       sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
@@ -71,8 +93,12 @@ class ApiClient {
     }
   }
 
+  hasRefreshToken(): boolean {
+    return this.getRefreshToken() !== null
+  }
+
   private notifyUnauthorized(): void {
-    this.clearStoredTokens()
+    this.clearTokens()
     this.unauthorizedListeners.forEach((listener) => {
       try {
         listener()
@@ -124,15 +150,39 @@ class ApiClient {
     return endpoint.includes('/auth/logout')
   }
 
-  private async tryRefreshAccessToken(): Promise<string | null> {
+  private async readProblemDetails(response: Response): Promise<{ problemDetails?: ProblemDetails; errorMessage: string }> {
+    let problemDetails: ProblemDetails | undefined
+    let errorMessage = `HTTP error ${response.status} ${response.statusText}`.trim()
+
+    const contentType = response.headers.get('content-type')
+    if (contentType && (contentType.includes('json') || contentType.includes('problem'))) {
+      try {
+        problemDetails = (await response.json()) as ProblemDetails
+        errorMessage = this.extractErrorMessage(problemDetails, errorMessage)
+      } catch {
+        // Ignorar fallo de parseo JSON en cuerpo de error sin exponer tokens
+      }
+    }
+
+    return { problemDetails, errorMessage }
+  }
+
+  /**
+   * Renueva de forma single-flight el par accessToken/refreshToken contra POST /api/v1/auth/refresh.
+   * - Si backend rechaza con 400/401/403/423 (token inválido, expirado o revocado), limpia sesión y notifica 401.
+   * - Si falla por infraestructura (ej. 503 o error de red), preserva refreshToken sin bucles y propaga ApiError real.
+   */
+  async refreshSession(): Promise<TokenResponse> {
     if (this.refreshPromise) {
       return this.refreshPromise
     }
 
     const refreshToken = this.getRefreshToken()
     if (!refreshToken) {
-      return null
+      throw new ApiError(401, 'No hay token de refresco disponible.')
     }
+
+    const startEpoch = this.sessionEpoch
 
     this.refreshPromise = (async () => {
       try {
@@ -147,30 +197,48 @@ class ApiClient {
         })
 
         if (!response.ok) {
-          this.notifyUnauthorized()
-          return null
+          const { problemDetails, errorMessage } = await this.readProblemDetails(response)
+          const isAuthRejection =
+            response.status === 400 ||
+            response.status === 401 ||
+            response.status === 403 ||
+            response.status === 423
+
+          if (isAuthRejection && startEpoch === this.sessionEpoch) {
+            this.notifyUnauthorized()
+          }
+
+          throw new ApiError(response.status, errorMessage, problemDetails)
         }
 
         const data = (await response.json()) as TokenResponse
-        if (!data?.accessToken) {
-          this.notifyUnauthorized()
-          return null
+        if (!data?.accessToken || !data.accessToken.trim()) {
+          if (startEpoch === this.sessionEpoch) {
+            this.notifyUnauthorized()
+          }
+          throw new ApiError(401, 'La respuesta de renovación no incluyó un token de acceso válido.')
         }
 
-        try {
-          sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, data.accessToken)
-          if (data.refreshToken) {
-            sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, data.refreshToken)
-          }
-        } catch {
-          return null
+        // Evitar resucitar sesión si el usuario cerró sesión manualmente mientras refresh estaba en vuelo
+        if (startEpoch !== this.sessionEpoch || this.getRefreshToken() !== refreshToken) {
+          throw new ApiError(401, 'La sesión fue cerrada durante la renovación.')
+        }
+
+        sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, data.accessToken)
+        if (data.refreshToken) {
+          sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, data.refreshToken)
         }
 
         this.notifyTokenRefreshed()
-        return data.accessToken
-      } catch {
-        this.notifyUnauthorized()
-        return null
+        return data
+      } catch (err) {
+        if (err instanceof ApiError) {
+          throw err
+        }
+        throw new ApiError(
+          0,
+          err instanceof Error ? err.message : 'Error de conexión al renovar la sesión.'
+        )
       } finally {
         this.refreshPromise = null
       }
@@ -231,24 +299,23 @@ class ApiClient {
     }
 
     let attemptedRefreshBeforeSend = false
+    let sentBearerToken: string | null = null
+
     if (!isPublicAuth && !isLogout && !headers.has('Authorization')) {
       const token = this.getValidToken()
-      if (token) {
-        if (isJwtLocallyExpired(token)) {
-          if (this.getRefreshToken()) {
-            const refreshed = await this.tryRefreshAccessToken()
-            if (!refreshed) {
-              throw new ApiError(401, 'Su sesión ha expirado. Por favor inicie sesión nuevamente.')
-            }
-            attemptedRefreshBeforeSend = true
-            headers.set('Authorization', `Bearer ${refreshed}`)
-          } else {
-            this.notifyUnauthorized()
-            throw new ApiError(401, 'Su sesión ha expirado. Por favor inicie sesión nuevamente.')
-          }
-        } else {
-          headers.set('Authorization', `Bearer ${token}`)
-        }
+      const hasRefresh = this.hasRefreshToken()
+
+      if ((!token && hasRefresh) || (token && isJwtLocallyExpired(token) && hasRefresh)) {
+        const refreshed = await this.refreshSession()
+        attemptedRefreshBeforeSend = true
+        sentBearerToken = refreshed.accessToken
+        headers.set('Authorization', `Bearer ${refreshed.accessToken}`)
+      } else if (token && isJwtLocallyExpired(token)) {
+        this.notifyUnauthorized()
+        throw new ApiError(401, 'Su sesión ha expirado. Por favor inicie sesión nuevamente.')
+      } else if (token) {
+        sentBearerToken = token
+        headers.set('Authorization', `Bearer ${token}`)
       }
     }
 
@@ -263,29 +330,29 @@ class ApiClient {
       })
 
       if (!response.ok) {
-        let problemDetails: ProblemDetails | undefined
-        let errorMessage = `HTTP error ${response.status} ${response.statusText}`.trim()
+        const { problemDetails, errorMessage } = await this.readProblemDetails(response)
 
-        const contentType = response.headers.get('content-type')
-        if (contentType && (contentType.includes('json') || contentType.includes('problem'))) {
-          try {
-            problemDetails = (await response.json()) as ProblemDetails
-            errorMessage = this.extractErrorMessage(problemDetails, errorMessage)
-          } catch {
-            // Ignorar fallo de parseo JSON en cuerpo de error sin exponer tokens
-          }
-        }
-
-        // Ante 401 en rutas protegidas (excluyendo /auth/logout), intentar rotación única si existe refresh token
+        // Ante 401 en rutas protegidas (excluyendo /auth/logout y /auth/login|/auth/refresh), intentar rotación única si procede
         if (response.status === 401 && !isPublicAuth && !isLogout) {
-          if (!hasRetriedAfterRefresh && !attemptedRefreshBeforeSend && this.getRefreshToken()) {
-            const refreshed = await this.tryRefreshAccessToken()
-            if (refreshed) {
+          if (!hasRetriedAfterRefresh && !attemptedRefreshBeforeSend) {
+            const latestToken = this.getValidToken()
+            if (
+              latestToken &&
+              sentBearerToken &&
+              latestToken !== sentBearerToken &&
+              !isJwtLocallyExpired(latestToken)
+            ) {
               const retryHeaders = new Headers(options.headers || {})
-              retryHeaders.set('Authorization', `Bearer ${refreshed}`)
+              retryHeaders.set('Authorization', `Bearer ${latestToken}`)
               return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true)
             }
-            throw new ApiError(401, errorMessage, problemDetails)
+
+            if (this.hasRefreshToken()) {
+              const refreshed = await this.refreshSession()
+              const retryHeaders = new Headers(options.headers || {})
+              retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`)
+              return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true)
+            }
           }
           this.notifyUnauthorized()
         }
