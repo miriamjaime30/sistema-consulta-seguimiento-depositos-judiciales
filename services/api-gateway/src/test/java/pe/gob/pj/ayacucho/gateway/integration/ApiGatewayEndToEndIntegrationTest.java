@@ -324,9 +324,10 @@ public class ApiGatewayEndToEndIntegrationTest {
 
                 // GET /api/v1/solicitudes-cambio/pendientes y POST /api/v1/solicitudes-cambio/{id}/aprobar
                 // Nota: solicitud 501 simula REVOCACION_ASOCIACION (ASOCIACION_REVOCAR_VALIDAR + cuatro ojos); otras IDs simulan DEPOSITO_VALIDAR
-                if (path.equals("/api/v1/solicitudes-cambio/pendientes")
-                        || (path.matches("^/api/v1/solicitudes-cambio/\\d+/aprobar$") && "POST".equalsIgnoreCase(request.getMethod()))) {
-                    boolean isRevocacionAsociacion = path.startsWith("/api/v1/solicitudes-cambio/501/");
+                String pathWithoutQuery = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+                if ((pathWithoutQuery.equals("/api/v1/solicitudes-cambio/pendientes") && "GET".equalsIgnoreCase(request.getMethod()))
+                        || (pathWithoutQuery.matches("^/api/v1/solicitudes-cambio/\\d+/aprobar$") && "POST".equalsIgnoreCase(request.getMethod()))) {
+                    boolean isRevocacionAsociacion = pathWithoutQuery.startsWith("/api/v1/solicitudes-cambio/501/");
                     if (isRevocacionAsociacion) {
                         if (!canValidateRevocarAsociacion) {
                             return new MockResponse().setResponseCode(403)
@@ -347,8 +348,8 @@ public class ApiGatewayEndToEndIntegrationTest {
                                 .setHeader("Content-Type", "application/problem+json")
                                 .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso DEPOSITO_VALIDAR o ASOCIACION_REVOCAR_VALIDAR requerido\"}");
                     }
-                    String body = path.equals("/api/v1/solicitudes-cambio/pendientes")
-                            ? "[]"
+                    String body = pathWithoutQuery.equals("/api/v1/solicitudes-cambio/pendientes")
+                            ? "{\"content\":[],\"page\":0,\"size\":20,\"totalElements\":0,\"totalPages\":0,\"first\":true,\"last\":true}"
                             : "{\"idSolicitud\":1,\"estado\":\"APROBADO\"}";
                     return new MockResponse().setResponseCode(200)
                             .setHeader("Content-Type", "application/json")
@@ -1031,7 +1032,15 @@ public class ApiGatewayEndToEndIntegrationTest {
                 .uri("/api/v1/solicitudes-cambio/pendientes")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.content").isArray()
+                .jsonPath("$.page").isEqualTo(0)
+                .jsonPath("$.size").isEqualTo(20)
+                .jsonPath("$.totalElements").isEqualTo(0)
+                .jsonPath("$.totalPages").isEqualTo(0)
+                .jsonPath("$.first").isEqualTo(true)
+                .jsonPath("$.last").isEqualTo(true);
 
         webTestClient.post()
                 .uri("/api/v1/solicitudes-cambio/1/aprobar")
