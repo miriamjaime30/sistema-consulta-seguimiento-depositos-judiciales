@@ -569,19 +569,34 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             <dd>{formatDateTime(selected.fechaRegistro)}</dd>
             {selected.idUsuarioValida && (
               <>
-                <dt>Validador (UUID)</dt>
+                {/* D2: Etiquetar según estado — solo "Validador final" en estados terminales */}
+                <dt>
+                  {selected.estadoSolicitud === 'APROBADA' || selected.estadoSolicitud === 'RECHAZADA'
+                    ? 'Validador final (UUID)'
+                    : 'Última actuación validadora (UUID)'}
+                </dt>
                 <dd className="pj-mono-id">{selected.idUsuarioValida}</dd>
               </>
             )}
             {selected.fechaValidacion && (
               <>
-                <dt>Fecha de validación</dt>
+                <dt>
+                  {selected.estadoSolicitud === 'APROBADA' || selected.estadoSolicitud === 'RECHAZADA'
+                    ? 'Fecha de resolución final'
+                    : 'Fecha de última actuación'}
+                </dt>
                 <dd>{formatDateTime(selected.fechaValidacion)}</dd>
               </>
             )}
             {selected.motivoObservacion && (
               <>
-                <dt>Motivo de observación / rechazo</dt>
+                <dt>
+                  {selected.estadoSolicitud === 'RECHAZADA'
+                    ? 'Motivo de rechazo'
+                    : selected.estadoSolicitud === 'OBSERVADA'
+                      ? 'Motivo de observación'
+                      : 'Motivo de observación / rechazo'}
+                </dt>
                 <dd>{selected.motivoObservacion}</dd>
               </>
             )}
@@ -684,8 +699,18 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             </div>
           ) : (
             <Alert variant="info">
-              Esta solicitud se encuentra en estado <strong>{selected.estadoSolicitud}</strong> y no admite
-              nuevas decisiones de aprobación, observación o rechazo.
+              {selected.estadoSolicitud === 'OBSERVADA' ? (
+                <>
+                  Esta solicitud se encuentra en estado <strong>OBSERVADA</strong> (sin resolución
+                  definitiva). Su reapertura o subsanación requiere habilitación del flujo en el
+                  servicio judicial; desde esta bandeja no admite aprobación ni nueva observación.
+                </>
+              ) : (
+                <>
+                  Esta solicitud se encuentra en estado <strong>{selected.estadoSolicitud}</strong> y no
+                  admite nuevas decisiones de aprobación, observación o rechazo.
+                </>
+              )}
             </Alert>
           )}
         </section>

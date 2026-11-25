@@ -780,7 +780,14 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                     </div>
                     {sol.motivoObservacion && (
                       <div>
-                        <strong>Observación / Rechazo del validador:</strong> {sol.motivoObservacion}
+                        <strong>
+                          {sol.estadoSolicitud === 'RECHAZADA'
+                            ? 'Motivo de rechazo del validador:'
+                            : sol.estadoSolicitud === 'OBSERVADA'
+                              ? 'Observación del validador:'
+                              : 'Observación / Rechazo del validador:'}
+                        </strong>{' '}
+                        {sol.motivoObservacion}
                       </div>
                     )}
                     <div style={{ marginTop: '0.3rem', fontSize: '0.8rem', color: 'var(--pj-slate)' }}>
@@ -789,8 +796,17 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                       {sol.idUsuarioValida && (
                         <>
                           {' '}
-                          · Validador (UUID): <span className="pj-mono-id">{sol.idUsuarioValida}</span> ·{' '}
-                          Validación: {formatDateTime(sol.fechaValidacion)}
+                          {/* D2: Distinguir actuación intermedia (OBSERVADA) de resolución final (APROBADA/RECHAZADA) */}
+                          ·{' '}
+                          {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
+                            ? 'Validador final (UUID): '
+                            : 'Última actuación validadora (UUID): '}
+                          <span className="pj-mono-id">{sol.idUsuarioValida}</span>
+                          {' '}·{' '}
+                          {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
+                            ? 'Resolución final: '
+                            : 'Fecha última actuación: '}
+                          {formatDateTime(sol.fechaValidacion)}
                         </>
                       )}
                     </div>

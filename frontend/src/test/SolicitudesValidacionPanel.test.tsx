@@ -322,8 +322,105 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     })
 
     expect(screen.getByText(/no admite nuevas decisiones/i)).toBeInTheDocument()
+    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Fecha de resolución final/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Aprobar solicitud/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Observar solicitud/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Rechazar solicitud/i })).not.toBeInTheDocument()
+  })
+
+  it('D2: distingue etiquetas de última actuación en OBSERVADA, resolución final en RECHAZADA y ausencia en PENDIENTE', async () => {
+    const observadaSol: SolicitudCambio = {
+      ...pendingRevocacion,
+      idSolicitudCambio: 80,
+      estadoSolicitud: 'OBSERVADA',
+      idUsuarioValida: VALIDADOR_UUID,
+      fechaValidacion: '2026-11-24T14:00:00Z',
+      motivoObservacion: 'Adjuntar resolución firmada',
+    }
+    const rechazadaSol: SolicitudCambio = {
+      ...pendingRevocacion,
+      idSolicitudCambio: 81,
+      estadoSolicitud: 'RECHAZADA',
+      idUsuarioValida: VALIDADOR_UUID,
+      fechaValidacion: '2026-11-24T16:00:00Z',
+      motivoObservacion: 'Expediente no corresponde',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify([pendingRevocacion]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91')) {
+        return new Response(JSON.stringify(pendingRevocacion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/80')) {
+        return new Response(JSON.stringify(observadaSol), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/81')) {
+        return new Response(JSON.stringify(rechazadaSol), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    // 1. PENDIENTE: no atribuye validador final ni última actuación
+    await waitFor(() => expect(screen.getByText('#91')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #91/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Validador final \(UUID\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Fecha de resolución final/i)).not.toBeInTheDocument()
+
+    // 2. OBSERVADA: muestra última actuación validadora, NUNCA validador final
+    fireEvent.change(screen.getByLabelText(/ID de Solicitud de Cambio/i), {
+      target: { value: '80' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar detalle/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #80/i })).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Última actuación validadora \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Fecha de última actuación/i)).toBeInTheDocument()
+    expect(screen.getByText(/^Motivo de observación$/i)).toBeInTheDocument()
+    expect(screen.getByText(/sin resolución definitiva/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Validador final \(UUID\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Fecha de resolución final/i)).not.toBeInTheDocument()
+
+    // 3. RECHAZADA: muestra Validador final, Fecha de resolución final y Motivo de rechazo
+    fireEvent.change(screen.getByLabelText(/ID de Solicitud de Cambio/i), {
+      target: { value: '81' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar detalle/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #81/i })).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Fecha de resolución final/i)).toBeInTheDocument()
+    expect(screen.getByText(/^Motivo de rechazo$/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
   })
 })

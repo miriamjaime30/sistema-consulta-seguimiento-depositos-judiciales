@@ -449,4 +449,82 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
       ).toBeInTheDocument()
     })
   })
+
+  it('D2: distingue en trazabilidad PENDIENTE, OBSERVADA (última actuación) y APROBADA/RECHAZADA (validador final)', async () => {
+    const solPendiente: SolicitudCambio = {
+      idSolicitudCambio: 101,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: '11111111-1111-4111-8111-111111111111',
+      idUsuarioValida: null,
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Pendiente inicial"}',
+      estadoSolicitud: 'PENDIENTE',
+      fechaRegistro: '2026-11-25T08:00:00Z',
+      fechaValidacion: null,
+      motivoObservacion: null,
+    }
+    const solObservada: SolicitudCambio = {
+      ...solPendiente,
+      idSolicitudCambio: 102,
+      estadoSolicitud: 'OBSERVADA',
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      fechaValidacion: '2026-11-25T09:00:00Z',
+      motivoObservacion: 'Completar proveído',
+    }
+    const solAprobada: SolicitudCambio = {
+      ...solPendiente,
+      idSolicitudCambio: 103,
+      estadoSolicitud: 'APROBADA',
+      idUsuarioValida: '33333333-3333-4333-8333-333333333333',
+      fechaValidacion: '2026-11-25T10:00:00Z',
+      motivoObservacion: null,
+    }
+    const solRechazada: SolicitudCambio = {
+      ...solPendiente,
+      idSolicitudCambio: 104,
+      estadoSolicitud: 'RECHAZADA',
+      idUsuarioValida: '44444444-4444-4444-8444-444444444444',
+      fechaValidacion: '2026-11-25T11:00:00Z',
+      motivoObservacion: 'No procede',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(
+          JSON.stringify([solPendiente, solObservada, solAprobada, solRechazada]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(<AsociacionesPanel canConsult={true} canRequestRevocation={true} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud #102/i)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Última actuación validadora \(UUID\):/i)).toBeInTheDocument()
+    expect(screen.getByText(/Fecha última actuación:/i)).toBeInTheDocument()
+    expect(screen.getByText(/Observación del validador:/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Validador final \(UUID\):/i)).toHaveLength(2)
+    expect(screen.getAllByText(/Resolución final:/i)).toHaveLength(2)
+    expect(screen.getByText(/Motivo de rechazo del validador:/i)).toBeInTheDocument()
+  })
 })
