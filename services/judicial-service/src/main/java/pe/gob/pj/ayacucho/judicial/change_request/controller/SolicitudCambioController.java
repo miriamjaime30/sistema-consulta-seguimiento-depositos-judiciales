@@ -33,7 +33,7 @@ public class SolicitudCambioController {
      * POST — Registrar nueva solicitud. El registrador viene del JWT.
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<SolicitudCambioResponse> registrar(
             @Valid @RequestBody RegistrarSolicitudCambioRequest request,
             Authentication auth, HttpServletRequest httpReq) {
@@ -46,7 +46,7 @@ public class SolicitudCambioController {
      * GET — Listar solicitudes pendientes.
      */
     @GetMapping("/pendientes")
-    @PreAuthorize("hasAnyRole('PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_VALIDAR')")
     public ResponseEntity<List<SolicitudCambioResponse>> listarPendientes() {
         return ResponseEntity.ok(solicitudService.listarPendientes());
     }
@@ -55,7 +55,7 @@ public class SolicitudCambioController {
      * GET — Consultar por id.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<SolicitudCambioResponse> buscarPorId(@PathVariable Long id) {
         return ResponseEntity.ok(solicitudService.buscarPorId(id));
     }
@@ -64,7 +64,7 @@ public class SolicitudCambioController {
      * GET — Historial por depósito.
      */
     @GetMapping("/deposito/{idDeposito}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<List<SolicitudCambioResponse>> historialPorDeposito(@PathVariable Long idDeposito) {
         return ResponseEntity.ok(solicitudService.historialPorDeposito(idDeposito));
     }
@@ -73,7 +73,7 @@ public class SolicitudCambioController {
      * POST /{id}/aprobar — CU-07: Aprobar (cuatro ojos, validador != registrador).
      */
     @PostMapping("/{id}/aprobar")
-    @PreAuthorize("hasAnyRole('PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_VALIDAR')")
     public ResponseEntity<SolicitudCambioResponse> aprobar(
             @PathVariable Long id,
             Authentication auth, HttpServletRequest httpReq) {
@@ -85,7 +85,7 @@ public class SolicitudCambioController {
      * POST /{id}/observar — Observar con motivo.
      */
     @PostMapping("/{id}/observar")
-    @PreAuthorize("hasAnyRole('PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_VALIDAR')")
     public ResponseEntity<SolicitudCambioResponse> observar(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
@@ -99,7 +99,7 @@ public class SolicitudCambioController {
      * POST /{id}/rechazar — Rechazar con motivo.
      */
     @PostMapping("/{id}/rechazar")
-    @PreAuthorize("hasAnyRole('PERSONAL_VALIDADOR', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_VALIDAR')")
     public ResponseEntity<SolicitudCambioResponse> rechazar(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,

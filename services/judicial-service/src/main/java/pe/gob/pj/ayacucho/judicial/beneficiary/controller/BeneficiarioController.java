@@ -33,7 +33,7 @@ public class BeneficiarioController {
      * POST /api/v1/beneficiarios — Registrar nuevo beneficiario.
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<BeneficiarioResponse> registrar(
             @Valid @RequestBody RegistrarBeneficiarioRequest request,
             Authentication auth,
@@ -47,7 +47,7 @@ public class BeneficiarioController {
      * GET /api/v1/beneficiarios/{id} — Consultar beneficiario por ID.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<BeneficiarioResponse> buscarPorId(@PathVariable Long id) {
         return ResponseEntity.ok(beneficiarioService.buscarPorId(id));
     }

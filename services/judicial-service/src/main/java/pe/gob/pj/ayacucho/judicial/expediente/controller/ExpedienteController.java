@@ -17,7 +17,7 @@ import java.util.UUID;
 
 /**
  * CU-01: Endpoints de gestión de expedientes judiciales.
- * Solo accesible con autenticación JWT válida y roles institucionales.
+ * Solo accesible con autenticación JWT válida y permisos granulares (TASK-RBAC-02).
  */
 @RestController
 @RequestMapping("/api/v1/expedientes")
@@ -31,10 +31,10 @@ public class ExpedienteController {
 
     /**
      * POST /api/v1/expedientes — Registrar un nuevo expediente.
-     * Autorizado para: PERSONAL_JUDICIAL, ADMINISTRADOR
+     * Autorizado para permiso granular DEPOSITO_REGISTRAR (sin ADMINISTRADOR).
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<ExpedienteResponse> registrar(
             @Valid @RequestBody RegistrarExpedienteRequest request,
             Authentication auth,
@@ -47,10 +47,10 @@ public class ExpedienteController {
 
     /**
      * PUT /api/v1/expedientes/{id} — Actualizar expediente judicial existente.
-     * Autorizado para: PERSONAL_JUDICIAL, ADMINISTRADOR
+     * Autorizado para permiso granular DEPOSITO_REGISTRAR (sin ADMINISTRADOR).
      */
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<ExpedienteResponse> actualizar(
             @PathVariable Long id,
             @Valid @RequestBody ActualizarExpedienteRequest request,
@@ -64,18 +64,20 @@ public class ExpedienteController {
 
     /**
      * GET /api/v1/expedientes/{id} — Consultar expediente por ID.
+     * Autorizado para permiso granular EXPEDIENTE_CONSULTAR (sin ADMINISTRADOR).
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAuthority('EXPEDIENTE_CONSULTAR')")
     public ResponseEntity<ExpedienteResponse> buscarPorId(@PathVariable Long id) {
         return ResponseEntity.ok(expedienteService.buscarPorId(id));
     }
 
     /**
      * GET /api/v1/expedientes/numero/{numero} — Consultar expediente por número oficial.
+     * Autorizado para permiso granular EXPEDIENTE_CONSULTAR (sin ADMINISTRADOR).
      */
     @GetMapping("/numero/{numero}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAuthority('EXPEDIENTE_CONSULTAR')")
     public ResponseEntity<ExpedienteResponse> buscarPorNumero(@PathVariable String numero) {
         return ResponseEntity.ok(expedienteService.buscarPorNumero(numero));
     }

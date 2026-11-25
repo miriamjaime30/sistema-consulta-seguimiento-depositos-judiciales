@@ -30,7 +30,7 @@ public class AsociacionController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<AsociacionResponse> crear(
             @Valid @RequestBody CrearAsociacionRequest request,
             Authentication auth, HttpServletRequest httpReq) {
@@ -40,7 +40,7 @@ public class AsociacionController {
     }
 
     @PostMapping("/{idRelacion}/desvincular")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<AsociacionResponse> desvincular(
             @PathVariable Long idRelacion,
             @RequestBody Map<String, String> body,
@@ -50,6 +50,14 @@ public class AsociacionController {
         return ResponseEntity.ok(asociacionService.desvincular(idRelacion, motivo, idUsuario, httpReq.getRemoteAddr()));
     }
 
+    /**
+     * Revocación excepcional de asociación beneficiario-expediente.
+     * <p>
+     * Decisión TASK-RBAC-02 §2.4: Migración detenida temporalmente por regla de negocio pendiente.
+     * La entidad {@code BeneficiarioExpediente} carece de trazabilidad de creador para cuatro ojos,
+     * {@code chk_solicitud_tipo} limita las solicitudes de cambio a depósitos y ni
+     * {@code PERSONAL_JUDICIAL} ni {@code PERSONAL_VALIDADOR} tienen asignada esta facultad.
+     */
     @PostMapping("/{idRelacion}/revocar")
     @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<AsociacionResponse> revocar(
@@ -62,7 +70,7 @@ public class AsociacionController {
     }
 
     @GetMapping("/historial")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<List<AsociacionResponse>> historial(
             @RequestParam Long idBeneficiario,
             @RequestParam Long idExpediente) {

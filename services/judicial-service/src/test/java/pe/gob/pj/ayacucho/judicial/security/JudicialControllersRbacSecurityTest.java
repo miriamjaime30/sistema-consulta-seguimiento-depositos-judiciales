@@ -1,0 +1,660 @@
+package pe.gob.pj.ayacucho.judicial.security;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nimbusds.jwt.JWTClaimsSet;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.test.web.servlet.MockMvc;
+import pe.gob.pj.ayacucho.judicial.beneficiary.controller.AsociacionController;
+import pe.gob.pj.ayacucho.judicial.beneficiary.controller.BeneficiarioController;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.RegistrarBeneficiarioRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
+import pe.gob.pj.ayacucho.judicial.beneficiary.service.BeneficiarioService;
+import pe.gob.pj.ayacucho.judicial.change_request.controller.SolicitudCambioController;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
+import pe.gob.pj.ayacucho.judicial.config.WebSecurityConfig;
+import pe.gob.pj.ayacucho.judicial.deposit.controller.DepositoController;
+import pe.gob.pj.ayacucho.judicial.deposit.dto.NuevaVersionDepositoRequest;
+import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
+import pe.gob.pj.ayacucho.judicial.deposit.service.DepositoService;
+import pe.gob.pj.ayacucho.judicial.expediente.controller.ExpedienteController;
+import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
+import pe.gob.pj.ayacucho.judicial.expediente.dto.RegistrarExpedienteRequest;
+import pe.gob.pj.ayacucho.judicial.expediente.service.ExpedienteService;
+import pe.gob.pj.ayacucho.judicial.shared.exception.GlobalExceptionHandler;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Suite integral @WebMvcTest de seguridad y matriz RBAC granular para los 5 controladores
+ * de judicial-service (TASK-RBAC-02 §2.1, §2.2, §2.3, §2.4 y §4.2).
+ */
+@WebMvcTest(controllers = {
+        ExpedienteController.class,
+        DepositoController.class,
+        BeneficiarioController.class,
+        AsociacionController.class,
+        SolicitudCambioController.class
+})
+@Import({
+        WebSecurityConfig.class,
+        JwtAuthenticationFilter.class,
+        JudicialAuthenticationEntryPoint.class,
+        JudicialAccessDeniedHandler.class,
+        GlobalExceptionHandler.class
+})
+@DisplayName("Matriz RBAC Granular @WebMvcTest — Controladores de judicial-service (TASK-RBAC-02)")
+class JudicialControllersRbacSecurityTest {
+
+    private static final String TOKEN_JUDICIAL = "token.personal.judicial";
+    private static final String TOKEN_VALIDADOR = "token.personal.validador";
+    private static final String TOKEN_ADMIN = "token.administrador";
+    private static final String TOKEN_JUDICIAL_SIN_CONSULTA_EXP = "token.judicial.sin.exp";
+    private static final String TOKEN_INVALIDO = "token.invalido";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @MockBean
+    private JwtTokenValidator tokenValidator;
+
+    @MockBean
+    private ExpedienteService expedienteService;
+
+    @MockBean
+    private DepositoService depositoService;
+
+    @MockBean
+    private BeneficiarioService beneficiarioService;
+
+    @MockBean
+    private AsociacionService asociacionService;
+
+    @MockBean
+    private SolicitudCambioService solicitudCambioService;
+
+    private void stubToken(String token, String username, List<String> roles, List<String> authorities) {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .subject(UUID.randomUUID().toString())
+                .claim("username", username)
+                .claim("roles", roles)
+                .claim("authorities", authorities)
+                .build();
+        when(tokenValidator.parseAndValidateClaims(token)).thenReturn(claims);
+    }
+
+    private void stubPersonalJudicial() {
+        stubToken(
+                TOKEN_JUDICIAL,
+                "jperez",
+                List.of("PERSONAL_JUDICIAL"),
+                List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR")
+        );
+    }
+
+    private void stubPersonalValidador() {
+        stubToken(
+                TOKEN_VALIDADOR,
+                "mvalenzuela",
+                List.of("PERSONAL_VALIDADOR"),
+                List.of("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR")
+        );
+    }
+
+    private void stubAdministrador() {
+        stubToken(
+                TOKEN_ADMIN,
+                "admin_user",
+                List.of("ADMINISTRADOR"),
+                List.of("USUARIO_CREAR", "USUARIO_MODIFICAR")
+        );
+    }
+
+    private String validExpedienteJson() throws Exception {
+        return objectMapper.writeValueAsString(new RegistrarExpedienteRequest(
+                "00347-2024-0-AYAC-JR-FA-01", 2024, "AYAC", "JR", "FA", "01",
+                "ALIMENTOS", "Dr. GARCIA", "Sra. LOPEZ"
+        ));
+    }
+
+    private String validActualizarExpedienteJson() throws Exception {
+        return objectMapper.writeValueAsString(new ActualizarExpedienteRequest(
+                "EN_EJECUCION", "CIVIL", null, null
+        ));
+    }
+
+    private String validDepositoJson() throws Exception {
+        return objectMapper.writeValueAsString(new RegistrarDepositoRequest(
+                1L, 1L, "DEP-2026-0001", "Juan Depositante", "PEN",
+                new BigDecimal("1500.00"), Instant.parse("2026-11-25T10:00:00Z"),
+                "Juzgado de Paz", "Sec. Quispe", "Ana Demandante", "Luis Demandado", "Pensión"
+        ));
+    }
+
+    private String validNuevaVersionJson() throws Exception {
+        return objectMapper.writeValueAsString(new NuevaVersionDepositoRequest(
+                "Juzgado de Paz", "Sec. Quispe", "Ana Demandante", "Luis Demandado",
+                "Juan Depositante", new BigDecimal("1800.00"), "PEN",
+                "Pensión", "Actualización de monto"
+        ));
+    }
+
+    private String validBeneficiarioJson() throws Exception {
+        return objectMapper.writeValueAsString(new RegistrarBeneficiarioRequest(
+                "12345678", "María", "López Quispe", "999888777",
+                "maria@example.test", "Jr. Lima 100"
+        ));
+    }
+
+    private String validAsociacionJson() throws Exception {
+        return objectMapper.writeValueAsString(new CrearAsociacionRequest(
+                1L, 1L, "TITULAR", null, null, "Asociación inicial"
+        ));
+    }
+
+    private String validSolicitudJson() throws Exception {
+        return objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                10L, null, TipoCambio.MODIFICACION_DEPOSITO,
+                "{\"monto\":1500}", "{\"monto\":1800}", null
+        ));
+    }
+
+    @Nested
+    @DisplayName("1. Autenticación HTTP 401 — Peticiones sin token o con JWT inválido")
+    class UnauthenticatedAccessTests {
+
+        @Test
+        @DisplayName("Peticiones sin cabecera Authorization retornan HTTP 401 ProblemDetail en los 5 controladores")
+        void missingAuthorizationReturns401AcrossControllers() throws Exception {
+            mockMvc.perform(get("/api/v1/expedientes/1"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(401))
+                    .andExpect(jsonPath("$.title").value("No autenticado"));
+
+            mockMvc.perform(get("/api/v1/expedientes/numero/00347-2024-0-AYAC-JR-FA-01"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status").value(401));
+
+            mockMvc.perform(get("/api/v1/depositos/1"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status").value(401));
+
+            mockMvc.perform(get("/api/v1/beneficiarios/1"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status").value(401));
+
+            mockMvc.perform(post("/api/v1/asociaciones/1/revocar")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"motivo\":\"auditoria\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status").value(401));
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.status").value(401));
+        }
+
+        @Test
+        @DisplayName("Token JWT inválido o expirado retorna HTTP 401 sin ejecutar ningún servicio")
+        void invalidTokenReturns401() throws Exception {
+            when(tokenValidator.parseAndValidateClaims(TOKEN_INVALIDO))
+                    .thenThrow(new BadCredentialsException("Token expirado"));
+
+            mockMvc.perform(get("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_INVALIDO))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(401));
+
+            verifyNoInteractions(expedienteService, depositoService, beneficiarioService,
+                    asociacionService, solicitudCambioService);
+        }
+    }
+
+    @Nested
+    @DisplayName("2. ExpedienteController — Permisos DEPOSITO_REGISTRAR y EXPEDIENTE_CONSULTAR")
+    class ExpedienteControllerRbacTests {
+
+        @Test
+        @DisplayName("ADMINISTRADOR recibe HTTP 403 en POST, PUT y GET de expedientes (retiro §2.1)")
+        void administradorRejectedEverywhereWith403() throws Exception {
+            stubAdministrador();
+
+            mockMvc.perform(post("/api/v1/expedientes")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validExpedienteJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(put("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validActualizarExpedienteJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/expedientes/numero/00347-2024-0-AYAC-JR-FA-01")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(expedienteService);
+        }
+
+        @Test
+        @DisplayName("PERSONAL_JUDICIAL con DEPOSITO_REGISTRAR y EXPEDIENTE_CONSULTAR accede a CRUD y consultas")
+        void personalJudicialAllowed() throws Exception {
+            stubPersonalJudicial();
+
+            mockMvc.perform(post("/api/v1/expedientes")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validExpedienteJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(put("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validActualizarExpedienteJson()))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/expedientes/numero/00347-2024-0-AYAC-JR-FA-01")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("PERSONAL_VALIDADOR consulta expedientes con EXPEDIENTE_CONSULTAR (200) pero no puede crear ni actualizar (403)")
+        void personalValidadorReadAllowedWriteForbidden() throws Exception {
+            stubPersonalValidador();
+
+            mockMvc.perform(get("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/expedientes/numero/00347-2024-0-AYAC-JR-FA-01")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(post("/api/v1/expedientes")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validExpedienteJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(put("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validActualizarExpedienteJson()))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("GET /api/v1/expedientes exige permiso EXPEDIENTE_CONSULTAR incluso si el usuario posee rol PERSONAL_JUDICIAL")
+        void missingExpedienteConsultarAuthorityReturns403EvenWithJudicialRole() throws Exception {
+            stubToken(
+                    TOKEN_JUDICIAL_SIN_CONSULTA_EXP,
+                    "jperez",
+                    List.of("PERSONAL_JUDICIAL"),
+                    List.of("DEPOSITO_REGISTRAR")
+            );
+
+            mockMvc.perform(get("/api/v1/expedientes/1")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL_SIN_CONSULTA_EXP))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/expedientes/numero/00347-2024-0-AYAC-JR-FA-01")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL_SIN_CONSULTA_EXP))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(expedienteService);
+        }
+    }
+
+    @Nested
+    @DisplayName("3. DepositoController — Permisos DEPOSITO_REGISTRAR y DEPOSITO_VALIDAR")
+    class DepositoControllerRbacTests {
+
+        @Test
+        @DisplayName("ADMINISTRADOR recibe HTTP 403 en todos los endpoints de depósitos")
+        void administradorForbiddenOnAllDepositoEndpoints() throws Exception {
+            stubAdministrador();
+
+            mockMvc.perform(post("/api/v1/depositos")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validDepositoJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/depositos/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/depositos/1/version-vigente")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validNuevaVersionJson()))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(depositoService);
+        }
+
+        @Test
+        @DisplayName("PERSONAL_JUDICIAL accede a alta, versionado y lecturas; PERSONAL_VALIDADOR solo a lecturas")
+        void registrarVsValidadorMatrix() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+
+            mockMvc.perform(post("/api/v1/depositos")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validDepositoJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validNuevaVersionJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/depositos")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validDepositoJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validNuevaVersionJson()))
+                    .andExpect(status().isForbidden());
+
+            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
+                mockMvc.perform(get("/api/v1/depositos/1").header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk());
+                mockMvc.perform(get("/api/v1/depositos/1/version-vigente").header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk());
+                mockMvc.perform(get("/api/v1/depositos/1/versiones").header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk());
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("4. BeneficiarioController — Permisos DEPOSITO_REGISTRAR y DEPOSITO_VALIDAR")
+    class BeneficiarioControllerRbacTests {
+
+        @Test
+        @DisplayName("ADMINISTRADOR recibe HTTP 403 en alta y consulta de beneficiarios")
+        void administradorForbiddenOnBeneficiarios() throws Exception {
+            stubAdministrador();
+
+            mockMvc.perform(post("/api/v1/beneficiarios")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validBeneficiarioJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/beneficiarios/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(beneficiarioService);
+        }
+
+        @Test
+        @DisplayName("PERSONAL_JUDICIAL registra y consulta; PERSONAL_VALIDADOR consulta (200) y recibe 403 en registro")
+        void registrarAndValidadorMatrix() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+
+            mockMvc.perform(post("/api/v1/beneficiarios")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validBeneficiarioJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/beneficiarios")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validBeneficiarioJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/beneficiarios/1")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/beneficiarios/1")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Nested
+    @DisplayName("5. AsociacionController — Migración granular y retención §2.4 en /revocar")
+    class AsociacionControllerRbacTests {
+
+        @Test
+        @DisplayName("ADMINISTRADOR recibe 403 en crear, desvincular e historial; conserva comportamiento previo en /revocar (§2.4)")
+        void administradorRemovedExceptHaltedRevocar() throws Exception {
+            stubAdministrador();
+
+            mockMvc.perform(post("/api/v1/asociaciones")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validAsociacionJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/desvincular")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/asociaciones/historial")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .param("idBeneficiario", "1")
+                            .param("idExpediente", "1"))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Revocación excepcional"))))
+                    .andExpect(status().isOk());
+
+            verify(asociacionService).revocar(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("PERSONAL_JUDICIAL y PERSONAL_VALIDADOR reciben HTTP 403 en /revocar; separación crear/desvincular vs historial")
+        void rolesMatrixOnAsociacionesIncludingHaltedRevocar() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+
+            mockMvc.perform(post("/api/v1/asociaciones")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validAsociacionJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/desvincular")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(post("/api/v1/asociaciones")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validAsociacionJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/desvincular")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
+                    .andExpect(status().isForbidden());
+
+            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
+                mockMvc.perform(get("/api/v1/asociaciones/historial")
+                                .header("Authorization", "Bearer " + token)
+                                .param("idBeneficiario", "1")
+                                .param("idExpediente", "1"))
+                        .andExpect(status().isOk());
+
+                mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
+                                .header("Authorization", "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("motivo", "No permitido"))))
+                        .andExpect(status().isForbidden());
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("6. SolicitudCambioController — Separación estricta DEPOSITO_REGISTRAR vs DEPOSITO_VALIDAR")
+    class SolicitudCambioControllerRbacTests {
+
+        @Test
+        @DisplayName("ADMINISTRADOR recibe HTTP 403 en todos los endpoints de solicitudes de cambio")
+        void administradorForbiddenEverywhere() throws Exception {
+            stubAdministrador();
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/deposito/10")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            for (String accion : List.of("aprobar", "observar", "rechazar")) {
+                mockMvc.perform(post("/api/v1/solicitudes-cambio/1/" + accion)
+                                .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"motivo\":\"N/A\"}"))
+                        .andExpect(status().isForbidden());
+            }
+
+            verifyNoInteractions(solicitudCambioService);
+        }
+
+        @Test
+        @DisplayName("PERSONAL_JUDICIAL registra y consulta detalle/historial (200/201) y recibe 403 en pendientes y validación")
+        void personalJudicialMatrix() throws Exception {
+            stubPersonalJudicial();
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/1")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/deposito/10")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isForbidden());
+
+            for (String accion : List.of("aprobar", "observar", "rechazar")) {
+                mockMvc.perform(post("/api/v1/solicitudes-cambio/1/" + accion)
+                                .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"motivo\":\"Intento autoaprobación\"}"))
+                        .andExpect(status().isForbidden());
+            }
+        }
+
+        @Test
+        @DisplayName("PERSONAL_VALIDADOR lista pendientes, consulta y ejecuta aprobar/observar/rechazar; recibe 403 al registrar solicitud")
+        void personalValidadorMatrix() throws Exception {
+            stubPersonalValidador();
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/1")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/deposito/10")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            for (String accion : List.of("aprobar", "observar", "rechazar")) {
+                mockMvc.perform(post("/api/v1/solicitudes-cambio/1/" + accion)
+                                .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"motivo\":\"Validación revisada\"}"))
+                        .andExpect(status().isOk());
+            }
+        }
+    }
+}

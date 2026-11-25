@@ -1,5 +1,7 @@
 package pe.gob.pj.ayacucho.judicial.config;
 
+import pe.gob.pj.ayacucho.judicial.security.JudicialAccessDeniedHandler;
+import pe.gob.pj.ayacucho.judicial.security.JudicialAuthenticationEntryPoint;
 import pe.gob.pj.ayacucho.judicial.security.JwtAuthenticationFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,9 +19,16 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class WebSecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JudicialAuthenticationEntryPoint authenticationEntryPoint;
+    private final JudicialAccessDeniedHandler accessDeniedHandler;
 
-    public WebSecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public WebSecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            JudicialAuthenticationEntryPoint authenticationEntryPoint,
+            JudicialAccessDeniedHandler accessDeniedHandler) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.authenticationEntryPoint = authenticationEntryPoint;
+        this.accessDeniedHandler = accessDeniedHandler;
     }
 
     @Bean
@@ -27,10 +36,14 @@ public class WebSecurityConfig {
         http
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint(authenticationEntryPoint)
+                .accessDeniedHandler(accessDeniedHandler)
+            )
             .authorizeHttpRequests(auth -> auth
                 // Actuator y sondas de salud
                 .requestMatchers("/actuator/health", "/actuator/info", "/actuator/prometheus").permitAll()
-                // Toda consulta procesal y de depósitos requiere autenticación JWT válida con rol o permiso específico
+                // Toda consulta procesal y de depósitos requiere autenticación JWT válida con permiso granular específico
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

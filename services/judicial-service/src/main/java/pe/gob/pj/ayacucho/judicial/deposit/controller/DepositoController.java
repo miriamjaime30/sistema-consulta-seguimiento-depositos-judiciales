@@ -31,7 +31,7 @@ public class DepositoController {
      * POST /api/v1/depositos — Registrar nuevo depósito (CU-04).
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<DepositoResponse> registrar(
             @Valid @RequestBody RegistrarDepositoRequest request,
             Authentication auth, HttpServletRequest httpReq) {
@@ -44,7 +44,7 @@ public class DepositoController {
      * GET /api/v1/depositos/{id} — Consultar depósito.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<DepositoResponse> buscarPorId(@PathVariable Long id) {
         return ResponseEntity.ok(depositoService.buscarPorId(id));
     }
@@ -53,7 +53,7 @@ public class DepositoController {
      * GET /api/v1/depositos/{id}/version-vigente — Versión actualmente vigente (CU-05).
      */
     @GetMapping("/{id}/version-vigente")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<DepositoVersionResponse> versionVigente(@PathVariable Long id) {
         return ResponseEntity.ok(depositoService.consultarVersionVigente(id));
     }
@@ -62,7 +62,7 @@ public class DepositoController {
      * GET /api/v1/depositos/{id}/versiones — Todas las versiones históricas (CU-05).
      */
     @GetMapping("/{id}/versiones")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR', 'PERSONAL_VALIDADOR')")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<List<DepositoVersionResponse>> todasVersiones(@PathVariable Long id) {
         return ResponseEntity.ok(depositoService.consultarTodasVersiones(id));
     }
@@ -71,7 +71,7 @@ public class DepositoController {
      * POST /api/v1/depositos/{id}/versiones — Crear nueva versión (CU-05).
      */
     @PostMapping("/{id}/versiones")
-    @PreAuthorize("hasAnyRole('PERSONAL_JUDICIAL', 'ADMINISTRADOR')")
+    @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<DepositoVersionResponse> nuevaVersion(
             @PathVariable Long id,
             @Valid @RequestBody NuevaVersionDepositoRequest request,

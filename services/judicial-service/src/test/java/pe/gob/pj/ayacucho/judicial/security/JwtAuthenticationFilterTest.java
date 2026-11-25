@@ -113,4 +113,16 @@ class JwtAuthenticationFilterTest {
         verify(tokenValidator, never()).parseAndValidateClaims(anyString());
         verify(filterChain).doFilter(request, response);
     }
+
+    @Test
+    @DisplayName("Debe ignorar cabecera Bearer vacía sin invocar al validador")
+    void debeIgnorarBearerVacio() throws Exception {
+        when(request.getHeader("Authorization")).thenReturn("Bearer   ");
+
+        filter.doFilter(request, response, filterChain);
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        verify(tokenValidator, never()).parseAndValidateClaims(anyString());
+        verify(filterChain).doFilter(request, response);
+    }
 }
