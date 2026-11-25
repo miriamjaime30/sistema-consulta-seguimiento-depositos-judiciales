@@ -12,11 +12,14 @@ export interface UserSummary {
   roles: string[]
 }
 
-export interface AuthTokenResponse {
+export interface TokenResponse {
   accessToken: string
   refreshToken: string
   tokenType: string
   expiresIn: number
+}
+
+export interface AuthTokenResponse extends TokenResponse {
   user?: UserSummary
 }
 

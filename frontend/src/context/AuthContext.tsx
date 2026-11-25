@@ -30,18 +30,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return currentUser
   }, [])
 
-  // Restaurar usuario al iniciar y suscribirse a respuestas 401 del API Gateway
+  // Restaurar usuario al iniciar y suscribirse a respuestas 401 / refresh del API Gateway
   useEffect(() => {
     syncSessionFromStorage()
     setLoading(false)
 
-    const unsubscribe = apiClient.onUnauthorized(() => {
+    const unsubscribeUnauthorized = apiClient.onUnauthorized(() => {
       authService.clearLocalSession()
       setUser(null)
       setSessionExpiredNotice(true)
     })
 
-    return unsubscribe
+    const unsubscribeRefreshed = apiClient.onTokenRefreshed(() => {
+      setSessionExpiredNotice(false)
+      syncSessionFromStorage()
+    })
+
+    return () => {
+      unsubscribeUnauthorized()
+      unsubscribeRefreshed()
+    }
   }, [syncSessionFromStorage])
 
   // Vigilar expiración temporal automática del token (exp) y reactivación de pestaña

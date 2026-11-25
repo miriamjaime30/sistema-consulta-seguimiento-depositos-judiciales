@@ -1,8 +1,9 @@
-import { AuthTokenResponse, LoginRequest, UserPrincipal } from '../types/auth.types'
+import { AuthTokenResponse, LoginRequest, TokenResponse, UserPrincipal } from '../types/auth.types'
 import {
   apiClient,
   AUTH_TOKEN_STORAGE_KEY,
   REFRESH_TOKEN_STORAGE_KEY,
+  decodeJwtPayload,
 } from './api.client'
 
 /**
@@ -21,6 +22,21 @@ import {
 export class AuthService {
   async login(credentials: LoginRequest): Promise<AuthTokenResponse> {
     const response = await apiClient.post<AuthTokenResponse>('/auth/login', credentials)
+    if (response?.accessToken) {
+      sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.accessToken)
+      if (response.refreshToken) {
+        sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, response.refreshToken)
+      }
+    }
+    return response
+  }
+
+  async refreshSession(): Promise<TokenResponse> {
+    const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
+    if (!refreshToken) {
+      throw new Error('No hay token de refresco disponible.')
+    }
+    const response = await apiClient.post<TokenResponse>('/auth/refresh', { refreshToken })
     if (response?.accessToken) {
       sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, response.accessToken)
       if (response.refreshToken) {
@@ -92,37 +108,24 @@ export class AuthService {
   }
 
   decodeToken(token: string): UserPrincipal | null {
-    try {
-      const parts = token.split('.')
-      if (parts.length !== 3) {
-        return null
-      }
-      // Decodificación base64url compatible con UTF-8 (solo lectura visual; sin verificación de firma)
-      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-      const jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split('')
-          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-          .join('')
-      )
-      const claims = JSON.parse(jsonPayload) as Record<string, unknown>
-      const sub = typeof claims.sub === 'string' ? claims.sub : ''
-      if (!sub) {
-        return null
-      }
-
-      return {
-        id: sub,
-        username: typeof claims.username === 'string' && claims.username ? claims.username : sub,
-        correo: typeof claims.correo === 'string' ? claims.correo : '',
-        roles: Array.isArray(claims.roles) ? claims.roles.filter((r): r is string => typeof r === 'string') : [],
-        authorities: Array.isArray(claims.authorities)
-          ? claims.authorities.filter((a): a is string => typeof a === 'string')
-          : [],
-        exp: typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp : undefined,
-      }
-    } catch {
+    const claims = decodeJwtPayload(token)
+    if (!claims) {
       return null
+    }
+    const sub = typeof claims.sub === 'string' ? claims.sub : ''
+    if (!sub) {
+      return null
+    }
+
+    return {
+      id: sub,
+      username: typeof claims.username === 'string' && claims.username ? claims.username : sub,
+      correo: typeof claims.correo === 'string' ? claims.correo : '',
+      roles: Array.isArray(claims.roles) ? claims.roles.filter((r): r is string => typeof r === 'string') : [],
+      authorities: Array.isArray(claims.authorities)
+        ? claims.authorities.filter((a): a is string => typeof a === 'string')
+        : [],
+      exp: typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp : undefined,
     }
   }
 
