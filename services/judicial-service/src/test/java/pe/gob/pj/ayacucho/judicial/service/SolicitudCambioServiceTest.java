@@ -2,6 +2,8 @@ package pe.gob.pj.ayacucho.judicial.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
 import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
@@ -15,6 +17,7 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpediente
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudActuacionResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
@@ -209,15 +212,25 @@ class SolicitudCambioServiceTest {
     }
 
     @Test
-    @DisplayName("listarPendientes debe retornar solo solicitudes en estado PENDIENTE")
+    @DisplayName("listarPendientes debe retornar página de solicitudes en estado PENDIENTE autorizadas")
     void listarPendientes_retornaLista() {
-        when(solicitudRepository.findByEstadoSolicitud(EstadoSolicitud.PENDIENTE))
-            .thenReturn(List.of(solicitudPendiente));
+        var pageable = PageRequest.of(0, 20, org.springframework.data.domain.Sort.by(
+            org.springframework.data.domain.Sort.Order.asc("fechaRegistro"),
+            org.springframework.data.domain.Sort.Order.asc("idSolicitudCambio")));
+        when(solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(
+            eq(EstadoSolicitud.PENDIENTE), anyCollection(), eq(pageable)))
+            .thenReturn(new PageImpl<>(List.of(solicitudPendiente), pageable, 1));
 
-        List<SolicitudCambioResponse> lista = solicitudService.listarPendientes();
+        PageResponse<SolicitudCambioResponse> pagina = solicitudService.listarPendientes(
+            Set.of(SolicitudCambioService.AUTHORITY_DEPOSITO_VALIDAR), 0, 20, null);
 
-        assertThat(lista).hasSize(1);
-        assertThat(lista.get(0).idSolicitudCambio()).isEqualTo(1L);
+        assertThat(pagina.content()).hasSize(1);
+        assertThat(pagina.content().get(0).idSolicitudCambio()).isEqualTo(1L);
+        assertThat(pagina.totalElements()).isEqualTo(1L);
+        assertThat(pagina.page()).isZero();
+        assertThat(pagina.size()).isEqualTo(20);
+        assertThat(pagina.first()).isTrue();
+        assertThat(pagina.last()).isTrue();
     }
 
     @Test

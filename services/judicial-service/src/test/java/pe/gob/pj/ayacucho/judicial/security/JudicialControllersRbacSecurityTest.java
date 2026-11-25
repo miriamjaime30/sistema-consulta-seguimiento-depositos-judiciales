@@ -19,8 +19,11 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.dto.RegistrarBeneficiarioRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.BeneficiarioService;
 import pe.gob.pj.ayacucho.judicial.change_request.controller.SolicitudCambioController;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import pe.gob.pj.ayacucho.judicial.config.WebSecurityConfig;
 import pe.gob.pj.ayacucho.judicial.deposit.controller.DepositoController;
@@ -40,6 +43,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -724,9 +730,18 @@ class JudicialControllersRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("PERSONAL_VALIDADOR lista pendientes, consulta y ejecuta aprobar/observar/rechazar; recibe 403 al registrar solicitud")
+        @DisplayName("PERSONAL_VALIDADOR lista pendientes paginados, consulta y ejecuta aprobar/observar/rechazar; recibe 403 al registrar solicitud")
         void personalValidadorMatrix() throws Exception {
             stubPersonalValidador();
+
+            SolicitudCambioResponse sample = new SolicitudCambioResponse(
+                    1L, null, 20L, 5L,
+                    UUID.randomUUID(), null, TipoCambio.REVOCACION_ASOCIACION,
+                    "{\"motivo\":\"Cese\"}", EstadoSolicitud.PENDIENTE,
+                    Instant.parse("2026-11-25T10:00:00Z"), null, null
+            );
+            when(solicitudCambioService.listarPendientes(any(), anyInt(), anyInt(), any()))
+                    .thenReturn(new PageResponse<>(List.of(sample), 0, 20, 1L, 1, true, true));
 
             mockMvc.perform(post("/api/v1/solicitudes-cambio")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
@@ -736,7 +751,26 @@ class JudicialControllersRbacSecurityTest {
 
             mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content").isArray())
+                    .andExpect(jsonPath("$.content[0].idSolicitudCambio").value(1))
+                    .andExpect(jsonPath("$.page").value(0))
+                    .andExpect(jsonPath("$.size").value(20))
+                    .andExpect(jsonPath("$.totalElements").value(1))
+                    .andExpect(jsonPath("$.totalPages").value(1))
+                    .andExpect(jsonPath("$.first").value(true))
+                    .andExpect(jsonPath("$.last").value(true));
+
+            verify(solicitudCambioService).listarPendientes(any(), eq(0), eq(20), isNull());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
+                            .param("page", "1")
+                            .param("size", "10")
+                            .param("tipoCambio", "REVOCACION_ASOCIACION")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
                     .andExpect(status().isOk());
+
+            verify(solicitudCambioService).listarPendientes(any(), eq(1), eq(10), eq(TipoCambio.REVOCACION_ASOCIACION));
 
             mockMvc.perform(get("/api/v1/solicitudes-cambio/1")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
@@ -781,6 +815,16 @@ class JudicialControllersRbacSecurityTest {
             when(solicitudCambioService.aprobar(any(), any(), any(), any()))
                     .thenThrow(new org.springframework.security.access.AccessDeniedException("Solo ASOCIACION_REVOCAR_VALIDAR"));
             mockMvc.perform(post("/api/v1/solicitudes-cambio/80/aprobar")
+                            .header("Authorization", "Bearer token.solo.deposito.val"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(403));
+
+            // Quien solo tiene DEPOSITO_VALIDAR recibe 403 si intenta filtrar pendientes por REVOCACION_ASOCIACION
+            when(solicitudCambioService.listarPendientes(any(), anyInt(), anyInt(), eq(TipoCambio.REVOCACION_ASOCIACION)))
+                    .thenThrow(new org.springframework.security.access.AccessDeniedException("No tiene permiso para filtrar por tipoCambio=REVOCACION_ASOCIACION"));
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes")
+                            .param("tipoCambio", "REVOCACION_ASOCIACION")
                             .header("Authorization", "Bearer token.solo.deposito.val"))
                     .andExpect(status().isForbidden())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
