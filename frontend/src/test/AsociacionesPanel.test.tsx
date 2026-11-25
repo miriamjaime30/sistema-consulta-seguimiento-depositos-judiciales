@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AsociacionesPanel } from '../components/judicial/AsociacionesPanel'
-import { AUTH_TOKEN_STORAGE_KEY } from '../services/auth.service'
+import { AUTH_TOKEN_STORAGE_KEY } from '../services/api.client'
 import type { AsociacionBeneficiario, SolicitudCambio } from '../types/expediente.types'
 
 function makeJwt(payload: Record<string, unknown>): string {
