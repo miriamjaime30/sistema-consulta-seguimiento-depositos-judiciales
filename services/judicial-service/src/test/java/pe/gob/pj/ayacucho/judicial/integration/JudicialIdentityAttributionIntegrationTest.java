@@ -99,7 +99,7 @@ class JudicialIdentityAttributionIntegrationTest {
                 .setControllerAdvice(exceptionHandler).build();
         mockMvcBeneficiario = MockMvcBuilders.standaloneSetup(new BeneficiarioController(beneficiarioService))
                 .setControllerAdvice(exceptionHandler).build();
-        mockMvcAsociacion = MockMvcBuilders.standaloneSetup(new AsociacionController(asociacionService))
+        mockMvcAsociacion = MockMvcBuilders.standaloneSetup(new AsociacionController(asociacionService, solicitudService))
                 .setControllerAdvice(exceptionHandler).build();
         mockMvcSolicitud = MockMvcBuilders.standaloneSetup(new SolicitudCambioController(solicitudService))
                 .setControllerAdvice(exceptionHandler).build();
@@ -111,7 +111,11 @@ class JudicialIdentityAttributionIntegrationTest {
                 List.of(
                         new SimpleGrantedAuthority("ROLE_PERSONAL_JUDICIAL"),
                         new SimpleGrantedAuthority("ROLE_PERSONAL_VALIDADOR"),
-                        new SimpleGrantedAuthority("ROLE_ADMINISTRADOR")
+                        new SimpleGrantedAuthority("ROLE_ADMINISTRADOR"),
+                        new SimpleGrantedAuthority("DEPOSITO_REGISTRAR"),
+                        new SimpleGrantedAuthority("DEPOSITO_VALIDAR"),
+                        new SimpleGrantedAuthority("ASOCIACION_REVOCAR_SOLICITAR"),
+                        new SimpleGrantedAuthority("ASOCIACION_REVOCAR_VALIDAR")
                 )
         );
     }
@@ -255,16 +259,20 @@ class JudicialIdentityAttributionIntegrationTest {
     class AsociacionControllerIdentityTests {
 
         @Test
-        @DisplayName("Operaciones de asociar, desvincular y revocar reciben el UUID del usuario")
+        @DisplayName("Operaciones de asociar, desvincular y solicitar revocación cuatro ojos reciben UUID del usuario")
         void operacionesAsociacion_atribuyenUuid() throws Exception {
             CrearAsociacionRequest req = new CrearAsociacionRequest(20L, 10L, "DEMANDANTE", Instant.now(), null, "Vinculación inicial");
             AsociacionResponse resp = new AsociacionResponse(
                     1L, 20L, 10L, "DEMANDANTE", Instant.now(), null, EstadoAsociacion.ACTIVO, true, null, Instant.now()
             );
+            SolicitudCambioResponse revocacionResp = new SolicitudCambioResponse(
+                    55L, null, 10L, 1L, userUuid, null, TipoCambio.REVOCACION_ASOCIACION,
+                    "{\"motivo\":\"Revocación judicial\"}", EstadoSolicitud.PENDIENTE, Instant.now(), null, null
+            );
 
             when(asociacionService.crear(any(), eq(userUuid), any())).thenReturn(resp);
             when(asociacionService.desvincular(eq(1L), any(), eq(userUuid), any())).thenReturn(resp);
-            when(asociacionService.revocar(eq(1L), any(), eq(userUuid), any())).thenReturn(resp);
+            when(solicitudService.solicitarRevocacionAsociacion(eq(1L), any(), eq(userUuid), any())).thenReturn(revocacionResp);
 
             // Crear
             mockMvcAsociacion.perform(post("/api/v1/asociaciones")
@@ -280,16 +288,24 @@ class JudicialIdentityAttributionIntegrationTest {
                             .principal(authenticatedToken))
                     .andExpect(status().isOk());
 
-            // Revocar
-            mockMvcAsociacion.perform(post("/api/v1/asociaciones/1/revocar")
+            // Solicitar revocación cuatro ojos
+            mockMvcAsociacion.perform(post("/api/v1/asociaciones/1/solicitudes-revocacion")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Revocación judicial")))
                             .principal(authenticatedToken))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.estadoSolicitud").value("PENDIENTE"));
+
+            // Endpoint directo retirado -> 410 Gone sin mutar servicio
+            mockMvcAsociacion.perform(post("/api/v1/asociaciones/1/revocar")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Bypass directo")))
+                            .principal(authenticatedToken))
+                    .andExpect(status().isGone());
 
             verify(asociacionService).crear(any(), eq(userUuid), any());
             verify(asociacionService).desvincular(eq(1L), eq("Cierre de proceso"), eq(userUuid), any());
-            verify(asociacionService).revocar(eq(1L), eq("Revocación judicial"), eq(userUuid), any());
+            verify(solicitudService).solicitarRevocacionAsociacion(eq(1L), any(), eq(userUuid), any());
         }
     }
 
@@ -308,10 +324,10 @@ class JudicialIdentityAttributionIntegrationTest {
                     "{\"monto\": 1500}", EstadoSolicitud.PENDIENTE, Instant.now(), null, null
             );
 
-            when(solicitudService.registrar(any(), eq(userUuid), any())).thenReturn(resp);
-            when(solicitudService.aprobar(eq(1L), eq(userUuid), any())).thenReturn(resp);
-            when(solicitudService.observar(eq(1L), any(), eq(userUuid), any())).thenReturn(resp);
-            when(solicitudService.rechazar(eq(1L), any(), eq(userUuid), any())).thenReturn(resp);
+            when(solicitudService.registrar(any(), eq(userUuid), any(), anySet())).thenReturn(resp);
+            when(solicitudService.aprobar(eq(1L), eq(userUuid), any(), anySet())).thenReturn(resp);
+            when(solicitudService.observar(eq(1L), any(), eq(userUuid), any(), anySet())).thenReturn(resp);
+            when(solicitudService.rechazar(eq(1L), any(), eq(userUuid), any(), anySet())).thenReturn(resp);
 
             // Registrar
             mockMvcSolicitud.perform(post("/api/v1/solicitudes-cambio")
@@ -339,10 +355,10 @@ class JudicialIdentityAttributionIntegrationTest {
                             .principal(authenticatedToken))
                     .andExpect(status().isOk());
 
-            verify(solicitudService).registrar(any(), eq(userUuid), any());
-            verify(solicitudService).aprobar(eq(1L), eq(userUuid), any());
-            verify(solicitudService).observar(eq(1L), eq("Falta comprobante"), eq(userUuid), any());
-            verify(solicitudService).rechazar(eq(1L), eq("Monto no procede"), eq(userUuid), any());
+            verify(solicitudService).registrar(any(), eq(userUuid), any(), anySet());
+            verify(solicitudService).aprobar(eq(1L), eq(userUuid), any(), anySet());
+            verify(solicitudService).observar(eq(1L), eq("Falta comprobante"), eq(userUuid), any(), anySet());
+            verify(solicitudService).rechazar(eq(1L), eq("Monto no procede"), eq(userUuid), any(), anySet());
         }
     }
 

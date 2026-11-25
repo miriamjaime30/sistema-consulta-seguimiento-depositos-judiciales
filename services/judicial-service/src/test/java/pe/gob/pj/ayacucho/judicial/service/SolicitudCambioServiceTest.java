@@ -1,6 +1,14 @@
 package pe.gob.pj.ayacucho.judicial.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.security.access.AccessDeniedException;
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
@@ -12,19 +20,26 @@ import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
+import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AutoaprobacionException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudDuplicadaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
@@ -45,20 +60,27 @@ class SolicitudCambioServiceTest {
     private ExpedienteRepository expedienteRepository;
 
     @Mock
+    private BeneficiarioExpedienteRepository asociacionRepository;
+
+    @Mock
     private AuditoriaJudicialService auditoria;
 
     @Mock
     private OutboxService outboxService;
 
-    @InjectMocks
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private SolicitudCambioService solicitudService;
 
     private UUID usuarioRegistrador;
     private UUID usuarioValidador;
     private SolicitudCambio solicitudPendiente;
+    private BeneficiarioExpediente asociacionActiva;
 
     @BeforeEach
     void setUp() {
+        solicitudService = new SolicitudCambioService(
+            solicitudRepository, depositoRepository, expedienteRepository,
+            asociacionRepository, auditoria, outboxService, objectMapper);
         usuarioRegistrador = UUID.randomUUID();
         usuarioValidador = UUID.randomUUID();
         solicitudPendiente = SolicitudCambio.builder()
@@ -67,6 +89,16 @@ class SolicitudCambioServiceTest {
             .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
             .datosPropuestos("{\"monto\":2000.00}")
             .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        asociacionActiva = BeneficiarioExpediente.builder()
+            .idRelacion(50L)
+            .beneficiario(Beneficiario.builder().idBeneficiario(10L).dni("87654321").nombres("Ana").apellidos("Rojas").build())
+            .expediente(Expediente.builder().idExpediente(20L).numeroExpediente("00100-2024-0-AYAC-JR-FA-01").anio(2024).build())
+            .relacionExpediente("DEMANDANTE")
+            .estadoAsociacion(EstadoAsociacion.ACTIVO)
+            .autorizado(true)
+            .fechaInicio(Instant.now().minusSeconds(3600))
+            .idUsuarioRegistra(usuarioRegistrador)
             .build();
     }
 
@@ -93,7 +125,7 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Aprobar por validador diferente al registrador debe aprobar exitosamente (cuatro ojos)")
     void aprobar_validadorDiferente_apruebaExitosamente() {
-        when(solicitudRepository.findById(1L)).thenReturn(Optional.of(solicitudPendiente));
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
         when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SolicitudCambioResponse resp = solicitudService.aprobar(1L, usuarioValidador, "127.0.0.1");
@@ -109,7 +141,7 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Aprobar por el MISMO usuario registrador debe lanzar AutoaprobacionException (cuatro ojos)")
     void aprobar_mismoUsuario_lanzaAutoaprobacionException() {
-        when(solicitudRepository.findById(1L)).thenReturn(Optional.of(solicitudPendiente));
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
 
         assertThatThrownBy(() -> solicitudService.aprobar(1L, usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(AutoaprobacionException.class)
@@ -122,7 +154,7 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Observar solicitud con motivo válido debe transicionar a OBSERVADA")
     void observar_motivoValido_cambiaAObservada() {
-        when(solicitudRepository.findById(1L)).thenReturn(Optional.of(solicitudPendiente));
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
         when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SolicitudCambioResponse resp = solicitudService.observar(1L, "Falta firma digital en proveído", usuarioValidador, "127.0.0.1");
@@ -147,7 +179,7 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Rechazar solicitud con motivo válido debe transicionar a RECHAZADA")
     void rechazar_motivoValido_cambiaARechazada() {
-        when(solicitudRepository.findById(1L)).thenReturn(Optional.of(solicitudPendiente));
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
         when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SolicitudCambioResponse resp = solicitudService.rechazar(1L, "Depósito no corresponde a este juzgado", usuarioValidador, "127.0.0.1");
@@ -188,5 +220,174 @@ class SolicitudCambioServiceTest {
 
         assertThatThrownBy(() -> solicitudService.buscarPorId(999L))
             .isInstanceOf(SolicitudNotFoundException.class);
+    }
+
+    // ── Casos de revocación de asociaciones en flujo cuatro ojos ─────────────
+
+    @Test
+    @DisplayName("Crear solicitud de revocación deja asociación ACTIVA y guarda solicitud PENDIENTE")
+    void solicitarRevocacion_valida_creaSolicitudSinRevocarAsociacion() throws Exception {
+        String motivoConEspeciales = "Resolución \"N° 12\\2026\"\nCese de patrocinio";
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(solicitudRepository.existsByBeneficiarioExpediente_IdRelacionAndTipoCambioAndEstadoSolicitudIn(
+            eq(50L), eq(TipoCambio.REVOCACION_ASOCIACION), anyList())).thenReturn(false);
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> {
+            SolicitudCambio s = inv.getArgument(0);
+            s.setIdSolicitudCambio(77L);
+            return s;
+        });
+
+        SolicitudCambioResponse resp = solicitudService.solicitarRevocacionAsociacion(
+            50L, new SolicitarRevocacionAsociacionRequest(motivoConEspeciales, "b".repeat(64)),
+            usuarioRegistrador, "10.0.0.5");
+
+        assertThat(resp.idSolicitudCambio()).isEqualTo(77L);
+        assertThat(resp.idRelacion()).isEqualTo(50L);
+        assertThat(resp.tipoCambio()).isEqualTo(TipoCambio.REVOCACION_ASOCIACION);
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(asociacionActiva.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.ACTIVO);
+        assertThat(asociacionActiva.isAutorizado()).isTrue();
+        JsonNode propuesta = objectMapper.readTree(resp.datosPropuestos());
+        assertThat(propuesta.get("motivo").asText()).isEqualTo(motivoConEspeciales);
+    }
+
+    @Test
+    @DisplayName("Solicitar revocación rechaza asociación inexistente (404), ya revocada (422) o duplicada (409)")
+    void solicitarRevocacion_rechazaInexistenteNoActivaODuplicada() {
+        when(asociacionRepository.findByIdWithLock(404L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> solicitudService.solicitarRevocacionAsociacion(
+            404L, new SolicitarRevocacionAsociacionRequest("Motivo"), usuarioRegistrador, "127.0.0.1"))
+            .isInstanceOf(AsociacionNotFoundException.class);
+
+        asociacionActiva.setEstadoAsociacion(EstadoAsociacion.REVOCADO);
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        assertThatThrownBy(() -> solicitudService.solicitarRevocacionAsociacion(
+            50L, new SolicitarRevocacionAsociacionRequest("Motivo"), usuarioRegistrador, "127.0.0.1"))
+            .isInstanceOf(AsociacionNoActivaException.class);
+
+        asociacionActiva.setEstadoAsociacion(EstadoAsociacion.ACTIVO);
+        when(solicitudRepository.existsByBeneficiarioExpediente_IdRelacionAndTipoCambioAndEstadoSolicitudIn(
+            eq(50L), eq(TipoCambio.REVOCACION_ASOCIACION), anyList())).thenReturn(true);
+        assertThatThrownBy(() -> solicitudService.solicitarRevocacionAsociacion(
+            50L, new SolicitarRevocacionAsociacionRequest("Motivo"), usuarioRegistrador, "127.0.0.1"))
+            .isInstanceOf(SolicitudDuplicadaException.class);
+        verify(solicitudRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Aprobar revocación bloquea en orden solicitud->asociación y revoca atómicamente con trazabilidad")
+    void aprobarRevocacion_validadorDistinto_bloqueaEnOrdenYRevocaAtomicamente() {
+        SolicitudCambio solicitudRevocacion = SolicitudCambio.builder()
+            .idSolicitudCambio(80L)
+            .beneficiarioExpediente(asociacionActiva)
+            .expediente(asociacionActiva.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Mandato revocado por resolución\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(80L)).thenReturn(Optional.of(solicitudRevocacion));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(asociacionRepository.save(any(BeneficiarioExpediente.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse resp = solicitudService.aprobar(
+            80L, usuarioValidador, "10.0.0.8", Set.of("ASOCIACION_REVOCAR_VALIDAR"));
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(resp.idUsuarioValida()).isEqualTo(usuarioValidador);
+        assertThat(asociacionActiva.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.REVOCADO);
+        assertThat(asociacionActiva.isAutorizado()).isFalse();
+        assertThat(asociacionActiva.getIdUsuarioRevoca()).isEqualTo(usuarioValidador);
+        assertThat(asociacionActiva.getIdSolicitudRevocacion()).isEqualTo(80L);
+
+        InOrder ordenBloqueos = inOrder(solicitudRepository, asociacionRepository);
+        ordenBloqueos.verify(solicitudRepository).findByIdWithLock(80L);
+        ordenBloqueos.verify(asociacionRepository).findByIdWithLock(50L);
+
+        verify(auditoria).registrar(eq(usuarioValidador), eq("ASOCIACION_REVOCADA"), eq("beneficiario_expediente"), eq("50"), anyString(), eq("10.0.0.8"));
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("80"), anyString(), eq("10.0.0.8"));
+        verify(outboxService).registrarEvento(eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("80"), anyString());
+    }
+
+    @Test
+    @DisplayName("Doble aprobación: mismo validador es idempotente sin repetir efectos y otro validador falla")
+    void aprobar_dobleAprobacion_idempotenteSinRepetirEfectosYOtroValidadorRechazado() {
+        SolicitudCambio yaAprobada = SolicitudCambio.builder()
+            .idSolicitudCambio(81L)
+            .beneficiarioExpediente(asociacionActiva)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .idUsuarioValida(usuarioValidador)
+            .fechaValidacion(Instant.now().minusSeconds(60))
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Revocación aprobada\"}")
+            .estadoSolicitud(EstadoSolicitud.APROBADA)
+            .build();
+        when(solicitudRepository.findByIdWithLock(81L)).thenReturn(Optional.of(yaAprobada));
+
+        // 1. Reintento idempotente del mismo validador: sin mutaciones ni eventos duplicados
+        SolicitudCambioResponse retryResp = solicitudService.aprobar(81L, usuarioValidador, "127.0.0.1");
+        assertThat(retryResp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(retryResp.idUsuarioValida()).isEqualTo(usuarioValidador);
+        verify(solicitudRepository, never()).save(any());
+        verify(asociacionRepository, never()).save(any());
+        verify(auditoria, never()).registrar(any(), any(), any(), any(), any(), any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+
+        // 2. Segundo validador distinto intentando re-aprobar solicitud ya aprobada
+        UUID otroValidador = UUID.randomUUID();
+        assertThatThrownBy(() -> solicitudService.aprobar(81L, otroValidador, "127.0.0.1"))
+            .isInstanceOf(EstadoInvalidoException.class);
+        verify(asociacionRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("No aprueba REVOCACION_ASOCIACION si asociación dejó de estar ACTIVA ni si validador solo tiene DEPOSITO_VALIDAR")
+    void aprobarRevocacion_asociacionInactivaOSinAuthorityDedica_rechazaSinGuardar() {
+        SolicitudCambio solicitudRevocacion = SolicitudCambio.builder()
+            .idSolicitudCambio(82L)
+            .beneficiarioExpediente(asociacionActiva)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Revocación\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(82L)).thenReturn(Optional.of(solicitudRevocacion));
+
+        // Authority DEPOSITO_VALIDAR no habilita REVOCACION_ASOCIACION
+        assertThatThrownBy(() -> solicitudService.aprobar(
+            82L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AccessDeniedException.class);
+
+        // Asociación ya inactiva impide aprobar y preserva solicitud PENDIENTE
+        asociacionActiva.setEstadoAsociacion(EstadoAsociacion.INACTIVO);
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        assertThatThrownBy(() -> solicitudService.aprobar(
+            82L, usuarioValidador, "127.0.0.1", Set.of("ASOCIACION_REVOCAR_VALIDAR")))
+            .isInstanceOf(AsociacionNoActivaException.class);
+
+        assertThat(solicitudRevocacion.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        verify(solicitudRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Rechazar y observar escapan caracteres especiales JSONB y rechazar solicitud RECHAZADA lanza error terminal")
+    void observarYRechazar_escapanCaracteresEspecialesYValidanEstadoTerminal() throws Exception {
+        String motivoConEspeciales = "Observado \"doc \\ anexo\"\nlínea 2";
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        solicitudService.observar(1L, motivoConEspeciales, usuarioValidador, "127.0.0.1");
+        ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_OBSERVADA"), eq("solicitud_cambio"), eq("1"), jsonCaptor.capture(), anyString());
+        JsonNode obsJson = objectMapper.readTree(jsonCaptor.getValue());
+        assertThat(obsJson.get("motivo").asText()).isEqualTo(motivoConEspeciales);
+
+        // Una vez RECHAZADA, no se puede aprobar ni observar
+        solicitudPendiente.setEstadoSolicitud(EstadoSolicitud.RECHAZADA);
+        assertThatThrownBy(() -> solicitudService.aprobar(1L, usuarioValidador, "127.0.0.1"))
+            .isInstanceOf(IllegalStateException.class);
     }
 }

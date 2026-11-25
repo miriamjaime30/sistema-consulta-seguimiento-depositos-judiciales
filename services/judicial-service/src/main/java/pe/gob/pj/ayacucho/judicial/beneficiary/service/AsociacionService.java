@@ -1,5 +1,8 @@
 package pe.gob.pj.ayacucho.judicial.beneficiary.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
@@ -10,39 +13,55 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionDuplicadaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.ExpedienteNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
  * CU-03: Vinculación temporal de beneficiarios con expedientes.
- * Controla asociación, desvinculación y revocación.
- * El índice único parcial 'uq_beneficiario_expediente_activo' en PostgreSQL
- * garantiza que no haya dos asociaciones ACTIVAS simultáneas.
+ * Controla asociación, desvinculación ordinaria (INACTIVO) y consultas de historial.
+ * La revocación extraordinaria (REVOCADO) se canaliza exclusivamente vía flujo cuatro ojos
+ * en SolicitudCambioService (TASK-RBAC-04).
  */
 @Service
 @Transactional(readOnly = true)
 public class AsociacionService {
 
+    private static final int MAX_MOTIVO_LENGTH = 500;
+
     private final BeneficiarioExpedienteRepository asociacionRepository;
     private final BeneficiarioRepository beneficiarioRepository;
     private final ExpedienteRepository expedienteRepository;
     private final AuditoriaJudicialService auditoria;
+    private final ObjectMapper objectMapper;
 
     public AsociacionService(BeneficiarioExpedienteRepository asociacionRepository,
                              BeneficiarioRepository beneficiarioRepository,
                              ExpedienteRepository expedienteRepository,
                              AuditoriaJudicialService auditoria) {
+        this(asociacionRepository, beneficiarioRepository, expedienteRepository, auditoria, new ObjectMapper());
+    }
+
+    @Autowired
+    public AsociacionService(BeneficiarioExpedienteRepository asociacionRepository,
+                             BeneficiarioRepository beneficiarioRepository,
+                             ExpedienteRepository expedienteRepository,
+                             AuditoriaJudicialService auditoria,
+                             ObjectMapper objectMapper) {
         this.asociacionRepository = asociacionRepository;
         this.beneficiarioRepository = beneficiarioRepository;
         this.expedienteRepository = expedienteRepository;
         this.auditoria = auditoria;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
     /**
@@ -73,54 +92,56 @@ public class AsociacionService {
             .estadoAsociacion(EstadoAsociacion.ACTIVO)
             .autorizado(true)
             .observacion(req.observacion())
+            .idUsuarioRegistra(idUsuario)
             .build();
 
         BeneficiarioExpediente guardada = asociacionRepository.save(asociacion);
 
+        Map<String, Object> detalle = new LinkedHashMap<>();
+        detalle.put("idBeneficiario", req.idBeneficiario());
+        detalle.put("idExpediente", req.idExpediente());
+        if (idUsuario != null) {
+            detalle.put("idUsuarioRegistra", idUsuario.toString());
+        }
         auditoria.registrar(idUsuario, "ASOCIACION_CREADA", "beneficiario_expediente",
-            String.valueOf(guardada.getIdRelacion()),
-            "{\"idBeneficiario\":" + req.idBeneficiario() + ",\"idExpediente\":" + req.idExpediente() + "}",
-            direccionIp);
+            String.valueOf(guardada.getIdRelacion()), toJson(detalle), direccionIp);
 
         return AsociacionResponse.from(guardada);
     }
 
     /**
      * Finaliza la asociación (INACTIVO) por conclusión normal del proceso.
+     * Operación ordinaria distinta a revocar (REVOCADO vía cuatro ojos);
+     * utiliza bloqueo pesimista para serializarse con solicitudes/aprobaciones concurrentes.
      */
     @Transactional
     public AsociacionResponse desvincular(Long idRelacion, String motivo,
                                           UUID idUsuario, String direccionIp) {
-        BeneficiarioExpediente asociacion = buscarAsociacion(idRelacion);
+        String motivoLimpio = validarMotivo(motivo, "El motivo de desvinculación es obligatorio");
+        BeneficiarioExpediente asociacion = asociacionRepository.findByIdWithLock(idRelacion)
+            .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
         if (asociacion.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
             throw new AsociacionNoActivaException("La asociación id=" + idRelacion + " no está activa");
         }
-        asociacion.desvincular(motivo, Instant.now());
+        asociacion.desvincular(motivoLimpio, Instant.now());
         BeneficiarioExpediente guardada = asociacionRepository.save(asociacion);
 
+        Map<String, Object> detalle = new LinkedHashMap<>();
+        detalle.put("motivo", motivoLimpio);
+        detalle.put("estadoFinal", EstadoAsociacion.INACTIVO.name());
         auditoria.registrar(idUsuario, "ASOCIACION_DESVINCULADA", "beneficiario_expediente",
-            String.valueOf(idRelacion), "{\"motivo\":\"" + motivo + "\"}", direccionIp);
+            String.valueOf(idRelacion), toJson(detalle), direccionIp);
 
         return AsociacionResponse.from(guardada);
     }
 
     /**
-     * Revoca de forma inmediata la autorización (REVOCADO).
+     * Consulta una asociación por identificador único.
      */
-    @Transactional
-    public AsociacionResponse revocar(Long idRelacion, String motivo,
-                                      UUID idUsuario, String direccionIp) {
-        BeneficiarioExpediente asociacion = buscarAsociacion(idRelacion);
-        if (asociacion.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
-            throw new AsociacionNoActivaException("La asociación id=" + idRelacion + " no está activa");
-        }
-        asociacion.revocar(motivo, Instant.now());
-        BeneficiarioExpediente guardada = asociacionRepository.save(asociacion);
-
-        auditoria.registrar(idUsuario, "ASOCIACION_REVOCADA", "beneficiario_expediente",
-            String.valueOf(idRelacion), "{\"motivo\":\"" + motivo + "\"}", direccionIp);
-
-        return AsociacionResponse.from(guardada);
+    public AsociacionResponse buscarPorId(Long idRelacion) {
+        BeneficiarioExpediente asociacion = asociacionRepository.findById(idRelacion)
+            .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
+        return AsociacionResponse.from(asociacion);
     }
 
     /**
@@ -135,9 +156,36 @@ public class AsociacionService {
             .collect(Collectors.toList());
     }
 
-    private BeneficiarioExpediente buscarAsociacion(Long idRelacion) {
-        return asociacionRepository.findById(idRelacion)
-            .orElseThrow(() -> new pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException(
-                "Asociación no encontrada con id=" + idRelacion));
+    /**
+     * Lista asociaciones vinculadas a un expediente judicial ordenadas cronológicamente.
+     */
+    public List<AsociacionResponse> listarPorExpediente(Long idExpediente) {
+        if (!expedienteRepository.existsById(idExpediente)) {
+            throw new ExpedienteNotFoundException(idExpediente);
+        }
+        return asociacionRepository.findByExpediente_IdExpedienteOrderByFechaInicioDesc(idExpediente)
+            .stream()
+            .map(AsociacionResponse::from)
+            .collect(Collectors.toList());
+    }
+
+    private String validarMotivo(String motivo, String mensajeVacio) {
+        if (motivo == null || motivo.isBlank()) {
+            throw new IllegalArgumentException(mensajeVacio);
+        }
+        String limpio = motivo.trim();
+        if (limpio.length() > MAX_MOTIVO_LENGTH) {
+            throw new IllegalArgumentException(
+                "El motivo no puede exceder los " + MAX_MOTIVO_LENGTH + " caracteres");
+        }
+        return limpio;
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("No se pudo serializar el detalle de auditoría JSON", ex);
+        }
     }
 }

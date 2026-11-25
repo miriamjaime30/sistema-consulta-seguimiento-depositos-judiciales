@@ -2,31 +2,47 @@ package pe.gob.pj.ayacucho.judicial.beneficiary.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import pe.gob.pj.ayacucho.judicial.beneficiary.dto.AsociacionResponse;
-import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
-import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.AsociacionResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
+import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
+import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * CU-03: Vinculación temporal de beneficiarios con expedientes.
+ * CU-03: Vinculación temporal de beneficiarios con expedientes y solicitudes cuatro ojos de revocación.
  */
 @RestController
 @RequestMapping("/api/v1/asociaciones")
 public class AsociacionController {
 
     private final AsociacionService asociacionService;
+    private final SolicitudCambioService solicitudCambioService;
 
     public AsociacionController(AsociacionService asociacionService) {
+        this(asociacionService, null);
+    }
+
+    @Autowired
+    public AsociacionController(AsociacionService asociacionService,
+                                SolicitudCambioService solicitudCambioService) {
         this.asociacionService = asociacionService;
+        this.solicitudCambioService = solicitudCambioService;
     }
 
     @PostMapping
@@ -39,38 +55,78 @@ public class AsociacionController {
             .body(asociacionService.crear(request, idUsuario, httpReq.getRemoteAddr()));
     }
 
+    /**
+     * Desvinculación ordinaria (ACTIVO -> INACTIVO) por conclusión del proceso judicial.
+     */
     @PostMapping("/{idRelacion}/desvincular")
     @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
     public ResponseEntity<AsociacionResponse> desvincular(
             @PathVariable Long idRelacion,
-            @RequestBody Map<String, String> body,
+            @RequestBody(required = false) Map<String, String> body,
             Authentication auth, HttpServletRequest httpReq) {
         UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
-        String motivo = body.getOrDefault("motivo", "Sin motivo especificado");
+        String motivo = body != null ? body.get("motivo") : null;
         return ResponseEntity.ok(asociacionService.desvincular(idRelacion, motivo, idUsuario, httpReq.getRemoteAddr()));
     }
 
     /**
-     * Revocación excepcional de asociación beneficiario-expediente.
-     * <p>
-     * Decisión TASK-RBAC-02 §2.4: Migración detenida temporalmente por regla de negocio pendiente.
-     * La entidad {@code BeneficiarioExpediente} carece de trazabilidad de creador para cuatro ojos,
-     * {@code chk_solicitud_tipo} limita las solicitudes de cambio a depósitos y ni
-     * {@code PERSONAL_JUDICIAL} ni {@code PERSONAL_VALIDADOR} tienen asignada esta facultad.
+     * Crea una solicitud cuatro ojos para revocar una asociación beneficiario-expediente (REVOCACION_ASOCIACION).
+     * Requiere ASOCIACION_REVOCAR_SOLICITAR y queda en estado PENDIENTE hasta aprobación de un validador distinto.
      */
-    @PostMapping("/{idRelacion}/revocar")
-    @PreAuthorize("hasRole('ADMINISTRADOR')")
-    public ResponseEntity<AsociacionResponse> revocar(
+    @PostMapping("/{idRelacion}/solicitudes-revocacion")
+    @PreAuthorize("hasAuthority('ASOCIACION_REVOCAR_SOLICITAR')")
+    public ResponseEntity<SolicitudCambioResponse> solicitarRevocacion(
             @PathVariable Long idRelacion,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody SolicitarRevocacionAsociacionRequest request,
             Authentication auth, HttpServletRequest httpReq) {
         UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
-        String motivo = body.getOrDefault("motivo", "Sin motivo especificado");
-        return ResponseEntity.ok(asociacionService.revocar(idRelacion, motivo, idUsuario, httpReq.getRemoteAddr()));
+        if (solicitudCambioService == null) {
+            throw new IllegalStateException("SolicitudCambioService no disponible");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .body(solicitudCambioService.solicitarRevocacionAsociacion(
+                idRelacion, request, idUsuario, httpReq.getRemoteAddr()));
+    }
+
+    /**
+     * Endpoint legado de revocación directa deshabilitado definitivamente (TASK-RBAC-04 §7).
+     * Retira cualquier facultad de ADMINISTRADOR y bloquea toda revocación unilateral sin cuatro ojos.
+     */
+    @PostMapping("/{idRelacion}/revocar")
+    @PreAuthorize("hasAuthority('ASOCIACION_REVOCAR_SOLICITAR')")
+    public ResponseEntity<ProblemDetail> revocarDeshabilitado(
+            @PathVariable Long idRelacion,
+            HttpServletRequest httpReq) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+            HttpStatus.GONE,
+            "La revocación directa ha sido deshabilitada. Solicite la revocación mediante el flujo cuatro ojos en /api/v1/asociaciones/"
+                + idRelacion + "/solicitudes-revocacion.");
+        problem.setTitle("Endpoint retirado");
+        problem.setType(URI.create("https://pj.ayacucho.gob.pe/errors/endpoint-deprecated"));
+        if (httpReq != null && httpReq.getRequestURI() != null) {
+            problem.setInstance(URI.create(httpReq.getRequestURI()));
+        }
+        problem.setProperty("timestamp", Instant.now().toString());
+        problem.setProperty("mensaje", problem.getDetail());
+        return ResponseEntity.status(HttpStatus.GONE)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(problem);
+    }
+
+    @GetMapping("/{idRelacion}")
+    @PreAuthorize("hasAuthority('ASOCIACION_CONSULTAR')")
+    public ResponseEntity<AsociacionResponse> buscarPorId(@PathVariable Long idRelacion) {
+        return ResponseEntity.ok(asociacionService.buscarPorId(idRelacion));
+    }
+
+    @GetMapping("/expediente/{idExpediente}")
+    @PreAuthorize("hasAuthority('ASOCIACION_CONSULTAR')")
+    public ResponseEntity<List<AsociacionResponse>> listarPorExpediente(@PathVariable Long idExpediente) {
+        return ResponseEntity.ok(asociacionService.listarPorExpediente(idExpediente));
     }
 
     @GetMapping("/historial")
-    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
+    @PreAuthorize("hasAuthority('ASOCIACION_CONSULTAR')")
     public ResponseEntity<List<AsociacionResponse>> historial(
             @RequestParam Long idBeneficiario,
             @RequestParam Long idExpediente) {

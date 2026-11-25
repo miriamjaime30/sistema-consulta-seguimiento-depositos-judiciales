@@ -116,7 +116,13 @@ class JudicialControllersRbacSecurityTest {
                 TOKEN_JUDICIAL,
                 "jperez",
                 List.of("PERSONAL_JUDICIAL"),
-                List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR")
+                List.of(
+                        "DEPOSITO_REGISTRAR",
+                        "EXPEDIENTE_CONSULTAR",
+                        "REPORTE_CONSULTAR",
+                        "ASOCIACION_CONSULTAR",
+                        "ASOCIACION_REVOCAR_SOLICITAR"
+                )
         );
     }
 
@@ -125,7 +131,13 @@ class JudicialControllersRbacSecurityTest {
                 TOKEN_VALIDADOR,
                 "mvalenzuela",
                 List.of("PERSONAL_VALIDADOR"),
-                List.of("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR")
+                List.of(
+                        "DEPOSITO_VALIDAR",
+                        "EXPEDIENTE_CONSULTAR",
+                        "REPORTE_CONSULTAR",
+                        "ASOCIACION_CONSULTAR",
+                        "ASOCIACION_REVOCAR_VALIDAR"
+                )
         );
     }
 
@@ -474,12 +486,12 @@ class JudicialControllersRbacSecurityTest {
     }
 
     @Nested
-    @DisplayName("5. AsociacionController — Migración granular y retención §2.4 en /revocar")
+    @DisplayName("5. AsociacionController — Autorización granular cuatro ojos y retiro de ADMINISTRADOR")
     class AsociacionControllerRbacTests {
 
         @Test
-        @DisplayName("ADMINISTRADOR recibe 403 en crear, desvincular e historial; conserva comportamiento previo en /revocar (§2.4)")
-        void administradorRemovedExceptHaltedRevocar() throws Exception {
+        @DisplayName("ADMINISTRADOR recibe HTTP 403 en absolutamente todos los endpoints de asociaciones incluyendo /revocar")
+        void administradorForbiddenEverywhereIncludingRevocar() throws Exception {
             stubAdministrador();
 
             mockMvc.perform(post("/api/v1/asociaciones")
@@ -494,26 +506,39 @@ class JudicialControllersRbacSecurityTest {
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
                     .andExpect(status().isForbidden());
 
-            mockMvc.perform(get("/api/v1/asociaciones/historial")
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
                             .header("Authorization", "Bearer " + TOKEN_ADMIN)
-                            .param("idBeneficiario", "1")
-                            .param("idExpediente", "1"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Solicitud"))))
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
                             .header("Authorization", "Bearer " + TOKEN_ADMIN)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Revocación excepcional"))))
-                    .andExpect(status().isOk());
+                    .andExpect(status().isForbidden());
 
-            verify(asociacionService).revocar(any(), any(), any(), any());
+            mockMvc.perform(get("/api/v1/asociaciones/5")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/asociaciones/expediente/1")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/asociaciones/historial")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .param("idBeneficiario", "1")
+                            .param("idExpediente", "1"))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(asociacionService, solicitudCambioService);
         }
 
         @Test
-        @DisplayName("PERSONAL_JUDICIAL y PERSONAL_VALIDADOR reciben HTTP 403 en /revocar; separación crear/desvincular vs historial")
-        void rolesMatrixOnAsociacionesIncludingHaltedRevocar() throws Exception {
+        @DisplayName("PERSONAL_JUDICIAL solicita revocación (201) y consulta (200); /revocar directo devuelve 410 Gone sin mutar")
+        void personalJudicialRequestsRevocationAndDeprecatedRevocarIsBlocked() throws Exception {
             stubPersonalJudicial();
-            stubPersonalValidador();
 
             mockMvc.perform(post("/api/v1/asociaciones")
                             .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
@@ -527,6 +552,45 @@ class JudicialControllersRbacSecurityTest {
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
                     .andExpect(status().isOk());
 
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Mandato revocado"))))
+                    .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Intento directo"))))
+                    .andExpect(status().isGone())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(410));
+
+            verify(solicitudCambioService).solicitarRevocacionAsociacion(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("PERSONAL_VALIDADOR consulta asociaciones (200) y recibe 403 al solicitar revocación, desvincular o usar /revocar")
+        void personalValidadorConsultsAndCannotSolicitOrUnlink() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+
+            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
+                mockMvc.perform(get("/api/v1/asociaciones/historial")
+                                .header("Authorization", "Bearer " + token)
+                                .param("idBeneficiario", "1")
+                                .param("idExpediente", "1"))
+                        .andExpect(status().isOk());
+
+                mockMvc.perform(get("/api/v1/asociaciones/5")
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk());
+
+                mockMvc.perform(get("/api/v1/asociaciones/expediente/1")
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk());
+            }
+
             mockMvc.perform(post("/api/v1/asociaciones")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -539,19 +603,17 @@ class JudicialControllersRbacSecurityTest {
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Fin vínculo"))))
                     .andExpect(status().isForbidden());
 
-            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
-                mockMvc.perform(get("/api/v1/asociaciones/historial")
-                                .header("Authorization", "Bearer " + token)
-                                .param("idBeneficiario", "1")
-                                .param("idExpediente", "1"))
-                        .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "Sin permiso de solicitud"))))
+                    .andExpect(status().isForbidden());
 
-                mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
-                                .header("Authorization", "Bearer " + token)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(objectMapper.writeValueAsString(Map.of("motivo", "No permitido"))))
-                        .andExpect(status().isForbidden());
-            }
+            mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("motivo", "No permitido"))))
+                    .andExpect(status().isForbidden());
         }
     }
 
@@ -579,6 +641,10 @@ class JudicialControllersRbacSecurityTest {
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(get("/api/v1/solicitudes-cambio/deposito/10")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/asociacion/5")
                             .header("Authorization", "Bearer " + TOKEN_ADMIN))
                     .andExpect(status().isForbidden());
 
@@ -655,6 +721,84 @@ class JudicialControllersRbacSecurityTest {
                                 .content("{\"motivo\":\"Validación revisada\"}"))
                         .andExpect(status().isOk());
             }
+
+            // Historial por asociación visible con ASOCIACION_CONSULTAR
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/asociacion/5")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("Separación de authorities por dominio y respuestas RFC 7807 en errores de negocio")
+        void domainAuthoritySegregationAndRfc7807BusinessErrors() throws Exception {
+            stubToken("token.solo.deposito.val", "val_dep",
+                    List.of("PERSONAL_VALIDADOR"), List.of("DEPOSITO_VALIDAR"));
+            stubPersonalJudicial();
+            stubPersonalValidador();
+
+            // Quien solo tiene DEPOSITO_VALIDAR recibe 403 en consulta/validación exclusiva de asociaciones
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/asociacion/5")
+                            .header("Authorization", "Bearer token.solo.deposito.val"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            when(solicitudCambioService.aprobar(any(), any(), any(), any()))
+                    .thenThrow(new org.springframework.security.access.AccessDeniedException("Solo ASOCIACION_REVOCAR_VALIDAR"));
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/80/aprobar")
+                            .header("Authorization", "Bearer token.solo.deposito.val"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(403));
+
+            // 400 Bean Validation RFC 7807 al enviar motivo vacío
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"motivo\":\"   \"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.errores").isArray());
+
+            // 400 JSON malformado sin 500
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{json-invalido"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(400));
+
+            // 404 RFC 7807 en asociación inexistente
+            when(asociacionService.buscarPorId(999L))
+                    .thenThrow(new pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNotFoundException(999L));
+            mockMvc.perform(get("/api/v1/asociaciones/999")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isNotFound())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(404))
+                    .andExpect(jsonPath("$.detail").isNotEmpty());
+
+            // 409 RFC 7807 por solicitud abierta duplicada
+            when(solicitudCambioService.solicitarRevocacionAsociacion(any(), any(), any(), any()))
+                    .thenThrow(new pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudDuplicadaException(5L));
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"motivo\":\"Duplicada\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(409));
+
+            // 422 RFC 7807 por autoaprobación cuatro ojos
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.aprobar(any(), any(), any(), any()))
+                    .thenThrow(new pe.gob.pj.ayacucho.judicial.shared.exception.AutoaprobacionException());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/80/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(422));
         }
     }
 }

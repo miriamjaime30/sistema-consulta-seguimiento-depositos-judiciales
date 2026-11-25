@@ -1,5 +1,7 @@
 package pe.gob.pj.ayacucho.judicial.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
@@ -13,13 +15,14 @@ import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionDuplicadaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.ExpedienteNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -48,7 +51,7 @@ class AsociacionServiceTest {
     @Mock
     private AuditoriaJudicialService auditoria;
 
-    @InjectMocks
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private AsociacionService asociacionService;
 
     private Beneficiario beneficiario;
@@ -58,6 +61,8 @@ class AsociacionServiceTest {
 
     @BeforeEach
     void setUp() {
+        asociacionService = new AsociacionService(
+            asociacionRepository, beneficiarioRepository, expedienteRepository, auditoria, objectMapper);
         idUsuario = UUID.randomUUID();
         beneficiario = Beneficiario.builder().idBeneficiario(10L).dni("87654321").nombres("Ana").apellidos("Rojas").build();
         expediente = Expediente.builder().idExpediente(20L).numeroExpediente("00100-2024-0-AYAC-JR-FA-01").anio(2024).build();
@@ -69,6 +74,7 @@ class AsociacionServiceTest {
             .estadoAsociacion(EstadoAsociacion.ACTIVO)
             .autorizado(true)
             .fechaInicio(Instant.now().minusSeconds(3600))
+            .idUsuarioRegistra(idUsuario)
             .build();
     }
 
@@ -130,9 +136,9 @@ class AsociacionServiceTest {
     }
 
     @Test
-    @DisplayName("Desvincular asociación ACTIVA debe cambiar estado a INACTIVO y retirar autorización")
-    void desvincular_activa_cambiaAInactivo() {
-        when(asociacionRepository.findById(1L)).thenReturn(Optional.of(asociacionActiva));
+    @DisplayName("Desvincular asociación ACTIVA usa bloqueo pesimista, cambia a INACTIVO y conserva operación ordinaria")
+    void desvincular_activa_cambiaAInactivo() throws Exception {
+        when(asociacionRepository.findByIdWithLock(1L)).thenReturn(Optional.of(asociacionActiva));
         when(asociacionRepository.save(any(BeneficiarioExpediente.class))).thenAnswer(inv -> inv.getArgument(0));
 
         AsociacionResponse resp = asociacionService.desvincular(1L, "Sentencia consentida", idUsuario, "127.0.0.1");
@@ -142,32 +148,67 @@ class AsociacionServiceTest {
         assertThat(resp.fechaFin()).isNotNull();
         assertThat(resp.motivoDesvinculacion()).isEqualTo("Sentencia consentida");
 
-        verify(auditoria).registrar(eq(idUsuario), eq("ASOCIACION_DESVINCULADA"), eq("beneficiario_expediente"), eq("1"), anyString(), anyString());
+        ArgumentCaptor<String> detalleCaptor = ArgumentCaptor.forClass(String.class);
+        verify(auditoria).registrar(eq(idUsuario), eq("ASOCIACION_DESVINCULADA"), eq("beneficiario_expediente"), eq("1"), detalleCaptor.capture(), anyString());
+        JsonNode json = objectMapper.readTree(detalleCaptor.getValue());
+        assertThat(json.get("motivo").asText()).isEqualTo("Sentencia consentida");
+    }
+
+    @Test
+    @DisplayName("Desvincular asociación inexistente lanza AsociacionNotFoundException (HTTP 404)")
+    void desvincular_inexistente_lanzaNotFound() {
+        when(asociacionRepository.findByIdWithLock(999L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> asociacionService.desvincular(999L, "Cierre regular", idUsuario, "127.0.0.1"))
+            .isInstanceOf(AsociacionNotFoundException.class);
     }
 
     @Test
     @DisplayName("Desvincular asociación ya INACTIVA debe lanzar AsociacionNoActivaException")
     void desvincular_noActiva_lanzaExcepcion() {
         asociacionActiva.setEstadoAsociacion(EstadoAsociacion.INACTIVO);
-        when(asociacionRepository.findById(1L)).thenReturn(Optional.of(asociacionActiva));
+        when(asociacionRepository.findByIdWithLock(1L)).thenReturn(Optional.of(asociacionActiva));
 
         assertThatThrownBy(() -> asociacionService.desvincular(1L, "motivo", idUsuario, "127.0.0.1"))
             .isInstanceOf(AsociacionNoActivaException.class);
     }
 
     @Test
-    @DisplayName("Revocar asociación ACTIVA debe cambiar estado a REVOCADO y desautorizar")
-    void revocar_activa_cambiaARevocado() {
-        when(asociacionRepository.findById(1L)).thenReturn(Optional.of(asociacionActiva));
+    @DisplayName("Desvincular escapa comillas, barras invertidas y saltos de línea en auditoría JSON y rechaza motivos vacíos")
+    void desvincular_escapaCaracteresEspecialesYRechazaVacio() throws Exception {
+        assertThatThrownBy(() -> asociacionService.desvincular(1L, "   ", idUsuario, "127.0.0.1"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        String motivoEspecial = "Cierre \"Exp. \\ 2026\"\nResolución #1";
+        when(asociacionRepository.findByIdWithLock(1L)).thenReturn(Optional.of(asociacionActiva));
         when(asociacionRepository.save(any(BeneficiarioExpediente.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        AsociacionResponse resp = asociacionService.revocar(1L, "Orden judicial de revocatoria", idUsuario, "127.0.0.1");
+        AsociacionResponse resp = asociacionService.desvincular(1L, motivoEspecial, idUsuario, "127.0.0.1");
+        assertThat(resp.estadoAsociacion()).isEqualTo(EstadoAsociacion.INACTIVO);
 
-        assertThat(resp.estadoAsociacion()).isEqualTo(EstadoAsociacion.REVOCADO);
-        assertThat(resp.autorizado()).isFalse();
-        assertThat(resp.fechaFin()).isNotNull();
+        ArgumentCaptor<String> detalleCaptor = ArgumentCaptor.forClass(String.class);
+        verify(auditoria).registrar(eq(idUsuario), eq("ASOCIACION_DESVINCULADA"), eq("beneficiario_expediente"), eq("1"), detalleCaptor.capture(), anyString());
+        JsonNode json = objectMapper.readTree(detalleCaptor.getValue());
+        assertThat(json.get("motivo").asText()).isEqualTo(motivoEspecial);
+    }
 
-        verify(auditoria).registrar(eq(idUsuario), eq("ASOCIACION_REVOCADA"), eq("beneficiario_expediente"), eq("1"), anyString(), anyString());
+    @Test
+    @DisplayName("buscarPorId y listarPorExpediente devuelven datos o 404 cuando no existen")
+    void consultasPorIdYExpediente() {
+        when(asociacionRepository.findById(1L)).thenReturn(Optional.of(asociacionActiva));
+        when(asociacionRepository.findById(404L)).thenReturn(Optional.empty());
+        when(expedienteRepository.existsById(20L)).thenReturn(true);
+        when(expedienteRepository.existsById(999L)).thenReturn(false);
+        when(asociacionRepository.findByExpediente_IdExpedienteOrderByFechaInicioDesc(20L))
+            .thenReturn(List.of(asociacionActiva));
+
+        assertThat(asociacionService.buscarPorId(1L).idRelacion()).isEqualTo(1L);
+        assertThatThrownBy(() -> asociacionService.buscarPorId(404L))
+            .isInstanceOf(AsociacionNotFoundException.class);
+
+        assertThat(asociacionService.listarPorExpediente(20L)).hasSize(1);
+        assertThatThrownBy(() -> asociacionService.listarPorExpediente(999L))
+            .isInstanceOf(ExpedienteNotFoundException.class);
     }
 
     @Test
