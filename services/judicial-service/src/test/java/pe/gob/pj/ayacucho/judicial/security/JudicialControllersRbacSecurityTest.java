@@ -42,6 +42,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.test.web.servlet.MvcResult;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -879,6 +881,47 @@ class JudicialControllersRbacSecurityTest {
                     .andExpect(status().isUnprocessableEntity())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                     .andExpect(jsonPath("$.status").value(422));
+        }
+
+        @Test
+        @DisplayName("Parámetros de paginación o tipoCambio inválidos retornan HTTP 400 RFC 7807 sin filtrar detalles internos")
+        void invalidPaginationParamsReturnHttp400ProblemDetailWithoutLeakingDetails() throws Exception {
+            stubPersonalValidador();
+            org.mockito.Mockito.reset(solicitudCambioService);
+
+            List<Map.Entry<String, String>> invalidCases = List.of(
+                    Map.entry("page=abc", "?page=abc"),
+                    Map.entry("page=-1", "?page=-1"),
+                    Map.entry("size=0", "?size=0"),
+                    Map.entry("size=-1", "?size=-1"),
+                    Map.entry("size=101", "?size=101"),
+                    Map.entry("tipoCambio=INVALIDO", "?tipoCambio=INVALIDO")
+            );
+
+            for (Map.Entry<String, String> caso : invalidCases) {
+                MvcResult result = mockMvc.perform(get("/api/v1/solicitudes-cambio/pendientes" + caso.getValue())
+                                .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                        .andExpect(jsonPath("$.status").value(400))
+                        .andExpect(jsonPath("$.title").isNotEmpty())
+                        .andExpect(jsonPath("$.detail").isNotEmpty())
+                        .andExpect(jsonPath("$.errores").isArray())
+                        .andReturn();
+
+                String body = result.getResponse().getContentAsString();
+                assertThat(body)
+                        .as("La respuesta 400 para %s no debe exponer detalles internos", caso.getKey())
+                        .doesNotContain("pe.gob.pj")
+                        .doesNotContain("Exception")
+                        .doesNotContain("TipoCambio")
+                        .doesNotContain("NumberFormatException")
+                        .doesNotContain("listarPendientes")
+                        .doesNotContain("at org.")
+                        .doesNotContain("SELECT ");
+            }
+
+            verifyNoInteractions(solicitudCambioService);
         }
     }
 }

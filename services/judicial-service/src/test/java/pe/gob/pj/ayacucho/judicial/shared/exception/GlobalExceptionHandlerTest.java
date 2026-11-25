@@ -1,0 +1,135 @@
+package pe.gob.pj.ayacucho.judicial.shared.exception;
+
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.support.DefaultMessageSourceResolvable;
+import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.validation.method.MethodValidationResult;
+import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+@DisplayName("GlobalExceptionHandler — Pruebas Unitarias RFC 7807 (TASK-GLOBAL-02-FIX-02)")
+class GlobalExceptionHandlerTest {
+
+    private GlobalExceptionHandler handler;
+    private MockHttpServletRequest request;
+
+    @BeforeEach
+    void setUp() {
+        handler = new GlobalExceptionHandler();
+        request = new MockHttpServletRequest("GET", "/api/v1/solicitudes-cambio/pendientes");
+    }
+
+    @Test
+    @DisplayName("MethodArgumentTypeMismatchException produce HTTP 400 RFC 7807 sin filtrar tipos Java")
+    void handleTypeMismatch_retorna400SinDetallesInternos() throws Exception {
+        MethodParameter param = new MethodParameter(
+            SampleEndpoint.class.getDeclaredMethod("pendientes", TipoCambio.class), 0);
+        MethodArgumentTypeMismatchException ex = new MethodArgumentTypeMismatchException(
+            "INVALIDO", TipoCambio.class, "tipoCambio", param, new IllegalArgumentException("No enum constant pe.gob.pj.TipoCambio.INVALIDO"));
+
+        ResponseEntity<ProblemDetail> resp = handler.handleTypeMismatch(ex, request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(resp.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        ProblemDetail body = resp.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.getStatus()).isEqualTo(400);
+        assertThat(body.getTitle()).isNotBlank();
+        assertThat(body.getDetail()).contains("tipoCambio").doesNotContain("TipoCambio").doesNotContain("pe.gob");
+        assertThat(body.getProperties()).containsKey("errores");
+    }
+
+    @Test
+    @DisplayName("ConstraintViolationException produce HTTP 400 RFC 7807 omitiendo nombre de método Java")
+    @SuppressWarnings("unchecked")
+    void handleConstraintViolation_retorna400SinNombreMetodo() {
+        ConstraintViolation<Object> violation = mock(ConstraintViolation.class);
+        Path path = mock(Path.class);
+        when(path.toString()).thenReturn("listarPendientes.size");
+        when(violation.getPropertyPath()).thenReturn(path);
+        when(violation.getMessage()).thenReturn("must be less than or equal to 100");
+
+        ConstraintViolationException ex = new ConstraintViolationException(Set.of(violation));
+
+        ResponseEntity<ProblemDetail> resp = handler.handleConstraintViolation(ex, request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(resp.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        ProblemDetail body = resp.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.getStatus()).isEqualTo(400);
+        assertThat(body.getTitle()).isNotBlank();
+        assertThat(body.getDetail()).isNotBlank();
+        assertThat(body.getProperties()).containsKey("errores");
+        List<String> errores = (List<String>) body.getProperties().get("errores");
+        assertThat(errores).containsExactly("size: must be less than or equal to 100");
+        assertThat(errores.get(0)).doesNotContain("listarPendientes");
+    }
+
+    @Test
+    @DisplayName("HandlerMethodValidationException produce HTTP 400 RFC 7807")
+    @SuppressWarnings("unchecked")
+    void handleHandlerMethodValidation_retorna400() throws Exception {
+        MethodParameter param = new MethodParameter(
+            SampleEndpoint.class.getDeclaredMethod("paginar", int.class), 0);
+        ParameterValidationResult pvr = mock(ParameterValidationResult.class);
+        when(pvr.getMethodParameter()).thenReturn(param);
+        when(pvr.getResolvableErrors()).thenReturn(List.of(new DefaultMessageSourceResolvable("must be greater than or equal to 0")));
+
+        MethodValidationResult validationResult = mock(MethodValidationResult.class);
+        when(validationResult.getAllValidationResults()).thenReturn(List.of(pvr));
+
+        HandlerMethodValidationException ex = new HandlerMethodValidationException(validationResult);
+
+        ResponseEntity<ProblemDetail> resp = handler.handleHandlerMethodValidation(ex, request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(resp.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        ProblemDetail body = resp.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.getStatus()).isEqualTo(400);
+        assertThat(body.getTitle()).isNotBlank();
+        assertThat(body.getDetail()).isNotBlank();
+        List<String> errores = (List<String>) body.getProperties().get("errores");
+        assertThat(errores).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("AccessDeniedException conserva HTTP 403 y no se convierte en HTTP 400")
+    void handleAccessDenied_conserva403() {
+        ResponseEntity<ProblemDetail> resp = handler.handleAccessDenied(
+            new AccessDeniedException("No autorizado"), request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getStatus()).isEqualTo(403);
+    }
+
+    private static final class SampleEndpoint {
+        @SuppressWarnings("unused")
+        void pendientes(TipoCambio tipoCambio) {}
+
+        @SuppressWarnings("unused")
+        void paginar(int page) {}
+    }
+}

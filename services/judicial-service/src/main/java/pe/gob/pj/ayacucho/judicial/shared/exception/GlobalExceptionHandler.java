@@ -1,8 +1,11 @@
 package pe.gob.pj.ayacucho.judicial.shared.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSourceResolvable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,10 +19,13 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -31,6 +37,7 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String ERROR_BASE_URI = "https://pj.ayacucho.gob.pe/errors/";
+    private static final Pattern SAFE_PARAM_NAME = Pattern.compile("^[a-zA-Z0-9_.-]{1,64}$");
 
     // ── 404 Not Found ─────────────────────────────────────────────────────────
 
@@ -93,18 +100,78 @@ public class GlobalExceptionHandler {
         List<String> errores = ex.getBindingResult().getFieldErrors().stream()
             .map(FieldError::getDefaultMessage)
             .collect(Collectors.toList());
-        ProblemDetail detail = createProblem(
-            HttpStatus.BAD_REQUEST,
+        return badRequestValidation(
             "Datos de entrada inválidos",
             "validation-error",
             "Uno o más campos de la solicitud no cumplen las validaciones requeridas.",
+            "Datos de entrada inválidos",
+            errores,
             req
         );
-        detail.setProperty("mensaje", "Datos de entrada inválidos");
-        detail.setProperty("errores", errores);
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .body(detail);
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException ex,
+                                                                   HttpServletRequest req) {
+        List<String> errores = ex.getConstraintViolations().stream()
+            .map(this::formatConstraintViolation)
+            .sorted()
+            .collect(Collectors.toList());
+        if (errores.isEmpty()) {
+            errores = List.of("Uno o más parámetros de la solicitud no cumplen las validaciones requeridas.");
+        }
+        log.debug("Violación de restricción en {}: {} error(es)", req != null ? req.getRequestURI() : "", errores.size());
+        return badRequestValidation(
+            "Parámetros de entrada inválidos",
+            "validation-error",
+            "Uno o más parámetros de la solicitud no cumplen las validaciones requeridas.",
+            "Parámetros de entrada inválidos",
+            errores,
+            req
+        );
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ProblemDetail> handleHandlerMethodValidation(HandlerMethodValidationException ex,
+                                                                         HttpServletRequest req) {
+        List<String> errores = ex.getAllValidationResults().stream()
+            .flatMap(result -> {
+                String param = sanitizeParamName(result.getMethodParameter().getParameterName());
+                return result.getResolvableErrors().stream()
+                    .map(MessageSourceResolvable::getDefaultMessage)
+                    .filter(msg -> msg != null && !msg.isBlank())
+                    .map(msg -> param + ": " + msg);
+            })
+            .sorted()
+            .collect(Collectors.toList());
+        if (errores.isEmpty()) {
+            errores = List.of("Uno o más parámetros de la solicitud no cumplen las validaciones requeridas.");
+        }
+        log.debug("Error de validación de parámetros en {}: {} error(es)", req != null ? req.getRequestURI() : "", errores.size());
+        return badRequestValidation(
+            "Parámetros de entrada inválidos",
+            "validation-error",
+            "Uno o más parámetros de la solicitud no cumplen las validaciones requeridas.",
+            "Parámetros de entrada inválidos",
+            errores,
+            req
+        );
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+                                                            HttpServletRequest req) {
+        String param = sanitizeParamName(ex.getName());
+        String mensaje = "El parámetro '" + param + "' tiene un tipo o valor inválido.";
+        log.debug("Parámetro con tipo inválido en {}: param={}", req != null ? req.getRequestURI() : "", param);
+        return badRequestValidation(
+            "Parámetro de consulta inválido",
+            "invalid-parameter",
+            mensaje,
+            mensaje,
+            List.of(mensaje),
+            req
+        );
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -142,6 +209,33 @@ public class GlobalExceptionHandler {
     }
 
     // ── Helpers RFC 7807 ──────────────────────────────────────────────────────
+
+    private ResponseEntity<ProblemDetail> badRequestValidation(String title, String typeSlug,
+                                                               String detailMessage, String mensaje,
+                                                               List<String> errores, HttpServletRequest req) {
+        ProblemDetail detail = createProblem(HttpStatus.BAD_REQUEST, title, typeSlug, detailMessage, req);
+        detail.setProperty("mensaje", mensaje);
+        detail.setProperty("errores", errores);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(detail);
+    }
+
+    private String formatConstraintViolation(ConstraintViolation<?> violation) {
+        String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "";
+        int lastDot = path.lastIndexOf('.');
+        String leaf = lastDot >= 0 && lastDot + 1 < path.length() ? path.substring(lastDot + 1) : path;
+        String safeParam = sanitizeParamName(leaf);
+        String msg = violation.getMessage() != null ? violation.getMessage() : "valor inválido";
+        return safeParam + ": " + msg;
+    }
+
+    private String sanitizeParamName(String raw) {
+        if (raw == null || !SAFE_PARAM_NAME.matcher(raw).matches()) {
+            return "parametro";
+        }
+        return raw;
+    }
 
     private ResponseEntity<ProblemDetail> problem(HttpStatus status, String title, String typeSlug,
                                                   String mensaje, HttpServletRequest req) {
