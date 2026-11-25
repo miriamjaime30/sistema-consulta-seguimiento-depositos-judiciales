@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { SolicitudesValidacionPanel } from '../components/judicial/SolicitudesValidacionPanel'
 import { AUTH_TOKEN_STORAGE_KEY } from '../services/api.client'
-import type { AsociacionBeneficiario, SolicitudCambio } from '../types/expediente.types'
+import type {
+  AsociacionBeneficiario,
+  SolicitudActuacion,
+  SolicitudCambio,
+} from '../types/expediente.types'
 
 function makeJwt(payload: Record<string, unknown>): string {
   const b64 = (obj: Record<string, unknown>) =>
@@ -219,17 +223,37 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     expect(screen.queryByRole('button', { name: /Aprobar solicitud #91/i })).not.toBeInTheDocument()
   })
 
-  it('muestra error HTTP 422 cuatro ojos ante intento de autoaprobación y mantiene PENDIENTE', async () => {
+  it('bloquea visualmente autoaprobación y aprobación por observador previo, y maneja HTTP 422 RFC 7807 del servidor', async () => {
+    const observadorPrevioUuid = '33333333-3333-4333-8333-333333333333'
+    const subsanadaPendiente: SolicitudCambio = {
+      ...pendingRevocacion,
+      idSolicitudCambio: 91,
+      idUsuarioObserva: observadorPrevioUuid,
+      fechaObservacion: '2026-11-25T11:00:00Z',
+      motivoObservacion: 'Falta firma en proveído',
+      idUsuarioSubsana: SOLICITANTE_UUID,
+      fechaSubsanacion: '2026-11-25T11:20:00Z',
+      respuestaSubsanacion: 'Se adjunta proveído firmado',
+      rondaRevision: 2,
+      validadoresObservadores: [observadorPrevioUuid],
+    }
+
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([pendingRevocacion]), {
+        return new Response(JSON.stringify([subsanadaPendiente]), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
       }
       if (url.endsWith('/solicitudes-cambio/91') && (!init?.method || init.method === 'GET')) {
-        return new Response(JSON.stringify(pendingRevocacion), {
+        return new Response(JSON.stringify(subsanadaPendiente), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91/actuaciones')) {
+        return new Response(JSON.stringify([]), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -249,17 +273,41 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     })
     globalThis.fetch = fetchMock as typeof fetch
 
-    render(
+    // 1. Bloqueo visual cuando currentUserId coincide con el solicitante original
+    const viewSelf = render(
       <SolicitudesValidacionPanel
         canValidate={true}
         canConsultAsociaciones={false}
         currentUserId={SOLICITANTE_UUID}
       />
     )
-
     await waitFor(() => expect(screen.getByText(/Propia \(no autoaprobable\)/i)).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
     await waitFor(() => expect(screen.getByText(/Restricción cuatro ojos/i)).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /Aprobar solicitud #91/i })).toBeDisabled()
+    viewSelf.unmount()
+
+    // 2. Bloqueo visual cuando currentUserId es un observador previo
+    const viewObserver = render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={observadorPrevioUuid}
+      />
+    )
+    await waitFor(() => expect(screen.getByText('#91')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Separación de validadores — observador previo/i)).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Aprobar solicitud #91/i })).toBeDisabled()
+    viewObserver.unmount()
+
+    // 3. Defensa del servidor: aunque el cliente intente aprobar (sin currentUserId en sesión), 422 se muestra sin falsificar éxito
+    render(<SolicitudesValidacionPanel canValidate={true} canConsultAsociaciones={false} />)
+    await waitFor(() => expect(screen.getByText('#91')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aprobar solicitud #91/i })).toBeEnabled())
 
     fireEvent.click(screen.getByRole('button', { name: /Aprobar solicitud #91/i }))
     fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
@@ -269,7 +317,6 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
         screen.getByText(/El solicitante no puede validar su propia solicitud \(cuatro ojos\)/i)
       ).toBeInTheDocument()
     })
-    // Sigue disponible el estado PENDIENTE y no falsifica éxito
     expect(screen.queryByText(/aprobada y aplicada/i)).not.toBeInTheDocument()
   })
 
@@ -422,5 +469,121 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     expect(screen.getByText(/Fecha de resolución final/i)).toBeInTheDocument()
     expect(screen.getByText(/^Motivo de rechazo$/i)).toBeInTheDocument()
     expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
+  })
+
+  it('TASK-RBAC-07: muestra historial de actuaciones, permite rechazar OBSERVADA con motivo obligatorio y bloquea aprobación directa', async () => {
+    const otroValidador = '44444444-4444-4444-8444-444444444444'
+    let currentSol: SolicitudCambio = {
+      ...pendingRevocacion,
+      idSolicitudCambio: 85,
+      estadoSolicitud: 'OBSERVADA',
+      idUsuarioValida: VALIDADOR_UUID,
+      fechaValidacion: '2026-11-24T14:00:00Z',
+      idUsuarioObserva: VALIDADOR_UUID,
+      fechaObservacion: '2026-11-24T14:00:00Z',
+      motivoObservacion: 'Falta adjuntar resolución judicial',
+      validadoresObservadores: [VALIDADOR_UUID],
+      rondaRevision: 1,
+    }
+    const actuacionesMock: SolicitudActuacion[] = [
+      {
+        idActuacion: 1,
+        idSolicitudCambio: 85,
+        idUsuario: SOLICITANTE_UUID,
+        accion: 'SOLICITUD_REGISTRADA',
+        tipoActuacion: 'REGISTRO',
+        estadoAnterior: null,
+        estadoNuevo: 'PENDIENTE',
+        rondaRevision: 1,
+        fechaActuacion: '2026-11-24T10:00:00Z',
+      },
+      {
+        idActuacion: 2,
+        idSolicitudCambio: 85,
+        idUsuario: VALIDADOR_UUID,
+        accion: 'SOLICITUD_OBSERVADA',
+        tipoActuacion: 'OBSERVACION',
+        estadoAnterior: 'PENDIENTE',
+        estadoNuevo: 'OBSERVADA',
+        rondaRevision: 1,
+        motivoObservacion: 'Falta adjuntar resolución judicial',
+        fechaActuacion: '2026-11-24T14:00:00Z',
+      },
+    ]
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/85') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify(currentSol), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/85/actuaciones')) {
+        return new Response(JSON.stringify(actuacionesMock), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/85/rechazar') && init?.method === 'POST') {
+        currentSol = {
+          ...currentSol,
+          estadoSolicitud: 'RECHAZADA',
+          idUsuarioValida: otroValidador,
+          fechaValidacion: '2026-11-25T09:00:00Z',
+          motivoResolucion: 'Plazo vencido sin subsanación',
+        }
+        return new Response(JSON.stringify(currentSol), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={otroValidador}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText(/No hay solicitudes pendientes/i)).toBeInTheDocument())
+    fireEvent.change(screen.getByLabelText(/ID de Solicitud de Cambio/i), {
+      target: { value: '85' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar detalle/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #85/i })).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Historial de observaciones, subsanaciones y actuaciones \(2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/SOLICITUD_OBSERVADA/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Aprobar solicitud #85/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Observar solicitud #85/i })).not.toBeInTheDocument()
+
+    // Sin motivo no permite rechazar
+    fireEvent.click(screen.getByRole('button', { name: /Rechazar solicitud #85/i }))
+    expect(screen.getByText(/Debe ingresar el motivo de la observación o rechazo/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText(/Motivo de rechazo definitivo/i), {
+      target: { value: 'Plazo vencido sin subsanación' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Rechazar solicitud #85/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar rechazo/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud #85 rechazada definitivamente sin revocar la asociación/i)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Plazo vencido sin subsanación/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Falta adjuntar resolución judicial/i).length).toBeGreaterThanOrEqual(1)
   })
 })

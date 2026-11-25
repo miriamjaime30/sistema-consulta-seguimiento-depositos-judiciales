@@ -363,6 +363,12 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
           headers: { 'Content-Type': 'application/json' },
         })
       }
+      if (url.endsWith('/solicitudes-cambio/95/actuaciones') && method === 'GET') {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
       if (url.endsWith('/solicitudes-cambio/95/observar') && method === 'POST') {
         step = 1
         return new Response(
@@ -492,5 +498,185 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
       expect(screen.getByRole('heading', { name: /Acceso Institucional/i })).toBeInTheDocument()
     })
     viewB.unmount()
+  })
+
+  it('TASK-RBAC-07: ciclo completo OBSERVADA -> subsanación por PJ -> bloqueo de PV1 observador -> aprobación por PV2 distinto', async () => {
+    const PV2_UUID = '44444444-4444-4444-8444-444444444444'
+    let asociacion: AsociacionBeneficiario = {
+      idRelacion: 5,
+      idBeneficiario: 12,
+      idExpediente: 20,
+      relacionExpediente: 'TITULAR',
+      fechaInicio: '2026-10-01T10:00:00Z',
+      fechaFin: null,
+      estadoAsociacion: 'ACTIVO',
+      autorizado: true,
+      motivoDesvinculacion: null,
+      creadoEn: '2026-10-01T10:00:00Z',
+      idUsuarioRegistra: PJ_UUID,
+      idUsuarioRevoca: null,
+      idSolicitudRevocacion: null,
+    }
+    let solicitud: SolicitudCambio = {
+      idSolicitudCambio: 99,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: PJ_UUID,
+      idUsuarioValida: PV_UUID,
+      idUsuarioObserva: PV_UUID,
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Cese procesal"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-25T08:00:00Z',
+      fechaValidacion: '2026-11-25T09:00:00Z',
+      fechaObservacion: '2026-11-25T09:00:00Z',
+      motivoObservacion: 'Falta resolución adjunta',
+      rondaRevision: 1,
+      validadoresObservadores: [PV_UUID],
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.endsWith('/asociaciones/expediente/20') && method === 'GET') {
+        return new Response(JSON.stringify([asociacion]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/asociaciones/5') && method === 'GET') {
+        return new Response(JSON.stringify(asociacion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/asociacion/5') && method === 'GET') {
+        return new Response(JSON.stringify([solicitud]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/asociaciones/5/solicitudes-revocacion/99/subsanar') && method === 'POST') {
+        solicitud = {
+          ...solicitud,
+          estadoSolicitud: 'PENDIENTE',
+          idUsuarioSubsana: PJ_UUID,
+          fechaSubsanacion: '2026-11-25T10:00:00Z',
+          respuestaSubsanacion: 'Adjunto proveído firmado',
+          rondaRevision: 2,
+        }
+        return new Response(JSON.stringify(solicitud), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/pendientes') && method === 'GET') {
+        return new Response(
+          JSON.stringify(solicitud.estadoSolicitud === 'PENDIENTE' ? [solicitud] : []),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/solicitudes-cambio/99') && method === 'GET') {
+        return new Response(JSON.stringify(solicitud), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/99/actuaciones') && method === 'GET') {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/99/aprobar') && method === 'POST') {
+        solicitud = {
+          ...solicitud,
+          estadoSolicitud: 'APROBADA',
+          idUsuarioValida: PV2_UUID,
+          fechaValidacion: '2026-11-25T11:00:00Z',
+        }
+        asociacion = {
+          ...asociacion,
+          estadoAsociacion: 'REVOCADO',
+          autorizado: false,
+          idUsuarioRevoca: PV2_UUID,
+          idSolicitudRevocacion: 99,
+        }
+        return new Response(JSON.stringify(solicitud), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    // FASE 1: PJ_UUID subsana solicitud OBSERVADA -> vuelve a PENDIENTE
+    setSessionUser({
+      id: PJ_UUID,
+      username: 'pj.operador',
+      roles: ['PERSONAL_JUDICIAL'],
+      authorities: ['ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_SOLICITAR'],
+    })
+    const pjView = renderJudicialRoute()
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Consulta de Asociaciones/i })).toBeInTheDocument()
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Subsanar solicitud #99/i })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Subsanar solicitud #99/i }))
+    fireEvent.change(screen.getByLabelText(/Respuesta a la observación/i), {
+      target: { value: 'Adjunto proveído firmado' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
+    await waitFor(() => expect(screen.getByText(/Subsanación enviada — Solicitud #99/i)).toBeInTheDocument())
+    pjView.unmount()
+
+    // FASE 2: PV_UUID (quien observó) queda bloqueado visualmente para aprobar
+    sessionStorage.clear()
+    setSessionUser({
+      id: PV_UUID,
+      username: 'pv1.observador',
+      roles: ['PERSONAL_VALIDADOR'],
+      authorities: ['ASOCIACION_REVOCAR_VALIDAR'],
+    })
+    const pv1View = renderJudicialRoute()
+    await waitFor(() => expect(screen.getByText('#99')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #99/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Separación de validadores — observador previo/i)).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Aprobar solicitud #99/i })).toBeDisabled()
+    pv1View.unmount()
+
+    // FASE 3: PV2_UUID (validador distinto) aprueba y la asociación cambia a REVOCADO
+    sessionStorage.clear()
+    setSessionUser({
+      id: PV2_UUID,
+      username: 'pv2.validador',
+      roles: ['PERSONAL_VALIDADOR'],
+      authorities: ['ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_VALIDAR'],
+    })
+    const pv2View = renderJudicialRoute()
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Bandeja Cuatro Ojos/i })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('tab', { name: /Bandeja Cuatro Ojos/i }))
+    await waitFor(() => expect(screen.getByText('#99')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #99/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aprobar solicitud #99/i })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: /Aprobar solicitud #99/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud #99 aprobada y aplicada atómicamente/i)).toBeInTheDocument()
+      expect(screen.getByText('REVOCADO')).toBeInTheDocument()
+    })
+    pv2View.unmount()
   })
 })

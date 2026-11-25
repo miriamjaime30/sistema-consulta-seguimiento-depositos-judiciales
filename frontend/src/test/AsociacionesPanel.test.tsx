@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AsociacionesPanel } from '../components/judicial/AsociacionesPanel'
 import { AUTH_TOKEN_STORAGE_KEY } from '../services/api.client'
-import type { AsociacionBeneficiario, SolicitudCambio } from '../types/expediente.types'
+import type {
+  AsociacionBeneficiario,
+  SolicitudActuacion,
+  SolicitudCambio,
+} from '../types/expediente.types'
 
 function makeJwt(payload: Record<string, unknown>): string {
   const b64 = (obj: Record<string, unknown>) =>
@@ -526,5 +530,165 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     expect(screen.getAllByText(/Validador final \(UUID\):/i)).toHaveLength(2)
     expect(screen.getAllByText(/Resolución final:/i)).toHaveLength(2)
     expect(screen.getByText(/Motivo de rechazo del validador:/i)).toBeInTheDocument()
+  })
+
+  it('TASK-RBAC-07: permite subsanar OBSERVADA solo al solicitante original, valida documento/respuesta, muestra actuaciones y preserva estado ante error 422', async () => {
+    const SOLICITANTE_ID = '11111111-1111-4111-8111-111111111111'
+    const OTRO_PJ_ID = '99999999-9999-4999-8999-999999999999'
+
+    let solObservada: SolicitudCambio = {
+      idSolicitudCambio: 110,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: SOLICITANTE_ID,
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      idUsuarioObserva: '22222222-2222-4222-8222-222222222222',
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Cese de patrocinio"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-25T08:00:00Z',
+      fechaValidacion: '2026-11-25T09:00:00Z',
+      fechaObservacion: '2026-11-25T09:00:00Z',
+      motivoObservacion: 'Adjuntar proveído con firma',
+      rondaRevision: 1,
+      validadoresObservadores: ['22222222-2222-4222-8222-222222222222'],
+    }
+    const actuacionesData: SolicitudActuacion[] = [
+      {
+        idActuacion: 1,
+        idSolicitudCambio: 110,
+        idUsuario: SOLICITANTE_ID,
+        accion: 'SOLICITUD_REGISTRADA',
+        tipoActuacion: 'REGISTRO',
+        estadoAnterior: null,
+        estadoNuevo: 'PENDIENTE',
+        rondaRevision: 1,
+        fechaActuacion: '2026-11-25T08:00:00Z',
+      },
+    ]
+
+    let force422 = true
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(JSON.stringify([solObservada]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/110/actuaciones')) {
+        return new Response(JSON.stringify(actuacionesData), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/asociaciones/5/solicitudes-revocacion/110/subsanar') && init?.method === 'POST') {
+        if (force422) {
+          return new Response(
+            JSON.stringify({
+              status: 422,
+              detail: 'La asociación ya no está activa.',
+            }),
+            { status: 422, headers: { 'Content-Type': 'application/problem+json' } }
+          )
+        }
+        solObservada = {
+          ...solObservada,
+          estadoSolicitud: 'PENDIENTE',
+          idUsuarioSubsana: SOLICITANTE_ID,
+          fechaSubsanacion: '2026-11-25T10:00:00Z',
+          respuestaSubsanacion: 'Se adjunta resolución firmada',
+          documentoSubsanacionHashSha256: 'e'.repeat(64),
+          rondaRevision: 2,
+        }
+        return new Response(JSON.stringify(solObservada), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    // 1. Otro operador con la misma authority NO puede subsanar
+    const viewOther = render(
+      <AsociacionesPanel
+        canConsult={true}
+        canRequestRevocation={true}
+        currentUserId={OTRO_PJ_ID}
+      />
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Únicamente el solicitante original/i)).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Subsanar solicitud #110/i })).not.toBeInTheDocument()
+    viewOther.unmount()
+
+    // 2. Solicitante original ve botón, historial, valida campos, maneja 422 y luego subsana con éxito
+    render(
+      <AsociacionesPanel
+        canConsult={true}
+        canRequestRevocation={true}
+        currentUserId={SOLICITANTE_ID}
+      />
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Subsanar solicitud #110/i })).toBeInTheDocument()
+    })
+
+    // Consultar actuaciones inmutables
+    fireEvent.click(screen.getByRole('button', { name: /Ver actuaciones de solicitud #110/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Historial inmutable de actuaciones \(1\)/i)).toBeInTheDocument()
+    })
+
+    // Abrir formulario de subsanación y validar respuesta y hash obligatorio si presenta documento
+    fireEvent.click(screen.getByRole('button', { name: /Subsanar solicitud #110/i }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Presenta nuevo documento de sustento/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    expect(screen.getByText(/La respuesta a la observación es obligatoria/i)).toBeInTheDocument()
+    expect(screen.getByText(/El hash SHA-256 es obligatorio cuando se presenta un documento/i)).toBeInTheDocument()
+
+    // Llenar formulario válido -> primer envío falla 422 preservando OBSERVADA
+    fireEvent.change(screen.getByLabelText(/Respuesta a la observación/i), {
+      target: { value: 'Se adjunta resolución firmada' },
+    })
+    fireEvent.change(screen.getByLabelText(/Hash SHA-256 del documento sustento \*/i), {
+      target: { value: 'e'.repeat(64) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/La asociación ya no está activa\./i)).toBeInTheDocument()
+    })
+    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+
+    // Segundo envío exitoso -> pasa a PENDIENTE y muestra respuesta de subsanación
+    force422 = false
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Subsanación enviada — Solicitud #110/i)).toBeInTheDocument()
+    })
+    expect(screen.getAllByText(/Se adjunta resolución firmada/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByRole('button', { name: /Subsanar solicitud #110/i })).not.toBeInTheDocument()
   })
 })
