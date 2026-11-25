@@ -4,7 +4,26 @@ import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../context/AuthContext'
 import { AppRoutes } from '../routes/AppRoutes'
 import { AUTH_TOKEN_STORAGE_KEY } from '../services/api.client'
+import type { PageResponse } from '../types/api.types'
 import type { AsociacionBeneficiario, SolicitudCambio } from '../types/expediente.types'
+
+function makePageResponse(
+  content: SolicitudCambio[],
+  page = 0,
+  size = 20,
+  totalElements = content.length
+): PageResponse<SolicitudCambio> {
+  const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / size)
+  return {
+    content,
+    page,
+    size,
+    totalElements,
+    totalPages,
+    first: page === 0,
+    last: totalPages === 0 || page >= totalPages - 1,
+  }
+}
 
 function makeJwt(payload: Record<string, unknown>): string {
   const b64 = (obj: Record<string, unknown>) =>
@@ -92,7 +111,7 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     // 3. PERSONAL_VALIDADOR solo con ASOCIACION_REVOCAR_VALIDAR arranca directo en Bandeja Cuatro Ojos
     sessionStorage.clear()
     globalThis.fetch = vi.fn().mockResolvedValueOnce(
-      new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      new Response(JSON.stringify(makePageResponse([])), { status: 200, headers: { 'Content-Type': 'application/json' } })
     ) as typeof fetch
     setSessionUser({
       id: PV_UUID,
@@ -174,9 +193,10 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.endsWith('/solicitudes-cambio/pendientes') && method === 'GET') {
+      if (url.includes('/solicitudes-cambio/pendientes') && method === 'GET') {
+        const rows = solicitudes.filter((s) => s.estadoSolicitud === 'PENDIENTE')
         return new Response(
-          JSON.stringify(solicitudes.filter((s) => s.estadoSolicitud === 'PENDIENTE')),
+          JSON.stringify(makePageResponse(rows)),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
@@ -345,14 +365,14 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/solicitudes-cambio/pendientes')) {
+      if (url.includes('/solicitudes-cambio/pendientes')) {
         if (step === 0) {
-          return new Response(JSON.stringify([pending]), {
+          return new Response(JSON.stringify(makePageResponse([pending])), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           })
         }
-        return new Response(JSON.stringify([]), {
+        return new Response(JSON.stringify(makePageResponse([])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -432,8 +452,8 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([pendingStale]), {
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify(makePageResponse([pendingStale])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -571,9 +591,10 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.endsWith('/solicitudes-cambio/pendientes') && method === 'GET') {
+      if (url.includes('/solicitudes-cambio/pendientes') && method === 'GET') {
+        const rows = solicitud.estadoSolicitud === 'PENDIENTE' ? [solicitud] : []
         return new Response(
-          JSON.stringify(solicitud.estadoSolicitud === 'PENDIENTE' ? [solicitud] : []),
+          JSON.stringify(makePageResponse(rows)),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }

@@ -2,11 +2,35 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { SolicitudesValidacionPanel } from '../components/judicial/SolicitudesValidacionPanel'
 import { AUTH_TOKEN_STORAGE_KEY } from '../services/api.client'
+import { judicialService } from '../services/judicial.service'
+import type { PageResponse } from '../types/api.types'
 import type {
   AsociacionBeneficiario,
   SolicitudActuacion,
   SolicitudCambio,
 } from '../types/expediente.types'
+
+function makePageResponse(
+  content: SolicitudCambio[],
+  page = 0,
+  size = 20,
+  totalElements = content.length
+): PageResponse<SolicitudCambio> {
+  const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / size)
+  return {
+    content,
+    page,
+    size,
+    totalElements,
+    totalPages,
+    first: page === 0,
+    last: totalPages === 0 || page >= totalPages - 1,
+  }
+}
+
+function parseQueryParams(url: string): URLSearchParams {
+  return new URL(url, 'http://localhost').searchParams
+}
 
 function makeJwt(payload: Record<string, unknown>): string {
   const b64 = (obj: Record<string, unknown>) =>
@@ -84,8 +108,10 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
+        const tipo = parseQueryParams(url).get('tipoCambio')
+        const base = approved ? [] : tipo === 'REVOCACION_ASOCIACION' ? [pendingRevocacion] : [pendingRevocacion, pendingDeposito]
         return new Response(
-          JSON.stringify(approved ? [] : [pendingRevocacion, pendingDeposito]),
+          JSON.stringify(makePageResponse(base)),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
       }
@@ -164,7 +190,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([pendingRevocacion]), {
+        return new Response(JSON.stringify(makePageResponse([pendingRevocacion])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -241,7 +267,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([subsanadaPendiente]), {
+        return new Response(JSON.stringify(makePageResponse([subsanadaPendiente])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -332,7 +358,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([]), {
+        return new Response(JSON.stringify(makePageResponse([])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -398,7 +424,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([pendingRevocacion]), {
+        return new Response(JSON.stringify(makePageResponse([pendingRevocacion])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -514,7 +540,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/solicitudes-cambio/pendientes')) {
-        return new Response(JSON.stringify([]), {
+        return new Response(JSON.stringify(makePageResponse([])), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -585,5 +611,349 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
     expect(screen.getByText(/Plazo vencido sin subsanación/i)).toBeInTheDocument()
     expect(screen.getAllByText(/Falta adjuntar resolución judicial/i).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('FIX-03 contrato y navegación: primera página, intermedia, última, vacía y límites Anterior/Siguiente', async () => {
+    const p0Item: SolicitudCambio = { ...pendingRevocacion, idSolicitudCambio: 201 }
+    const p1Item: SolicitudCambio = { ...pendingRevocacion, idSolicitudCambio: 202 }
+    const p2Item: SolicitudCambio = { ...pendingRevocacion, idSolicitudCambio: 203 }
+
+    const requestedPages: Array<{ page: string | null; size: string | null }> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        const sp = parseQueryParams(url)
+        requestedPages.push({ page: sp.get('page'), size: sp.get('size') })
+        const pageNum = Number(sp.get('page') ?? '0')
+        const item = pageNum === 0 ? p0Item : pageNum === 1 ? p1Item : p2Item
+        return new Response(JSON.stringify(makePageResponse([item], pageNum, 1, 3)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        canValidateRevocations={true}
+        currentUserId={VALIDADOR_UUID}
+        pageSize={1}
+      />
+    )
+
+    // Primera página: Anterior deshabilitado, Siguiente habilitado
+    await waitFor(() => expect(screen.getByText('#201')).toBeInTheDocument())
+    expect(screen.getByText(/Página 1 de 3/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Anterior$/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Siguiente$/i })).toBeEnabled()
+
+    // Página intermedia: ambos habilitados
+    fireEvent.click(screen.getByRole('button', { name: /^Siguiente$/i }))
+    await waitFor(() => expect(screen.getByText('#202')).toBeInTheDocument())
+    expect(screen.getByText(/Página 2 de 3/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Anterior$/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Siguiente$/i })).toBeEnabled()
+
+    // Última página: Anterior habilitado, Siguiente deshabilitado
+    fireEvent.click(screen.getByRole('button', { name: /^Siguiente$/i }))
+    await waitFor(() => expect(screen.getByText('#203')).toBeInTheDocument())
+    expect(screen.getByText(/Página 3 de 3/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Anterior$/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Siguiente$/i })).toBeDisabled()
+
+    // Volver con Anterior
+    fireEvent.click(screen.getByRole('button', { name: /^Anterior$/i }))
+    await waitFor(() => expect(screen.getByText('#202')).toBeInTheDocument())
+
+    expect(requestedPages).toEqual([
+      { page: '0', size: '1' },
+      { page: '1', size: '1' },
+      { page: '2', size: '1' },
+      { page: '1', size: '1' },
+    ])
+  })
+
+  it('FIX-03 filtro onlyRevocations y authority ASOCIACION_REVOCAR_VALIDAR: reinicia page=0, omite tipoCambio al desactivar y protege actor sin authority', async () => {
+    const calls: Array<{ page: string | null; tipoCambio: string | null }> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        const sp = parseQueryParams(url)
+        const pageNum = Number(sp.get('page') ?? '0')
+        const tipo = sp.get('tipoCambio')
+        calls.push({ page: sp.get('page'), tipoCambio: tipo })
+        if (tipo === 'REVOCACION_ASOCIACION') {
+          const item = pageNum === 0 ? { ...pendingRevocacion, idSolicitudCambio: 301 } : { ...pendingRevocacion, idSolicitudCambio: 302 }
+          return new Response(JSON.stringify(makePageResponse([item], pageNum, 1, 2)), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify(makePageResponse([pendingRevocacion, pendingDeposito], pageNum, 1, 2)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    const view = render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        canValidateRevocations={true}
+        currentUserId={VALIDADOR_UUID}
+        pageSize={1}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('#301')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /^Siguiente$/i }))
+    await waitFor(() => expect(screen.getByText('#302')).toBeInTheDocument())
+
+    // Desactivar checkbox desde página 1 -> reinicia page=0, limpia fila previa (#302) y omite tipoCambio
+    const checkbox = screen.getByRole('checkbox', { name: /Mostrar solo revocaciones/i })
+    fireEvent.click(checkbox)
+    expect(screen.queryByText('#302')).not.toBeInTheDocument()
+
+    await waitFor(() => expect(screen.getByText('#92')).toBeInTheDocument())
+    expect(calls[0]).toEqual({ page: '0', tipoCambio: 'REVOCACION_ASOCIACION' })
+    expect(calls[1]).toEqual({ page: '1', tipoCambio: 'REVOCACION_ASOCIACION' })
+    expect(calls[2]).toEqual({ page: '0', tipoCambio: null })
+    view.unmount()
+
+    // Actor SIN authority ASOCIACION_REVOCAR_VALIDAR: no envía tipoCambio=REVOCACION_ASOCIACION por defecto y checkbox queda deshabilitado
+    sessionStorage.setItem(
+      AUTH_TOKEN_STORAGE_KEY,
+      makeJwt({
+        sub: VALIDADOR_UUID,
+        username: 'validador.depositos',
+        roles: ['PERSONAL_VALIDADOR'],
+        authorities: ['DEPOSITO_VALIDAR'],
+        exp: Math.floor(Date.now() / 1000) + 900,
+      })
+    )
+    calls.length = 0
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+    await waitFor(() => expect(screen.getByText('#92')).toBeInTheDocument())
+    expect(calls).toEqual([{ page: '0', tipoCambio: null }])
+    const disabledCheckbox = screen.getByRole('checkbox', { name: /Mostrar solo revocaciones/i })
+    expect(disabledCheckbox).not.toBeChecked()
+    expect(disabledCheckbox).toBeDisabled()
+  })
+
+  it('FIX-03 recuperación de página vacía: al aprobar último elemento de page=1 vuelve a totalPages-1 (page=0) sin bucle cuando queda vacía', async () => {
+    const p0Item: SolicitudCambio = { ...pendingRevocacion, idSolicitudCambio: 401 }
+    const p1Item: SolicitudCambio = { ...pendingRevocacion, idSolicitudCambio: 402 }
+    let itemsP1 = [p1Item]
+    let itemsP0 = [p0Item]
+    const pendingPagesFetched: number[] = []
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        const pageNum = Number(parseQueryParams(url).get('page') ?? '0')
+        pendingPagesFetched.push(pageNum)
+        const total = itemsP0.length + itemsP1.length
+        const content = pageNum === 0 ? itemsP0 : itemsP1
+        const totalPages = total === 0 ? 0 : Math.ceil(total / 1)
+        return new Response(
+          JSON.stringify({
+            content,
+            page: pageNum,
+            size: 1,
+            totalElements: total,
+            totalPages,
+            first: pageNum === 0,
+            last: totalPages === 0 || pageNum >= totalPages - 1,
+          } satisfies PageResponse<SolicitudCambio>),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/solicitudes-cambio/402') && method === 'GET') {
+        return new Response(JSON.stringify(p1Item), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/solicitudes-cambio/402/aprobar') && method === 'POST') {
+        itemsP1 = []
+        return new Response(
+          JSON.stringify({ ...p1Item, estadoSolicitud: 'APROBADA', idUsuarioValida: VALIDADOR_UUID }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        canValidateRevocations={true}
+        currentUserId={VALIDADOR_UUID}
+        pageSize={1}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('#401')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /^Siguiente$/i }))
+    await waitFor(() => expect(screen.getByText('#402')).toBeInTheDocument())
+
+    // Aprobar el único elemento de page=1
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #402/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aprobar solicitud #402/i })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Aprobar solicitud #402/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
+
+    // Debe recuperar automáticamente a page=0 y mostrar #401 en lugar de pantalla vacía falsa
+    await waitFor(() => {
+      expect(screen.getByText('#401')).toBeInTheDocument()
+      expect(screen.getByText(/Página 1 de 1/i)).toBeInTheDocument()
+    })
+    expect(pendingPagesFetched).toEqual([0, 1, 1, 0])
+
+    // Si totalElements === 0 en respuesta posterior, no entra en bucle
+    itemsP0 = []
+    fireEvent.click(screen.getByRole('button', { name: /Actualizar bandeja/i }))
+    await waitFor(() => expect(screen.getByText(/No hay solicitudes pendientes/i)).toBeInTheDocument())
+    expect(pendingPagesFetched).toEqual([0, 1, 1, 0, 0])
+  })
+
+  it('FIX-03 concurrencia: descarta respuesta lenta obsoleta, no muestra AbortError como fallo y aborta al desmontar', async () => {
+    let resolveSlowFirst: ((resp: Response) => void) | null = null
+    const capturedSignals: Array<AbortSignal | undefined> = []
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        capturedSignals.push(init?.signal)
+        const sp = parseQueryParams(url)
+        const tipo = sp.get('tipoCambio')
+        if (tipo === 'REVOCACION_ASOCIACION' && capturedSignals.length === 1) {
+          // Primera petición lenta: se resolverá tarde con datos viejos
+          return new Promise<Response>((resolve) => {
+            resolveSlowFirst = resolve
+          })
+        }
+        if (tipo === null && capturedSignals.length === 2) {
+          // Segunda petición (filtro desactivado): responde rápido con #92
+          return Promise.resolve(
+            new Response(JSON.stringify(makePageResponse([pendingDeposito])), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          )
+        }
+        // Tercera petición pendiente al desmontar
+        return new Promise<Response>(() => {
+          // queda pendiente para probar abort en unmount
+        })
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }))
+    }) as typeof fetch
+
+    const view = render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        canValidateRevocations={true}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    // Mientras la primera petición está en vuelo, cambiar filtro rápidamente
+    await waitFor(() => expect(capturedSignals).toHaveLength(1))
+    const checkbox = screen.getByRole('checkbox', { name: /Mostrar solo revocaciones/i })
+    fireEvent.click(checkbox)
+
+    await waitFor(() => expect(screen.getByText('#92')).toBeInTheDocument())
+    expect(capturedSignals[0]?.aborted).toBe(true)
+
+    // Ahora llega la respuesta obsoleta de la primera petición: NO debe sobrescribir #92 ni mostrar error
+    resolveSlowFirst?.(
+      new Response(JSON.stringify(makePageResponse([pendingRevocacion])), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    )
+    await Promise.resolve()
+    expect(screen.getByText('#92')).toBeInTheDocument()
+    expect(screen.queryByText('#91')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // Lanzar otra consulta y desmontar mientras está en vuelo: aborta signal limpiamente
+    fireEvent.click(screen.getByRole('button', { name: /Actualizar bandeja/i }))
+    await waitFor(() => expect(capturedSignals).toHaveLength(3))
+    expect(capturedSignals[2]?.aborted).toBe(false)
+    view.unmount()
+    expect(capturedSignals[2]?.aborted).toBe(true)
+  })
+
+  it('FIX-03 regresión HTTP 403 en bandeja o aprobación y contrato judicialService.listarSolicitudesPendientes', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(
+          JSON.stringify({
+            type: 'https://pj.ayacucho.gob.pe/errors/forbidden',
+            title: 'Acceso denegado',
+            status: 403,
+            detail: 'No tiene permiso para realizar esta operación',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        canValidateRevocations={true}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/No tiene permiso para realizar esta operación/i)).toBeInTheDocument()
+    })
+
+    // Verificar serialización de parámetros y propagación de AbortSignal en judicialService
+    const controller = new AbortController()
+    globalThis.fetch = vi.fn(async () =>
+      new Response(JSON.stringify(makePageResponse([pendingRevocacion], 2, 10, 21)), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    ) as typeof fetch
+
+    const pageResp = await judicialService.listarSolicitudesPendientes({
+      page: 2,
+      size: 10,
+      signal: controller.signal,
+    })
+    expect(pageResp.content).toHaveLength(1)
+    expect(pageResp.page).toBe(2)
+    expect(pageResp.totalElements).toBe(21)
+
+    const [calledUrl, calledInit] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ]
+    const sp = parseQueryParams(calledUrl)
+    expect(sp.get('page')).toBe('2')
+    expect(sp.get('size')).toBe('10')
+    expect(sp.has('tipoCambio')).toBe(false)
+    expect(calledInit.signal).toBe(controller.signal)
   })
 })
