@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Entidad JPA para la tabla 'beneficiario_expediente'.
@@ -62,6 +63,15 @@ public class BeneficiarioExpediente {
     @Column(name = "creado_en", nullable = false, updatable = false)
     private Instant creadoEn;
 
+    @Column(name = "id_usuario_registra", updatable = false)
+    private UUID idUsuarioRegistra;
+
+    @Column(name = "id_usuario_revoca")
+    private UUID idUsuarioRevoca;
+
+    @Column(name = "id_solicitud_revocacion")
+    private Long idSolicitudRevocacion;
+
     public BeneficiarioExpediente() {
     }
 
@@ -69,6 +79,15 @@ public class BeneficiarioExpediente {
                                   String relacionExpediente, Instant fechaAsociacion, Instant fechaInicio,
                                   Instant fechaFin, EstadoAsociacion estadoAsociacion, boolean autorizado,
                                   String motivoDesvinculacion, String observacion, Instant creadoEn) {
+        this(idRelacion, beneficiario, expediente, relacionExpediente, fechaAsociacion, fechaInicio, fechaFin,
+             estadoAsociacion, autorizado, motivoDesvinculacion, observacion, creadoEn, null, null, null);
+    }
+
+    public BeneficiarioExpediente(Long idRelacion, Beneficiario beneficiario, Expediente expediente,
+                                  String relacionExpediente, Instant fechaAsociacion, Instant fechaInicio,
+                                  Instant fechaFin, EstadoAsociacion estadoAsociacion, boolean autorizado,
+                                  String motivoDesvinculacion, String observacion, Instant creadoEn,
+                                  UUID idUsuarioRegistra, UUID idUsuarioRevoca, Long idSolicitudRevocacion) {
         this.idRelacion = idRelacion;
         this.beneficiario = beneficiario;
         this.expediente = expediente;
@@ -81,6 +100,9 @@ public class BeneficiarioExpediente {
         this.motivoDesvinculacion = motivoDesvinculacion;
         this.observacion = observacion;
         this.creadoEn = creadoEn;
+        this.idUsuarioRegistra = idUsuarioRegistra;
+        this.idUsuarioRevoca = idUsuarioRevoca;
+        this.idSolicitudRevocacion = idSolicitudRevocacion;
     }
 
     @PrePersist
@@ -126,10 +148,27 @@ public class BeneficiarioExpediente {
      * Revoca de forma inmediata la autorización procesal del beneficiario.
      */
     public void revocar(String motivo, Instant fechaCorte) {
+        revocar(motivo, fechaCorte, null, null);
+    }
+
+    /**
+     * Revoca la autorización procesal con trazabilidad completa del flujo cuatro ojos.
+     */
+    public void revocar(String motivo, Instant fechaCorte, UUID idUsuarioRevoca, Long idSolicitudRevocacion) {
+        if (this.estadoAsociacion != null && this.estadoAsociacion != EstadoAsociacion.ACTIVO) {
+            throw new IllegalStateException(
+                "No se puede revocar una asociación en estado " + this.estadoAsociacion);
+        }
         this.estadoAsociacion = EstadoAsociacion.REVOCADO;
         this.autorizado = false;
         this.fechaFin = fechaCorte != null ? fechaCorte : Instant.now();
         this.motivoDesvinculacion = motivo;
+        if (idUsuarioRevoca != null) {
+            this.idUsuarioRevoca = idUsuarioRevoca;
+        }
+        if (idSolicitudRevocacion != null) {
+            this.idSolicitudRevocacion = idSolicitudRevocacion;
+        }
     }
 
     public Long getIdRelacion() { return idRelacion; }
@@ -156,6 +195,12 @@ public class BeneficiarioExpediente {
     public void setObservacion(String observacion) { this.observacion = observacion; }
     public Instant getCreadoEn() { return creadoEn; }
     public void setCreadoEn(Instant creadoEn) { this.creadoEn = creadoEn; }
+    public UUID getIdUsuarioRegistra() { return idUsuarioRegistra; }
+    public void setIdUsuarioRegistra(UUID idUsuarioRegistra) { this.idUsuarioRegistra = idUsuarioRegistra; }
+    public UUID getIdUsuarioRevoca() { return idUsuarioRevoca; }
+    public void setIdUsuarioRevoca(UUID idUsuarioRevoca) { this.idUsuarioRevoca = idUsuarioRevoca; }
+    public Long getIdSolicitudRevocacion() { return idSolicitudRevocacion; }
+    public void setIdSolicitudRevocacion(Long idSolicitudRevocacion) { this.idSolicitudRevocacion = idSolicitudRevocacion; }
 
     public static Builder builder() { return new Builder(); }
 
@@ -172,6 +217,9 @@ public class BeneficiarioExpediente {
         private String motivoDesvinculacion;
         private String observacion;
         private Instant creadoEn;
+        private UUID idUsuarioRegistra;
+        private UUID idUsuarioRevoca;
+        private Long idSolicitudRevocacion;
 
         public Builder idRelacion(Long idRelacion) { this.idRelacion = idRelacion; return this; }
         public Builder beneficiario(Beneficiario beneficiario) { this.beneficiario = beneficiario; return this; }
@@ -185,11 +233,14 @@ public class BeneficiarioExpediente {
         public Builder motivoDesvinculacion(String motivoDesvinculacion) { this.motivoDesvinculacion = motivoDesvinculacion; return this; }
         public Builder observacion(String observacion) { this.observacion = observacion; return this; }
         public Builder creadoEn(Instant creadoEn) { this.creadoEn = creadoEn; return this; }
+        public Builder idUsuarioRegistra(UUID idUsuarioRegistra) { this.idUsuarioRegistra = idUsuarioRegistra; return this; }
+        public Builder idUsuarioRevoca(UUID idUsuarioRevoca) { this.idUsuarioRevoca = idUsuarioRevoca; return this; }
+        public Builder idSolicitudRevocacion(Long idSolicitudRevocacion) { this.idSolicitudRevocacion = idSolicitudRevocacion; return this; }
 
         public BeneficiarioExpediente build() {
             return new BeneficiarioExpediente(idRelacion, beneficiario, expediente, relacionExpediente, fechaAsociacion,
                                               fechaInicio, fechaFin, estadoAsociacion, autorizado, motivoDesvinculacion,
-                                              observacion, creadoEn);
+                                              observacion, creadoEn, idUsuarioRegistra, idUsuarioRevoca, idSolicitudRevocacion);
         }
     }
 

@@ -13,11 +13,13 @@ public enum EstadoSolicitud {
         return this == APROBADA || this == RECHAZADA;
     }
 
+    /**
+     * Valida exclusivamente transiciones reales hacia un nuevo estado.
+     * Los estados terminales (APROBADA, RECHAZADA) y la repetición sobre el mismo estado
+     * no constituyen transiciones válidas (los reintentos idempotentes se manejan en el servicio).
+     */
     public boolean puedeTransicionarHacia(EstadoSolicitud destino) {
-        if (this == destino) {
-            return true;
-        }
-        if (this.isTerminal()) {
+        if (destino == null || this.isTerminal() || this == destino) {
             return false;
         }
         return switch (this) {

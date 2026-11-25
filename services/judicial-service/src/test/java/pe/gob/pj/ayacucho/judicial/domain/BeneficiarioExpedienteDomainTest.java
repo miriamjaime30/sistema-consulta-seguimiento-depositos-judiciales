@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -154,5 +155,30 @@ class BeneficiarioExpedienteDomainTest {
         assertFalse(asoc.isAutorizado());
         assertEquals("Resolución Judicial N° 04 - Revocatoria de Poder", asoc.getMotivoDesvinculacion());
         assertFalse(asoc.isVigenteParaConsulta(ahora));
+    }
+
+    @Test
+    @DisplayName("Debe registrar trazabilidad cuatro ojos al revocar e impedir doble revocación en dominio")
+    void debeRegistrarTrazabilidadYRechazarDobleRevocacionEnDominio() {
+        Instant ahora = Instant.now();
+        UUID registrador = UUID.randomUUID();
+        UUID revocador = UUID.randomUUID();
+        BeneficiarioExpediente asoc = BeneficiarioExpediente.builder()
+            .autorizado(true)
+            .estadoAsociacion(EstadoAsociacion.ACTIVO)
+            .fechaInicio(ahora.minus(5, ChronoUnit.DAYS))
+            .idUsuarioRegistra(registrador)
+            .build();
+
+        asoc.revocar("Resolución 123", ahora, revocador, 42L);
+        assertEquals(EstadoAsociacion.REVOCADO, asoc.getEstadoAsociacion());
+        assertEquals(registrador, asoc.getIdUsuarioRegistra());
+        assertEquals(revocador, asoc.getIdUsuarioRevoca());
+        assertEquals(42L, asoc.getIdSolicitudRevocacion());
+        assertFalse(asoc.isAutorizado());
+
+        assertThrows(IllegalStateException.class, () ->
+            asoc.revocar("Segunda revocación", ahora.plusSeconds(10), UUID.randomUUID(), 43L)
+        );
     }
 }

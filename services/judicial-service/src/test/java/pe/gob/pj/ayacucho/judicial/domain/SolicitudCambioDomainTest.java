@@ -49,4 +49,29 @@ class SolicitudCambioDomainTest {
             solRechazada.resolver(EstadoSolicitud.APROBADA, UUID.randomUUID(), "Reintento indebido")
         );
     }
+
+    @Test
+    @DisplayName("EstadoSolicitud no permite re-transición APROBADA->APROBADA, RECHAZADA->RECHAZADA ni mismo estado")
+    void debeRechazarMismaTransicionYEstadosTerminales() {
+        assertFalse(EstadoSolicitud.APROBADA.puedeTransicionarHacia(EstadoSolicitud.APROBADA));
+        assertFalse(EstadoSolicitud.APROBADA.puedeTransicionarHacia(EstadoSolicitud.RECHAZADA));
+        assertFalse(EstadoSolicitud.APROBADA.puedeTransicionarHacia(EstadoSolicitud.PENDIENTE));
+        assertFalse(EstadoSolicitud.RECHAZADA.puedeTransicionarHacia(EstadoSolicitud.RECHAZADA));
+        assertFalse(EstadoSolicitud.PENDIENTE.puedeTransicionarHacia(EstadoSolicitud.PENDIENTE));
+        assertFalse(EstadoSolicitud.PENDIENTE.puedeTransicionarHacia(null));
+
+        assertTrue(EstadoSolicitud.PENDIENTE.puedeTransicionarHacia(EstadoSolicitud.APROBADA));
+        assertTrue(EstadoSolicitud.PENDIENTE.puedeTransicionarHacia(EstadoSolicitud.OBSERVADA));
+        assertTrue(EstadoSolicitud.PENDIENTE.puedeTransicionarHacia(EstadoSolicitud.RECHAZADA));
+        assertTrue(EstadoSolicitud.OBSERVADA.puedeTransicionarHacia(EstadoSolicitud.PENDIENTE));
+        assertTrue(EstadoSolicitud.OBSERVADA.puedeTransicionarHacia(EstadoSolicitud.RECHAZADA));
+
+        SolicitudCambio solAprobada = SolicitudCambio.builder()
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .estadoSolicitud(EstadoSolicitud.APROBADA)
+            .build();
+        assertThrows(IllegalStateException.class, () ->
+            solAprobada.resolver(EstadoSolicitud.APROBADA, UUID.randomUUID(), "Doble aprobación")
+        );
+    }
 }

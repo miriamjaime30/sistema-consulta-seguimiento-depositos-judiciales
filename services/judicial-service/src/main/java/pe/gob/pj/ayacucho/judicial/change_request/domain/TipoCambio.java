@@ -6,5 +6,6 @@ package pe.gob.pj.ayacucho.judicial.change_request.domain;
 public enum TipoCambio {
     ALTA_DEPOSITO,
     MODIFICACION_DEPOSITO,
-    ANULACION_DEPOSITO
+    ANULACION_DEPOSITO,
+    REVOCACION_ASOCIACION
 }

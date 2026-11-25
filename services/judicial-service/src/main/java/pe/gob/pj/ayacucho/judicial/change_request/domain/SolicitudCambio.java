@@ -1,5 +1,6 @@
 package pe.gob.pj.ayacucho.judicial.change_request.domain;
 
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import jakarta.persistence.*;
@@ -31,6 +32,10 @@ public class SolicitudCambio {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_expediente")
     private Expediente expediente;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "id_relacion", updatable = false)
+    private BeneficiarioExpediente beneficiarioExpediente;
 
     @Column(name = "id_usuario_registra", nullable = false, updatable = false)
     private UUID idUsuarioRegistra;
@@ -77,9 +82,21 @@ public class SolicitudCambio {
                            String datosAnteriores, String datosPropuestos, EstadoSolicitud estadoSolicitud,
                            Instant fechaRegistro, Instant fechaValidacion, String motivoObservacion,
                            UUID documentoSustentoUuid, String documentoHashSha256) {
+        this(idSolicitudCambio, deposito, expediente, null, idUsuarioRegistra, idUsuarioValida,
+             tipoCambio, datosAnteriores, datosPropuestos, estadoSolicitud, fechaRegistro,
+             fechaValidacion, motivoObservacion, documentoSustentoUuid, documentoHashSha256);
+    }
+
+    public SolicitudCambio(Long idSolicitudCambio, DepositoJudicial deposito, Expediente expediente,
+                           BeneficiarioExpediente beneficiarioExpediente,
+                           UUID idUsuarioRegistra, UUID idUsuarioValida, TipoCambio tipoCambio,
+                           String datosAnteriores, String datosPropuestos, EstadoSolicitud estadoSolicitud,
+                           Instant fechaRegistro, Instant fechaValidacion, String motivoObservacion,
+                           UUID documentoSustentoUuid, String documentoHashSha256) {
         this.idSolicitudCambio = idSolicitudCambio;
         this.deposito = deposito;
         this.expediente = expediente;
+        this.beneficiarioExpediente = beneficiarioExpediente;
         this.idUsuarioRegistra = idUsuarioRegistra;
         this.idUsuarioValida = idUsuarioValida;
         this.tipoCambio = tipoCambio;
@@ -122,6 +139,8 @@ public class SolicitudCambio {
     public void setDeposito(DepositoJudicial deposito) { this.deposito = deposito; }
     public Expediente getExpediente() { return expediente; }
     public void setExpediente(Expediente expediente) { this.expediente = expediente; }
+    public BeneficiarioExpediente getBeneficiarioExpediente() { return beneficiarioExpediente; }
+    public void setBeneficiarioExpediente(BeneficiarioExpediente beneficiarioExpediente) { this.beneficiarioExpediente = beneficiarioExpediente; }
     public UUID getIdUsuarioRegistra() { return idUsuarioRegistra; }
     public void setIdUsuarioRegistra(UUID idUsuarioRegistra) { this.idUsuarioRegistra = idUsuarioRegistra; }
     public UUID getIdUsuarioValida() { return idUsuarioValida; }
@@ -151,6 +170,7 @@ public class SolicitudCambio {
         private Long idSolicitudCambio;
         private DepositoJudicial deposito;
         private Expediente expediente;
+        private BeneficiarioExpediente beneficiarioExpediente;
         private UUID idUsuarioRegistra;
         private UUID idUsuarioValida;
         private TipoCambio tipoCambio;
@@ -166,6 +186,7 @@ public class SolicitudCambio {
         public Builder idSolicitudCambio(Long idSolicitudCambio) { this.idSolicitudCambio = idSolicitudCambio; return this; }
         public Builder deposito(DepositoJudicial deposito) { this.deposito = deposito; return this; }
         public Builder expediente(Expediente expediente) { this.expediente = expediente; return this; }
+        public Builder beneficiarioExpediente(BeneficiarioExpediente beneficiarioExpediente) { this.beneficiarioExpediente = beneficiarioExpediente; return this; }
         public Builder idUsuarioRegistra(UUID idUsuarioRegistra) { this.idUsuarioRegistra = idUsuarioRegistra; return this; }
         public Builder idUsuarioValida(UUID idUsuarioValida) { this.idUsuarioValida = idUsuarioValida; return this; }
         public Builder tipoCambio(TipoCambio tipoCambio) { this.tipoCambio = tipoCambio; return this; }
@@ -179,7 +200,8 @@ public class SolicitudCambio {
         public Builder documentoHashSha256(String documentoHashSha256) { this.documentoHashSha256 = documentoHashSha256; return this; }
 
         public SolicitudCambio build() {
-            return new SolicitudCambio(idSolicitudCambio, deposito, expediente, idUsuarioRegistra, idUsuarioValida,
+            return new SolicitudCambio(idSolicitudCambio, deposito, expediente, beneficiarioExpediente,
+                                       idUsuarioRegistra, idUsuarioValida,
                                        tipoCambio, datosAnteriores, datosPropuestos, estadoSolicitud, fechaRegistro,
                                        fechaValidacion, motivoObservacion, documentoSustentoUuid, documentoHashSha256);
         }

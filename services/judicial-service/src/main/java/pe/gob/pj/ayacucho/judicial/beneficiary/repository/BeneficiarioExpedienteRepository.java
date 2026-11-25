@@ -1,8 +1,10 @@
 package pe.gob.pj.ayacucho.judicial.beneficiary.repository;
 
+import jakarta.persistence.LockModeType;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -13,6 +15,12 @@ import java.util.Optional;
 
 @Repository
 public interface BeneficiarioExpedienteRepository extends JpaRepository<BeneficiarioExpediente, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT be FROM BeneficiarioExpediente be WHERE be.idRelacion = :idRelacion")
+    Optional<BeneficiarioExpediente> findByIdWithLock(@Param("idRelacion") Long idRelacion);
+
+    List<BeneficiarioExpediente> findByExpediente_IdExpedienteOrderByFechaInicioDesc(Long idExpediente);
 
     Optional<BeneficiarioExpediente> findByBeneficiario_IdBeneficiarioAndExpediente_IdExpediente(
         Long idBeneficiario, Long idExpediente
