@@ -512,6 +512,12 @@ class JudicialControllersRbacSecurityTest {
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Solicitud"))))
                     .andExpect(status().isForbidden());
 
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion/1/subsanar")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("respuesta", "Subsanación"))))
+                    .andExpect(status().isForbidden());
+
             mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
                             .header("Authorization", "Bearer " + TOKEN_ADMIN)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -557,6 +563,22 @@ class JudicialControllersRbacSecurityTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Mandato revocado"))))
                     .andExpect(status().isCreated());
+
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion/1/subsanar")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("respuesta", "Observación subsanada"))))
+                    .andExpect(status().isOk());
+
+            // Regla documento sustento: presentaDocumento=true sin hash -> 400 RFC 7807
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion/1/subsanar")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                "respuesta", "Adjunto resolución",
+                                "presentaDocumento", true))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
             mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
                             .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
@@ -609,6 +631,12 @@ class JudicialControllersRbacSecurityTest {
                             .content(objectMapper.writeValueAsString(Map.of("motivo", "Sin permiso de solicitud"))))
                     .andExpect(status().isForbidden());
 
+            mockMvc.perform(post("/api/v1/asociaciones/5/solicitudes-revocacion/1/subsanar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("respuesta", "Validador no subsana"))))
+                    .andExpect(status().isForbidden());
+
             mockMvc.perform(post("/api/v1/asociaciones/5/revocar")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -645,6 +673,10 @@ class JudicialControllersRbacSecurityTest {
                     .andExpect(status().isForbidden());
 
             mockMvc.perform(get("/api/v1/solicitudes-cambio/asociacion/5")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/1/actuaciones")
                             .header("Authorization", "Bearer " + TOKEN_ADMIN))
                     .andExpect(status().isForbidden());
 
@@ -722,8 +754,12 @@ class JudicialControllersRbacSecurityTest {
                         .andExpect(status().isOk());
             }
 
-            // Historial por asociación visible con ASOCIACION_CONSULTAR
+            // Historial por asociación y actuaciones visibles con ASOCIACION_CONSULTAR
             mockMvc.perform(get("/api/v1/solicitudes-cambio/asociacion/5")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/1/actuaciones")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
                     .andExpect(status().isOk());
         }

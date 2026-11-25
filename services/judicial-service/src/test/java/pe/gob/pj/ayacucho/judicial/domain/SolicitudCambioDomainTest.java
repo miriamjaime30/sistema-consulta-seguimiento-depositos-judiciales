@@ -74,4 +74,44 @@ class SolicitudCambioDomainTest {
             solAprobada.resolver(EstadoSolicitud.APROBADA, UUID.randomUUID(), "Doble aprobación")
         );
     }
+
+    @Test
+    @DisplayName("Subsanación de solicitud OBSERVADA vuelve a PENDIENTE, incrementa ronda y preserva observadores y motivo previo")
+    void debeSubsanarYPreservarHistorialObservadores() {
+        UUID registrador = UUID.randomUUID();
+        UUID validador1 = UUID.randomUUID();
+        UUID validador2 = UUID.randomUUID();
+
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .idUsuarioRegistra(registrador)
+            .datosPropuestos("{\"motivo\":\"Resolución inicial\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        sol.resolver(EstadoSolicitud.OBSERVADA, validador1, "Falta firma");
+        assertEquals(EstadoSolicitud.OBSERVADA, sol.getEstadoSolicitud());
+        assertEquals(validador1, sol.getIdUsuarioObserva());
+        assertEquals("Falta firma", sol.getMotivoObservacion());
+        assertTrue(sol.fueObservadaPor(validador1));
+
+        sol.subsanarYReenviar(registrador, "Se adjunta firma digital", "a".repeat(64));
+        assertEquals(EstadoSolicitud.PENDIENTE, sol.getEstadoSolicitud());
+        assertEquals(2, sol.getRondaRevision());
+        assertEquals("Falta firma", sol.getMotivoObservacion());
+        assertEquals("Se adjunta firma digital", sol.getRespuestaSubsanacion());
+        assertTrue(sol.fueObservadaPor(validador1));
+
+        // Segunda observación por validador2 conserva ambos observadores
+        sol.resolver(EstadoSolicitud.OBSERVADA, validador2, "Falta fecha en proveído");
+        assertTrue(sol.fueObservadaPor(validador1));
+        assertTrue(sol.fueObservadaPor(validador2));
+        assertEquals(2, sol.obtenerObservadoresUuids().size());
+
+        // No permite subsanar si no está OBSERVADA
+        sol.subsanarYReenviar(registrador, "Fecha corregida", null);
+        assertThrows(IllegalStateException.class, () ->
+            sol.subsanarYReenviar(registrador, "Reintento directo en PENDIENTE", null)
+        );
+    }
 }

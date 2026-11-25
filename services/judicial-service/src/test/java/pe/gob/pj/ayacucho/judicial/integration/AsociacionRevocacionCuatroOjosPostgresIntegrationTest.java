@@ -25,6 +25,7 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SubsanarRevocacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
@@ -47,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -606,5 +608,254 @@ class AsociacionRevocacionCuatroOjosPostgresIntegrationTest {
                 Integer.class, String.valueOf(sol.idSolicitudCambio()));
         assertThat(auditAprobaciones).isZero();
         assertThat(outboxCount).isZero();
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("08. Ciclo multi-ronda OBSERVADA->subsanación->revalidación en PostgreSQL 16, separación de observadores y rechazo")
+    void flujoMultiRondaSubsanacionYRevalidacionEnPostgreSql16() throws Exception {
+        UUID pjOriginal = UUID.randomUUID();
+        UUID pjOtro = UUID.randomUUID();
+        UUID pv1Observa = UUID.randomUUID();
+        UUID pv2Observa = UUID.randomUUID();
+        UUID pv3Aprueba = UUID.randomUUID();
+
+        BeneficiarioExpediente asoc = crearAsociacionActiva(pjOriginal);
+        Long idRel = asoc.getIdRelacion();
+
+        String tokPj = "t08-pj";
+        String tokPjOtro = "t08-pj-otro";
+        String tokPv1 = "t08-pv1";
+        String tokPv2 = "t08-pv2";
+        String tokPv3 = "t08-pv3";
+
+        stubJwt(tokPj, pjOriginal, List.of("PERSONAL_JUDICIAL"),
+                List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_SOLICITAR"));
+        stubJwt(tokPjOtro, pjOtro, List.of("PERSONAL_JUDICIAL"),
+                List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_SOLICITAR"));
+        stubJwt(tokPv1, pv1Observa, List.of("PERSONAL_VALIDADOR"),
+                List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR"));
+        stubJwt(tokPv2, pv2Observa, List.of("PERSONAL_VALIDADOR"),
+                List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR"));
+        stubJwt(tokPv3, pv3Aprueba, List.of("PERSONAL_VALIDADOR"),
+                List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR"));
+
+        // 1. PJ original crea solicitud -> PENDIENTE (ronda 1)
+        MvcResult createRes = mockMvc.perform(post("/api/v1/asociaciones/" + idRel + "/solicitudes-revocacion")
+                        .header("Authorization", "Bearer " + tokPj)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Mandato inicial\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long idSol = objectMapper.readTree(createRes.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
+
+        // 2. PV1 observa (ronda 1) -> OBSERVADA
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/observar")
+                        .header("Authorization", "Bearer " + tokPv1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Falta resolución adjunta\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estadoSolicitud").value("OBSERVADA"))
+                .andExpect(jsonPath("$.idUsuarioObserva").value(pv1Observa.toString()));
+
+        // Otro operador con la misma authority recibe 403 al intentar subsanar
+        mockMvc.perform(post("/api/v1/asociaciones/" + idRel + "/solicitudes-revocacion/" + idSol + "/subsanar")
+                        .header("Authorization", "Bearer " + tokPjOtro)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"respuesta\":\"Intento por otro operador\"}"))
+                .andExpect(status().isForbidden());
+
+        // 3. PJ original subsana sin documento (hash opcional) -> PENDIENTE (ronda 2)
+        mockMvc.perform(post("/api/v1/asociaciones/" + idRel + "/solicitudes-revocacion/" + idSol + "/subsanar")
+                        .header("Authorization", "Bearer " + tokPj)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"respuesta\":\"Se aclara número de resolución\",\"presentaDocumento\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idSolicitudCambio").value(idSol))
+                .andExpect(jsonPath("$.estadoSolicitud").value("PENDIENTE"))
+                .andExpect(jsonPath("$.rondaRevision").value(2))
+                .andExpect(jsonPath("$.motivoObservacion").value("Falta resolución adjunta"));
+
+        // PV1 que observó NO puede aprobar (422 Java + CHECK PostgreSQL)
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/aprobar")
+                        .header("Authorization", "Bearer " + tokPv1))
+                .andExpect(status().isUnprocessableEntity());
+
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "UPDATE solicitud_cambio SET estado_solicitud = 'APROBADA', id_usuario_valida = ? WHERE id_solicitud_cambio = ?",
+                pv1Observa, idSol))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        // 4. PV2 observa nuevamente (ronda 2) -> PJ original subsana con hash (ronda 3)
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/observar")
+                        .header("Authorization", "Bearer " + tokPv2)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Adjuntar hash SHA-256\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.validadoresObservadores.length()").value(2));
+
+        mockMvc.perform(post("/api/v1/asociaciones/" + idRel + "/solicitudes-revocacion/" + idSol + "/subsanar")
+                        .header("Authorization", "Bearer " + tokPj)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "respuesta", "Documento adjuntado",
+                                "presentaDocumento", true,
+                                "documentoHashSha256", "d".repeat(64)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rondaRevision").value(3));
+
+        // Ni PV1 ni PV2 pueden aprobar
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/aprobar")
+                        .header("Authorization", "Bearer " + tokPv1))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/aprobar")
+                        .header("Authorization", "Bearer " + tokPv2))
+                .andExpect(status().isUnprocessableEntity());
+
+        // 5. PV3 distinto aprueba -> APROBADA y asociación REVOCADO
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSol + "/aprobar")
+                        .header("Authorization", "Bearer " + tokPv3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estadoSolicitud").value("APROBADA"))
+                .andExpect(jsonPath("$.idUsuarioValida").value(pv3Aprueba.toString()))
+                .andExpect(jsonPath("$.motivoObservacion").value("Adjuntar hash SHA-256"));
+
+        // Historial cronológico completo en auditoria_judicial (6 actuaciones)
+        mockMvc.perform(get("/api/v1/solicitudes-cambio/" + idSol + "/actuaciones")
+                        .header("Authorization", "Bearer " + tokPv3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$[0].accion").value("SOLICITUD_REGISTRADA"))
+                .andExpect(jsonPath("$[1].accion").value("SOLICITUD_OBSERVADA"))
+                .andExpect(jsonPath("$[2].accion").value("SOLICITUD_SUBSANADA"))
+                .andExpect(jsonPath("$[3].accion").value("SOLICITUD_OBSERVADA"))
+                .andExpect(jsonPath("$[4].accion").value("SOLICITUD_SUBSANADA"))
+                .andExpect(jsonPath("$[5].accion").value("SOLICITUD_APROBADA"));
+
+        // 6. En otra asociación: OBSERVADA -> RECHAZADA conserva motivoObservacion y libera índice
+        BeneficiarioExpediente asoc2 = crearAsociacionActiva(pjOriginal);
+        SolicitudCambioResponse s2 = solicitudService.solicitarRevocacionAsociacion(
+                asoc2.getIdRelacion(), new SolicitarRevocacionAsociacionRequest("Solicitud 2"), pjOriginal, "10.0.0.1");
+        solicitudService.observar(s2.idSolicitudCambio(), "Observación previa", pv1Observa, "10.0.0.2");
+
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/" + s2.idSolicitudCambio() + "/rechazar")
+                        .header("Authorization", "Bearer " + tokPv1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"motivo\":\"Rechazo definitivo\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estadoSolicitud").value("RECHAZADA"))
+                .andExpect(jsonPath("$.motivoObservacion").value("Observación previa"))
+                .andExpect(jsonPath("$.motivoResolucion").value("Rechazo definitivo"));
+
+        // Asociación sigue ACTIVA y terminal RECHAZADA no puede subsanarse ni reabrirse
+        assertThat(asociacionRepository.findById(asoc2.getIdRelacion()).orElseThrow().getEstadoAsociacion())
+                .isEqualTo(EstadoAsociacion.ACTIVO);
+        mockMvc.perform(post("/api/v1/asociaciones/" + asoc2.getIdRelacion() + "/solicitudes-revocacion/" + s2.idSolicitudCambio() + "/subsanar")
+                        .header("Authorization", "Bearer " + tokPj)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"respuesta\":\"No debe reabrirse\"}"))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName("09. Concurrencia, idempotencia y rollback real en PostgreSQL 16 durante subsanación")
+    void concurrenciaIdempotenciaYRollbackEnSubsanacionPostgreSql16() throws Exception {
+        UUID pj = UUID.randomUUID();
+        UUID pv = UUID.randomUUID();
+        BeneficiarioExpediente asoc = crearAsociacionActiva(pj);
+        Long idRel = asoc.getIdRelacion();
+
+        SolicitudCambioResponse creada = solicitudService.solicitarRevocacionAsociacion(
+                idRel, new SolicitarRevocacionAsociacionRequest("Base"), pj, "10.0.0.1");
+        solicitudService.observar(creada.idSolicitudCambio(), "Corregir dato", pv, "10.0.0.2");
+
+        // 1. Dos subsanaciones concurrentes con distinto payload: exactamente 1 gana y 1 falla
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<SolicitudCambioResponse> ok = Collections.synchronizedList(new ArrayList<>());
+        List<Throwable> fail = Collections.synchronizedList(new ArrayList<>());
+
+        Callable<Void> t1 = () -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            try {
+                ok.add(solicitudService.subsanarRevocacionAsociacion(
+                        idRel, creada.idSolicitudCambio(),
+                        new SubsanarRevocacionRequest("Subsanación A"),
+                        pj, "10.0.0.10", Set.of("ASOCIACION_REVOCAR_SOLICITAR")));
+            } catch (Throwable t) {
+                fail.add(t);
+            }
+            return null;
+        };
+        Callable<Void> t2 = () -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            try {
+                ok.add(solicitudService.subsanarRevocacionAsociacion(
+                        idRel, creada.idSolicitudCambio(),
+                        new SubsanarRevocacionRequest("Subsanación B"),
+                        pj, "10.0.0.11", Set.of("ASOCIACION_REVOCAR_SOLICITAR")));
+            } catch (Throwable t) {
+                fail.add(t);
+            }
+            return null;
+        };
+
+        for (Future<Void> f : pool.invokeAll(List.of(t1, t2))) {
+            f.get(10, TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+
+        assertThat(ok).hasSize(1);
+        assertThat(fail).hasSize(1);
+        assertThat(fail.get(0)).isInstanceOf(EstadoInvalidoException.class);
+        assertThat(ok.get(0).rondaRevision()).isEqualTo(2);
+
+        // 2. Reintento idempotente con mismo payload ganador no duplica auditoría ni outbox
+        String respuestaGanadora = ok.get(0).respuestaSubsanacion();
+        SolicitudCambioResponse idempotente = solicitudService.subsanarRevocacionAsociacion(
+                idRel, creada.idSolicitudCambio(),
+                new SubsanarRevocacionRequest(respuestaGanadora),
+                pj, "10.0.0.10", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+        assertThat(idempotente.rondaRevision()).isEqualTo(2);
+
+        Integer subsanacionesAudit = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad='solicitud_cambio' AND id_entidad=? AND accion='SOLICITUD_SUBSANADA'",
+                Integer.class, String.valueOf(creada.idSolicitudCambio()));
+        Integer outboxCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo='solicitud_cambio' AND agregado_id=?",
+                Integer.class, String.valueOf(creada.idSolicitudCambio()));
+        assertThat(subsanacionesAudit).isEqualTo(1);
+        assertThat(outboxCount).isZero();
+
+        // 3. Rollback atómico real en PostgreSQL si falla la auditoría al subsanar otra solicitud
+        BeneficiarioExpediente asocRb = crearAsociacionActiva(pj);
+        SolicitudCambioResponse solRb = solicitudService.solicitarRevocacionAsociacion(
+                asocRb.getIdRelacion(), new SolicitarRevocacionAsociacionRequest("Rollback subsanar"), pj, "10.0.0.1");
+        solicitudService.observar(solRb.idSolicitudCambio(), "Obs rollback", pv, "10.0.0.2");
+
+        // Hash inválido largo o violación en BD tras flush forzado mediante check constraint de hash en tabla
+        jdbcTemplate.execute(
+                "CREATE OR REPLACE FUNCTION fn_test_fail_subsanacion_audit() RETURNS TRIGGER AS $$ "
+                + "BEGIN IF NEW.accion = 'SOLICITUD_SUBSANADA' AND NEW.id_entidad = '" + solRb.idSolicitudCambio() + "' "
+                + "THEN RAISE EXCEPTION 'Fallo simulado de auditoría' USING ERRCODE = '23514'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql;");
+        jdbcTemplate.execute(
+                "CREATE TRIGGER trg_test_fail_subsanacion_audit BEFORE INSERT ON auditoria_judicial "
+                + "FOR EACH ROW EXECUTE FUNCTION fn_test_fail_subsanacion_audit();");
+        try {
+            assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+                    asocRb.getIdRelacion(), solRb.idSolicitudCambio(),
+                    new SubsanarRevocacionRequest("Texto que debe revertirse"),
+                    pj, "10.0.0.20", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER IF EXISTS trg_test_fail_subsanacion_audit ON auditoria_judicial;");
+            jdbcTemplate.execute("DROP FUNCTION IF EXISTS fn_test_fail_subsanacion_audit();");
+        }
+
+        SolicitudCambio trasRollback = solicitudRepository.findById(solRb.idSolicitudCambio()).orElseThrow();
+        assertThat(trasRollback.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.OBSERVADA);
+        assertThat(trasRollback.getRondaRevision()).isEqualTo(1);
+        assertThat(trasRollback.getRespuestaSubsanacion()).isNull();
     }
 }

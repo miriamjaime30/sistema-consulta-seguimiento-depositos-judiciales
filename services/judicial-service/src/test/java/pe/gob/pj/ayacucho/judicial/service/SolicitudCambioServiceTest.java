@@ -3,16 +3,20 @@ package pe.gob.pj.ayacucho.judicial.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.security.access.AccessDeniedException;
+import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
+import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SubsanarRevocacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudActuacionResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.repository.SolicitudCambioRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
@@ -66,6 +70,9 @@ class SolicitudCambioServiceTest {
     private AuditoriaJudicialService auditoria;
 
     @Mock
+    private AuditoriaJudicialRepository auditoriaRepository;
+
+    @Mock
     private OutboxService outboxService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -80,7 +87,7 @@ class SolicitudCambioServiceTest {
     void setUp() {
         solicitudService = new SolicitudCambioService(
             solicitudRepository, depositoRepository, expedienteRepository,
-            asociacionRepository, auditoria, outboxService, objectMapper);
+            asociacionRepository, auditoria, auditoriaRepository, outboxService, objectMapper);
         usuarioRegistrador = UUID.randomUUID();
         usuarioValidador = UUID.randomUUID();
         solicitudPendiente = SolicitudCambio.builder()
@@ -389,5 +396,191 @@ class SolicitudCambioServiceTest {
         solicitudPendiente.setEstadoSolicitud(EstadoSolicitud.RECHAZADA);
         assertThatThrownBy(() -> solicitudService.aprobar(1L, usuarioValidador, "127.0.0.1"))
             .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("TASK-RBAC-07: Subsanación exitosa, control de autoría/authority, regla documento, no-Outbox e idempotencia")
+    void subsanarRevocacion_autoridadAutoriaReglaDocumentoEIdempotencia() {
+        UUID otroOperador = UUID.randomUUID();
+        String hashValido = "c".repeat(64);
+        SolicitudCambio solicitudObservada = SolicitudCambio.builder()
+            .idSolicitudCambio(90L)
+            .beneficiarioExpediente(asociacionActiva)
+            .expediente(asociacionActiva.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Mandato revocado\"}")
+            .estadoSolicitud(EstadoSolicitud.OBSERVADA)
+            .idUsuarioValida(usuarioValidador)
+            .idUsuarioObserva(usuarioValidador)
+            .motivoObservacion("Falta adjuntar resolución")
+            .validadoresObservadores("[\"" + usuarioValidador + "\"]")
+            .build();
+
+        // Sin authority -> AccessDeniedException
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Respuesta"), usuarioRegistrador, "10.0.0.1",
+            Set.of("ASOCIACION_CONSULTAR")))
+            .isInstanceOf(AccessDeniedException.class);
+
+        // Regla documento: presentaDocumento=true sin hash -> IllegalArgumentException
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Adjunto resolución", true, "  "),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("SHA-256");
+
+        when(solicitudRepository.findByIdWithLock(90L)).thenReturn(Optional.of(solicitudObservada));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Otro usuario con la misma authority no puede subsanar
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Intento tercero"), otroOperador, "10.0.0.2",
+            Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(AccessDeniedException.class);
+
+        // Solicitante original subsana correctamente
+        SolicitudCambioResponse resp = solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Se adjunta resolución firmada", true, hashValido),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(resp.rondaRevision()).isEqualTo(2);
+        assertThat(resp.motivoObservacion()).isEqualTo("Falta adjuntar resolución");
+        assertThat(resp.respuestaSubsanacion()).isEqualTo("Se adjunta resolución firmada");
+        assertThat(resp.documentoSubsanacionHashSha256()).isEqualTo(hashValido);
+        assertThat(resp.idUsuarioSubsana()).isEqualTo(usuarioRegistrador);
+        assertThat(asociacionActiva.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.ACTIVO);
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("90"), anyString(), eq("10.0.0.1"));
+
+        // Reintento idempotente con mismo payload retorna 200 sin duplicar auditoría ni ronda
+        SolicitudCambioResponse retry = solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Se adjunta resolución firmada", true, hashValido),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+        assertThat(retry.rondaRevision()).isEqualTo(2);
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("90"), anyString(), anyString());
+
+        // Intento con payload distinto estando PENDIENTE falla
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 90L, new SubsanarRevocacionRequest("Otro texto"), usuarioRegistrador, "10.0.0.1",
+            Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+    }
+
+    @Test
+    @DisplayName("TASK-RBAC-07: Separación de validadores bloquea al observador, acepta validador distinto, protege depósitos y rechaza OBSERVADA")
+    void revalidacionYAlcanceExclusivoRevocacion() {
+        UUID validador2 = UUID.randomUUID();
+        UUID validador3 = UUID.randomUUID();
+
+        // Solicitud de depósito NO admite subsanación (alcance exclusivo REVOCACION_ASOCIACION)
+        solicitudPendiente.setEstadoSolicitud(EstadoSolicitud.OBSERVADA);
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 1L, new SubsanarRevocacionRequest("No aplica"), usuarioRegistrador, "10.0.0.1",
+            Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+
+        // Solicitud de revocación observada previamente por usuarioValidador y validador2
+        SolicitudCambio solMultiRonda = SolicitudCambio.builder()
+            .idSolicitudCambio(91L)
+            .beneficiarioExpediente(asociacionActiva)
+            .expediente(asociacionActiva.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .idUsuarioSubsana(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Revocación final\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .idUsuarioObserva(validador2)
+            .motivoObservacion("Última observación")
+            .respuestaSubsanacion("Última subsanación")
+            .rondaRevision(3)
+            .validadoresObservadores("[\"" + usuarioValidador + "\",\"" + validador2 + "\"]")
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(91L)).thenReturn(Optional.of(solMultiRonda));
+
+        // Ni observador 1 ni observador 2 ni solicitante pueden aprobar
+        for (UUID prohibido : List.of(usuarioRegistrador, usuarioValidador, validador2)) {
+            assertThatThrownBy(() -> solicitudService.aprobar(
+                91L, prohibido, "10.0.0.9", Set.of("ASOCIACION_REVOCAR_VALIDAR")))
+                .isInstanceOf(AutoaprobacionException.class);
+        }
+
+        // Validador3 distinto sí puede aprobar y conserva motivoObservacion previo
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(asociacionRepository.save(any(BeneficiarioExpediente.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse aprobada = solicitudService.aprobar(
+            91L, validador3, "10.0.0.10", Set.of("ASOCIACION_REVOCAR_VALIDAR"));
+        assertThat(aprobada.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(aprobada.idUsuarioValida()).isEqualTo(validador3);
+        assertThat(aprobada.motivoObservacion()).isEqualTo("Última observación");
+        assertThat(asociacionActiva.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.REVOCADO);
+
+        // Terminal APROBADA no admite subsanación
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 91L, new SubsanarRevocacionRequest("Reabrir"), usuarioRegistrador, "10.0.0.1",
+            Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+    }
+
+    @Test
+    @DisplayName("TASK-RBAC-07: Rechazo desde OBSERVADA conserva motivo de observación, no revoca asociación e historial lee auditoría")
+    void rechazarDesdeObservadaYConsultarActuaciones() {
+        SolicitudCambio solObservada = SolicitudCambio.builder()
+            .idSolicitudCambio(92L)
+            .beneficiarioExpediente(asociacionActiva)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Motivo inicial\"}")
+            .estadoSolicitud(EstadoSolicitud.OBSERVADA)
+            .idUsuarioObserva(usuarioValidador)
+            .motivoObservacion("Falta documento")
+            .build();
+        when(solicitudRepository.findByIdWithLock(92L)).thenReturn(Optional.of(solObservada));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse rechazada = solicitudService.rechazar(
+            92L, "Desistimiento del pedido", usuarioValidador, "10.0.0.4", Set.of("ASOCIACION_REVOCAR_VALIDAR"));
+
+        assertThat(rechazada.estadoSolicitud()).isEqualTo(EstadoSolicitud.RECHAZADA);
+        assertThat(rechazada.motivoObservacion()).isEqualTo("Falta documento");
+        assertThat(rechazada.motivoResolucion()).isEqualTo("Desistimiento del pedido");
+        assertThat(asociacionActiva.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.ACTIVO);
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+
+        when(solicitudRepository.findById(92L)).thenReturn(Optional.of(solObservada));
+        when(auditoriaRepository.findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc("solicitud_cambio", "92"))
+            .thenReturn(List.of(
+                AuditoriaJudicial.builder()
+                    .idAuditoria(10L)
+                    .idUsuario(usuarioRegistrador)
+                    .accion("SOLICITUD_REGISTRADA")
+                    .entidad("solicitud_cambio")
+                    .idEntidad("92")
+                    .fechaOperacion(Instant.now().minusSeconds(60))
+                    .detalle("{\"tipoActuacion\":\"REGISTRO\",\"estadoNuevo\":\"PENDIENTE\",\"rondaRevision\":1}")
+                    .build(),
+                AuditoriaJudicial.builder()
+                    .idAuditoria(11L)
+                    .idUsuario(usuarioValidador)
+                    .accion("SOLICITUD_OBSERVADA")
+                    .entidad("solicitud_cambio")
+                    .idEntidad("92")
+                    .fechaOperacion(Instant.now().minusSeconds(30))
+                    .detalle("{\"tipoActuacion\":\"OBSERVACION\",\"estadoAnterior\":\"PENDIENTE\",\"estadoNuevo\":\"OBSERVADA\",\"motivoObservacion\":\"Falta documento\",\"rondaRevision\":1}")
+                    .build()
+            ));
+
+        List<SolicitudActuacionResponse> actuaciones = solicitudService.historialActuaciones(
+            92L, Set.of("ASOCIACION_CONSULTAR"));
+        assertThat(actuaciones).hasSize(2);
+        assertThat(actuaciones.get(1).motivoObservacion()).isEqualTo("Falta documento");
     }
 }
