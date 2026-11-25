@@ -4,6 +4,8 @@ import jakarta.persistence.LockModeType;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -26,6 +28,22 @@ public interface SolicitudCambioRepository extends JpaRepository<SolicitudCambio
     List<SolicitudCambio> findByEstadoSolicitudAndTipoCambioInOrderByFechaRegistroAsc(
         EstadoSolicitud estadoSolicitud,
         Collection<TipoCambio> tiposCambio
+    );
+
+    /**
+     * Consulta paginada de solicitudes pendientes filtradas por tipo de cambio.
+     * El orden determinista (FIFO por fechaRegistro ASC, idSolicitudCambio ASC) se
+     * controla a través del {@link Pageable} que se construye con un {@code Sort} explícito.
+     *
+     * @param estadoSolicitud estado a filtrar (normalmente {@code PENDIENTE}).
+     * @param tipoCambio      colección de tipos autorizados para el actor.
+     * @param pageable        parámetros de paginación y ordenamiento.
+     * @return página de solicitudes que cumple el filtro.
+     */
+    Page<SolicitudCambio> findByEstadoSolicitudAndTipoCambioIn(
+        EstadoSolicitud estadoSolicitud,
+        Collection<TipoCambio> tipoCambio,
+        Pageable pageable
     );
 
     List<SolicitudCambio> findByDeposito_IdDepositoOrderByFechaRegistroDesc(Long idDeposito);

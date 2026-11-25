@@ -39,6 +39,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
 
 /**
  * CU-06: Gestión de solicitudes de cambio (depósitos y revocación de asociaciones).
@@ -631,9 +634,25 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-06: Lista solicitudes pendientes de revisión filtradas por authorities del validador.
+     * CU-06: Lista solicitudes pendientes de revisión con paginación FIFO segura.
+     *
+     * <p>Aplica RBAC en SQL antes de paginar: solo se incluyen los {@code TipoCambio}
+     * autorizados por las authorities del actor. Si se indica un {@code tipoCambioFiltro},
+     * se verifica que el actor tenga permiso sobre ese tipo antes de restringir la consulta.
+     *
+     * @param actorAuthorities authorities del usuario autenticado.
+     * @param page             índice 0-based de la página solicitada.
+     * @param size             tamaño de página (1-100).
+     * @param tipoCambioFiltro filtro opcional por tipo de cambio; {@code null} devuelve todos los autorizados.
+     * @return página de solicitudes en estado {@code PENDIENTE} visible para el actor.
+     * @throws AccessDeniedException si el actor no tiene authorities de validación o solicita
+     *                               un tipo de cambio que no le corresponde.
      */
-    public List<SolicitudCambioResponse> listarPendientes(Set<String> actorAuthorities) {
+    public PageResponse<SolicitudCambioResponse> listarPendientes(
+            Set<String> actorAuthorities,
+            int page,
+            int size,
+            TipoCambio tipoCambioFiltro) {
         Collection<TipoCambio> tiposPermitidos = EnumSet.noneOf(TipoCambio.class);
         if (actorAuthorities != null && actorAuthorities.contains(AUTHORITY_DEPOSITO_VALIDAR)) {
             tiposPermitidos.add(TipoCambio.ALTA_DEPOSITO);
@@ -646,21 +665,18 @@ public class SolicitudCambioService {
         if (tiposPermitidos.isEmpty()) {
             throw new AccessDeniedException("No tiene permiso para listar solicitudes pendientes");
         }
-        return solicitudRepository
-            .findByEstadoSolicitudAndTipoCambioInOrderByFechaRegistroAsc(EstadoSolicitud.PENDIENTE, tiposPermitidos)
-            .stream()
-            .map(SolicitudCambioResponse::from)
-            .collect(Collectors.toList());
-    }
-
-    /**
-     * CU-06: Lista todas las solicitudes pendientes de revisión.
-     */
-    public List<SolicitudCambioResponse> listarPendientes() {
-        return solicitudRepository.findByEstadoSolicitud(EstadoSolicitud.PENDIENTE)
-            .stream()
-            .map(SolicitudCambioResponse::from)
-            .collect(Collectors.toList());
+        if (tipoCambioFiltro != null) {
+            if (!tiposPermitidos.contains(tipoCambioFiltro)) {
+                throw new AccessDeniedException(
+                    "No tiene permiso para filtrar por tipoCambio=" + tipoCambioFiltro.name());
+            }
+            tiposPermitidos = EnumSet.of(tipoCambioFiltro);
+        }
+        var pageable = PageRequest.of(page, size,
+            Sort.by(Sort.Order.asc("fechaRegistro"), Sort.Order.asc("idSolicitudCambio")));
+        var resultado = solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(
+            EstadoSolicitud.PENDIENTE, tiposPermitidos, pageable);
+        return PageResponse.from(resultado.map(SolicitudCambioResponse::from));
     }
 
     /**
