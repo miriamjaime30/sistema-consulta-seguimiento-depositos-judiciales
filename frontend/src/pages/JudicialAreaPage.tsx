@@ -539,6 +539,7 @@ export const JudicialAreaPage: React.FC = () => {
           <SolicitudesValidacionPanel
             canValidate={canValidateRevocations}
             canConsultAsociaciones={canConsultAsociaciones}
+            canValidateRevocations={canValidateRevocations}
             currentUserId={user?.id}
           />
         </div>

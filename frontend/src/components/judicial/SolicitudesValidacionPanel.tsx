@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert } from '../common/Alert'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
 import { Button } from '../common/Button'
 import { Input } from '../common/Input'
-import { ApiError } from '../../types/api.types'
+import { ApiError, type PageResponse } from '../../types/api.types'
+import { authService } from '../../services/auth.service'
 import { judicialService } from '../../services/judicial.service'
 import {
   extractSolicitudMotivo,
@@ -17,10 +18,17 @@ import './judicial-workflows.css'
 export interface SolicitudesValidacionPanelProps {
   canValidate: boolean
   canConsultAsociaciones: boolean
+  canValidateRevocations?: boolean
   currentUserId?: string
+  pageSize?: number
 }
 
 type PendingDecisionType = 'aprobar' | 'observar' | 'rechazar'
+
+const DEFAULT_PAGE_SIZE = 20
+
+const isAbortError = (err: unknown): boolean =>
+  err instanceof Error && err.name === 'AbortError'
 
 const formatDateTime = (value?: string | null): string => {
   if (!value) return '—'
@@ -47,7 +55,9 @@ const parsePositiveInt = (raw: string): number | null => {
 export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProps> = ({
   canValidate,
   canConsultAsociaciones,
+  canValidateRevocations,
   currentUserId,
+  pageSize,
 }) => {
   const inboxHeadingId = useId()
   const lookupHeadingId = useId()
@@ -57,10 +67,31 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
   const reasonHintId = useId()
   const reasonErrId = useId()
 
-  const [pendientes, setPendientes] = useState<SolicitudCambio[]>([])
+  const effectiveSize =
+    typeof pageSize === 'number' && Number.isInteger(pageSize) && pageSize >= 1 && pageSize <= 100
+      ? pageSize
+      : DEFAULT_PAGE_SIZE
+
+  const hasRevocationValidateAuthority = useMemo(() => {
+    if (canValidateRevocations !== undefined) {
+      return canValidateRevocations
+    }
+    const sessionUser = authService.getCurrentUser()
+    return sessionUser ? authService.hasAuthority(sessionUser, 'ASOCIACION_REVOCAR_VALIDAR') : false
+  }, [canValidateRevocations])
+
+  const [pageData, setPageData] = useState<PageResponse<SolicitudCambio> | null>(null)
+  const [page, setPage] = useState<number>(0)
   const [loadingInbox, setLoadingInbox] = useState<boolean>(canValidate)
   const [inboxError, setInboxError] = useState<string | null>(null)
-  const [onlyRevocations, setOnlyRevocations] = useState<boolean>(true)
+  const [onlyRevocations, setOnlyRevocations] = useState<boolean>(() => hasRevocationValidateAuthority)
+  const effectiveOnlyRevocations = hasRevocationValidateAuthority ? onlyRevocations : false
+
+  const mountedRef = useRef<boolean>(true)
+  const requestSeqRef = useRef<number>(0)
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const pageRef = useRef<number>(0)
+  const onlyRevocationsRef = useRef<boolean>(effectiveOnlyRevocations)
 
   // Consulta directa por ID (útil para historial APROBADA/OBSERVADA/RECHAZADA)
   const [lookupIdInput, setLookupIdInput] = useState('')
@@ -83,52 +114,120 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
   const [decisionError, setDecisionError] = useState<string | null>(null)
   const [decisionSuccess, setDecisionSuccess] = useState<string | null>(null)
 
-  const refreshInbox = async () => {
-    setLoadingInbox(true)
-    setInboxError(null)
-    try {
-      const data = await judicialService.listarSolicitudesPendientes()
-      setPendientes(data)
-    } catch (err) {
-      setInboxError(
-        err instanceof ApiError
-          ? err.message
-          : 'No se pudo cargar la bandeja de solicitudes pendientes.'
-      )
-    } finally {
-      setLoadingInbox(false)
-    }
-  }
+  const loadInbox = useCallback(
+    async (targetPage: number, targetOnlyRevocations: boolean, allowEmptyRecovery: boolean): Promise<void> => {
+      if (!canValidate || !mountedRef.current) return
 
-  useEffect(() => {
-    if (!canValidate) return
-    let active = true
-    const loadInitial = async () => {
+      const useRevFilter = Boolean(targetOnlyRevocations && hasRevocationValidateAuthority)
+      let currentTargetPage = Number.isInteger(targetPage) && targetPage >= 0 ? targetPage : 0
+      let canRecover = allowEmptyRecovery
+
+      abortControllerRef.current?.abort()
+      const controller = new AbortController()
+      abortControllerRef.current = controller
+
+      requestSeqRef.current += 1
+      const requestId = requestSeqRef.current
+
+      setLoadingInbox(true)
+      setInboxError(null)
+
       try {
-        const data = await judicialService.listarSolicitudesPendientes()
-        if (active) {
-          setPendientes(data)
+        while (true) {
+          const res = await judicialService.listarSolicitudesPendientes({
+            page: currentTargetPage,
+            size: effectiveSize,
+            tipoCambio: useRevFilter ? 'REVOCACION_ASOCIACION' : undefined,
+            signal: controller.signal,
+          })
+
+          if (!mountedRef.current || requestId !== requestSeqRef.current || controller.signal.aborted) {
+            return
+          }
+
+          if (canRecover && res.content.length === 0 && res.totalElements > 0 && currentTargetPage > 0) {
+            const fallbackPage = res.totalPages > 0 ? Math.max(0, res.totalPages - 1) : 0
+            if (fallbackPage !== currentTargetPage) {
+              canRecover = false
+              currentTargetPage = fallbackPage
+              pageRef.current = fallbackPage
+              setPage(fallbackPage)
+              continue
+            }
+          }
+
+          pageRef.current = res.page
+          setPage(res.page)
+          setPageData(res)
           setInboxError(null)
+          return
         }
       } catch (err) {
-        if (active) {
-          setInboxError(
-            err instanceof ApiError
-              ? err.message
-              : 'No se pudo cargar la bandeja de solicitudes pendientes.'
-          )
+        if (
+          controller.signal.aborted ||
+          isAbortError(err) ||
+          !mountedRef.current ||
+          requestId !== requestSeqRef.current
+        ) {
+          return
         }
+        setInboxError(
+          err instanceof ApiError
+            ? err.message
+            : 'No se pudo cargar la bandeja de solicitudes pendientes.'
+        )
       } finally {
-        if (active) {
+        if (mountedRef.current && requestId === requestSeqRef.current) {
           setLoadingInbox(false)
         }
       }
+    },
+    [canValidate, effectiveSize, hasRevocationValidateAuthority]
+  )
+
+  const refreshInbox = useCallback(async () => {
+    await loadInbox(pageRef.current, onlyRevocationsRef.current, true)
+  }, [loadInbox])
+
+  useEffect(() => {
+    mountedRef.current = true
+    if (!canValidate) {
+      return () => {
+        mountedRef.current = false
+        abortControllerRef.current?.abort()
+      }
     }
-    void loadInitial()
+
+    const initialOnlyRev = hasRevocationValidateAuthority
+    onlyRevocationsRef.current = initialOnlyRev
+    pageRef.current = 0
+    void loadInbox(0, initialOnlyRev, true)
+
     return () => {
-      active = false
+      mountedRef.current = false
+      abortControllerRef.current?.abort()
     }
-  }, [canValidate])
+  }, [canValidate, hasRevocationValidateAuthority, loadInbox])
+
+  const handleOnlyRevocationsChange = (checked: boolean) => {
+    if (!hasRevocationValidateAuthority) return
+    onlyRevocationsRef.current = checked
+    pageRef.current = 0
+    setOnlyRevocations(checked)
+    setPage(0)
+    setPageData(null)
+    void loadInbox(0, checked, true)
+  }
+
+  const handlePageChange = (targetPage: number) => {
+    if (loadingInbox) return
+    const safeTarget = Number.isFinite(targetPage) ? Math.max(0, Math.trunc(targetPage)) : 0
+    if (safeTarget === pageRef.current && pageData !== null) return
+    if (pageData && pageData.totalPages > 0 && safeTarget >= pageData.totalPages) return
+    pageRef.current = safeTarget
+    setPage(safeTarget)
+    void loadInbox(safeTarget, onlyRevocationsRef.current, true)
+  }
 
   const loadSolicitudDetail = async (idSolicitud: number) => {
     setLoadingDetail(true)
@@ -292,9 +391,12 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
     )
   }
 
-  const visibleRows = onlyRevocations
-    ? pendientes.filter((s) => s.tipoCambio === 'REVOCACION_ASOCIACION')
-    : pendientes
+  const visibleRows = pageData?.content ?? []
+  const totalElements = pageData?.totalElements ?? 0
+  const totalPages = pageData?.totalPages ?? 0
+  const currentPage = pageData?.page ?? page
+  const isFirstPage = pageData ? pageData.first || currentPage <= 0 : currentPage <= 0
+  const isLastPage = pageData ? pageData.last || totalPages <= 0 || currentPage >= totalPages - 1 : true
 
   const reasonValidationError = reasonTouched ? getDecisionReasonError(decisionMotivo) : null
   const isSelectedPending = selected?.estadoSolicitud === 'PENDIENTE'
@@ -395,8 +497,9 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             <input
               id={`${inboxHeadingId}-filter`}
               type="checkbox"
-              checked={onlyRevocations}
-              onChange={(e) => setOnlyRevocations(e.target.checked)}
+              checked={effectiveOnlyRevocations}
+              disabled={!hasRevocationValidateAuthority || loadingInbox}
+              onChange={(e) => handleOnlyRevocationsChange(e.target.checked)}
               style={{ width: '1rem', height: '1rem', accentColor: 'var(--pj-crimson, #8b1d24)' }}
             />
             <label htmlFor={`${inboxHeadingId}-filter`} style={{ fontSize: '0.875rem', fontWeight: 500 }}>
@@ -404,7 +507,7 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             </label>
           </div>
           <span style={{ fontSize: '0.82rem', color: 'var(--pj-slate)' }}>
-            Mostrando {visibleRows.length} de {pendientes.length} pendientes visibles
+            Mostrando {visibleRows.length} de {totalElements} pendientes
           </span>
         </div>
 
@@ -418,74 +521,118 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
         )}
 
         {!loadingInbox && visibleRows.length > 0 && (
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby={tableCaptionId}
-            className="pj-responsive-table-wrap"
-          >
-            <table className="pj-responsive-table">
-              <caption id={tableCaptionId}>Solicitudes pendientes de validación ({visibleRows.length})</caption>
-              <thead>
-                <tr>
-                  <th scope="col">ID Solicitud</th>
-                  <th scope="col">Tipo / Vínculo</th>
-                  <th scope="col">Motivo Propuesto</th>
-                  <th scope="col">Solicitante (UUID)</th>
-                  <th scope="col">Registro</th>
-                  <th scope="col">Estado</th>
-                  <th scope="col">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((sol) => {
-                  const ownRequest = Boolean(currentUserId && sol.idUsuarioRegistra === currentUserId)
-                  return (
-                    <tr key={sol.idSolicitudCambio}>
-                      <th scope="row">#{sol.idSolicitudCambio}</th>
-                      <td data-label="Tipo / Vínculo">
-                        <div style={{ fontSize: '0.82rem' }}>
-                          <div style={{ fontWeight: 600 }}>{sol.tipoCambio}</div>
-                          <div>
-                            {sol.idRelacion != null ? `Asoc. #${sol.idRelacion}` : 'Sin asociación'} ·{' '}
-                            {sol.idExpediente != null ? `Exp. #${sol.idExpediente}` : '—'}
+          <>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby={tableCaptionId}
+              className="pj-responsive-table-wrap"
+            >
+              <table className="pj-responsive-table">
+                <caption id={tableCaptionId}>
+                  Solicitudes pendientes de validación ({visibleRows.length} en esta página de {totalElements})
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">ID Solicitud</th>
+                    <th scope="col">Tipo / Vínculo</th>
+                    <th scope="col">Motivo Propuesto</th>
+                    <th scope="col">Solicitante (UUID)</th>
+                    <th scope="col">Registro</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((sol) => {
+                    const ownRequest = Boolean(currentUserId && sol.idUsuarioRegistra === currentUserId)
+                    return (
+                      <tr key={sol.idSolicitudCambio}>
+                        <th scope="row">#{sol.idSolicitudCambio}</th>
+                        <td data-label="Tipo / Vínculo">
+                          <div style={{ fontSize: '0.82rem' }}>
+                            <div style={{ fontWeight: 600 }}>{sol.tipoCambio}</div>
+                            <div>
+                              {sol.idRelacion != null ? `Asoc. #${sol.idRelacion}` : 'Sin asociación'} ·{' '}
+                              {sol.idExpediente != null ? `Exp. #${sol.idExpediente}` : '—'}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td data-label="Motivo Propuesto">
-                        {extractSolicitudMotivo(sol.datosPropuestos) || '—'}
-                      </td>
-                      <td data-label="Solicitante (UUID)">
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                          <span className="pj-mono-id">{sol.idUsuarioRegistra}</span>
-                          {ownRequest && (
-                            <Badge variant="warning">Propia (no autoaprobable)</Badge>
-                          )}
-                        </div>
-                      </td>
-                      <td data-label="Registro">{formatDateTime(sol.fechaRegistro)}</td>
-                      <td data-label="Estado">
-                        <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
-                          {sol.estadoSolicitud}
-                        </Badge>
-                      </td>
-                      <td data-label="Acciones">
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          aria-label={`Revisar solicitud #${sol.idSolicitudCambio}`}
-                          onClick={() => void loadSolicitudDetail(sol.idSolicitudCambio)}
-                        >
-                          Revisar detalle
-                        </Button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td data-label="Motivo Propuesto">
+                          {extractSolicitudMotivo(sol.datosPropuestos) || '—'}
+                        </td>
+                        <td data-label="Solicitante (UUID)">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                            <span className="pj-mono-id">{sol.idUsuarioRegistra}</span>
+                            {ownRequest && (
+                              <Badge variant="warning">Propia (no autoaprobable)</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td data-label="Registro">{formatDateTime(sol.fechaRegistro)}</td>
+                        <td data-label="Estado">
+                          <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
+                            {sol.estadoSolicitud}
+                          </Badge>
+                        </td>
+                        <td data-label="Acciones">
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            aria-label={`Revisar solicitud #${sol.idSolicitudCambio}`}
+                            onClick={() => void loadSolicitudDetail(sol.idSolicitudCambio)}
+                          >
+                            Revisar detalle
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 0 && (
+              <nav
+                aria-label="Paginación de solicitudes pendientes"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  marginTop: '1rem',
+                  paddingTop: '0.75rem',
+                  borderTop: '1px solid var(--pj-border)',
+                }}
+              >
+                <span aria-live="polite" style={{ fontSize: '0.85rem', color: 'var(--pj-slate)' }}>
+                  Página {currentPage + 1} de {totalPages}
+                </span>
+                <div style={{ display: 'inline-flex', gap: '0.5rem' }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingInbox || isFirstPage}
+                    onClick={() => handlePageChange(currentPage - 1)}
+                  >
+                    Anterior
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingInbox || isLastPage}
+                    onClick={() => handlePageChange(currentPage + 1)}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              </nav>
+            )}
+          </>
         )}
       </section>
 
