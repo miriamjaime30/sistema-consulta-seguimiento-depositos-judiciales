@@ -55,6 +55,16 @@ public interface TokenService {
     void revokeToken(String rawRefreshToken);
 
     /**
+     * Revoca un Refresh Token individual verificando previamente que pertenezca al usuario autenticado
+     * (TASK-RBAC-02 §2.5). Si el token existe y pertenece a otro usuario, lanza
+     * {@link org.springframework.security.access.AccessDeniedException} sin revocarlo.
+     *
+     * @param rawRefreshToken token de refresco en texto plano a revocar
+     * @param actorUserId     identificador UUID del usuario autenticado que solicita el cierre de sesión
+     */
+    void revokeTokenForUser(String rawRefreshToken, UUID actorUserId);
+
+    /**
      * Revoca de forma inmediata todas las sesiones activas de un usuario en la tabla relacional.
      *
      * @param usuarioId identificador UUID del usuario

@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pe.gob.pj.ayacucho.identity.config.JwtProperties;
@@ -207,17 +208,37 @@ public class TokenServiceImpl implements TokenService {
     @Override
     @Transactional
     public void revokeToken(String rawRefreshToken) {
+        revokeRefreshToken(rawRefreshToken, null);
+    }
+
+    @Override
+    @Transactional
+    public void revokeTokenForUser(String rawRefreshToken, UUID actorUserId) {
+        if (actorUserId == null) {
+            throw new IllegalArgumentException("El identificador del usuario autenticado no puede ser nulo");
+        }
+        revokeRefreshToken(rawRefreshToken, actorUserId);
+    }
+
+    private void revokeRefreshToken(String rawRefreshToken, UUID requiredOwnerId) {
         if (rawRefreshToken == null || rawRefreshToken.trim().isEmpty()) {
             return;
         }
         String tokenHash = hashSha256(rawRefreshToken.trim());
         Optional<RefreshToken> optToken = refreshTokenRepository.findByTokenHash(tokenHash);
         optToken.ifPresent(token -> {
+            UUID tokenOwnerId = token.getUsuario() != null ? token.getUsuario().getIdUsuario() : null;
+            if (requiredOwnerId != null && !requiredOwnerId.equals(tokenOwnerId)) {
+                log.warn("Intento denegado de revocar refresh token ajeno. Actor ID: {}, Propietario ID: {}",
+                        requiredOwnerId, tokenOwnerId != null ? tokenOwnerId : "DESCONOCIDO");
+                throw new AccessDeniedException(
+                        "No cuenta con privilegios para revocar una sesión perteneciente a otro usuario.");
+            }
             if (!token.isRevocado()) {
                 token.setRevocado(true);
                 refreshTokenRepository.save(token);
                 log.info("Refresh token revocado exitosamente para usuario ID: {}",
-                        token.getUsuario() != null ? token.getUsuario().getIdUsuario() : "DESCONOCIDO");
+                        tokenOwnerId != null ? tokenOwnerId : "DESCONOCIDO");
             }
         });
     }

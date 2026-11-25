@@ -8,6 +8,7 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
 import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jwt.JWTClaimsSet;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -19,6 +20,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import pe.gob.pj.ayacucho.identity.config.SecurityConfig;
@@ -45,6 +47,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,7 +55,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -397,40 +403,109 @@ class AuthControllerTest {
                     .andExpect(jsonPath("$.status", is(401)));
         }
 
+        private JWTClaimsSet buildClaims(UUID userId, String username) {
+            return new JWTClaimsSet.Builder()
+                    .issuer("https://pj.ayacucho.gob.pe/identity")
+                    .subject(userId.toString())
+                    .jwtID(UUID.randomUUID().toString())
+                    .issueTime(new Date())
+                    .expirationTime(new Date(System.currentTimeMillis() + 900_000))
+                    .claim("username", username)
+                    .claim("correo", username + "@example.test")
+                    .claim("roles", List.of("PERSONAL_JUDICIAL"))
+                    .claim("authorities", List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR"))
+                    .build();
+        }
+
         @Test
-        @DisplayName("H-ID11-05: POST /api/v1/auth/logout exitoso retorna HTTP 204 No Content sin cuerpo de respuesta")
+        @DisplayName("H-ID11-05 & TASK-RBAC-02 §2.5: POST /api/v1/auth/logout autenticado revoca su propia sesión y retorna HTTP 204")
         void logoutExitosoRetorna204SinCuerpo() throws Exception {
+            UUID userId = UUID.randomUUID();
+            String validJwt = "valid.jwt.token";
             String tokenToRevoke = "4".repeat(64);
-            doNothing().when(authenticationService).logout(any(LogoutRequest.class));
+
+            when(tokenService.validateAndParseAccessToken(validJwt))
+                    .thenReturn(buildClaims(userId, "jperez"));
+            doNothing().when(tokenService).revokeTokenForUser(eq(tokenToRevoke), eq(userId));
 
             mockMvc.perform(post("/api/v1/auth/logout")
+                            .header("Authorization", "Bearer " + validJwt)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("refreshToken", tokenToRevoke))))
                     .andExpect(status().isNoContent())
                     .andExpect(content().string(""));
 
-            verify(authenticationService).logout(new LogoutRequest(tokenToRevoke));
+            verify(tokenService).validateAndParseAccessToken(validJwt);
+            verify(tokenService).revokeTokenForUser(tokenToRevoke, userId);
+            verifyNoInteractions(authenticationService);
+        }
+
+        @Test
+        @DisplayName("TASK-RBAC-02 §2.5: POST /api/v1/auth/logout sin Access Token retorna HTTP 401 RFC 7807")
+        void logoutSinAutenticacionRetorna401() throws Exception {
+            mockMvc.perform(post("/api/v1/auth/logout")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("refreshToken", "5".repeat(64)))))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status", is(401)))
+                    .andExpect(jsonPath("$.title", is("No autenticado")));
+
+            verify(tokenService, never()).revokeTokenForUser(any(), any());
+            verify(tokenService, never()).revokeToken(any());
+            verifyNoInteractions(authenticationService);
+        }
+
+        @Test
+        @DisplayName("TASK-RBAC-02 §2.5: POST /api/v1/auth/logout sobre refreshToken ajeno retorna HTTP 403 RFC 7807")
+        void logoutTokenAjenoRetorna403() throws Exception {
+            UUID actorId = UUID.randomUUID();
+            String validJwt = "valid.actor.jwt";
+            String foreignRefreshToken = "6".repeat(64);
+
+            when(tokenService.validateAndParseAccessToken(validJwt))
+                    .thenReturn(buildClaims(actorId, "jperez"));
+            doThrow(new AccessDeniedException("Sesión perteneciente a otro usuario"))
+                    .when(tokenService).revokeTokenForUser(eq(foreignRefreshToken), eq(actorId));
+
+            mockMvc.perform(post("/api/v1/auth/logout")
+                            .header("Authorization", "Bearer " + validJwt)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("refreshToken", foreignRefreshToken))))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type", is("https://pj.ayacucho.gob.pe/errors/forbidden")))
+                    .andExpect(jsonPath("$.title", is("Acceso denegado")))
+                    .andExpect(jsonPath("$.status", is(403)));
         }
 
         @Test
         @DisplayName("Refresh y Logout con refreshToken en blanco o JSON mal formado retornan HTTP 400")
         void refreshYLogoutInvalidosRetornan400() throws Exception {
+            UUID userId = UUID.randomUUID();
+            String validJwt = "valid.badrequest.jwt";
+            when(tokenService.validateAndParseAccessToken(validJwt))
+                    .thenReturn(buildClaims(userId, "jperez"));
+
             mockMvc.perform(post("/api/v1/auth/refresh")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("refreshToken", " "))))
                     .andExpect(status().isBadRequest());
 
             mockMvc.perform(post("/api/v1/auth/logout")
+                            .header("Authorization", "Bearer " + validJwt)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("refreshToken", ""))))
                     .andExpect(status().isBadRequest());
 
             mockMvc.perform(post("/api/v1/auth/logout")
+                            .header("Authorization", "Bearer " + validJwt)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{ invalid_json "))
                     .andExpect(status().isBadRequest());
 
             verifyNoInteractions(authenticationService);
+            verify(tokenService, never()).revokeTokenForUser(any(), any());
         }
     }
 
@@ -499,24 +574,26 @@ class AuthControllerTest {
         }
 
         @Test
-        @DisplayName("POST /api/v1/auth/logout con access token expirado en Authorization no es bloqueado por el filtro y llega al controlador")
-        void logoutWithExpiredBearerTokenBypassesFilterAndReachesController() throws Exception {
+        @DisplayName("POST /api/v1/auth/logout con access token expirado en Authorization es rechazado con HTTP 401 (TASK-RBAC-02 §2.5)")
+        void logoutWithExpiredBearerTokenIsRejectedWith401() throws Exception {
             String expiredToken = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.expiredTokenPayload.signature";
             LogoutRequest request = new LogoutRequest("valid-refresh-token-candidate-12345678901234567890123456789012");
 
             when(tokenService.validateAndParseAccessToken(expiredToken))
                     .thenThrow(new InvalidTokenException("El access token ha expirado"));
-            doNothing().when(authenticationService).logout(any(LogoutRequest.class));
 
             mockMvc.perform(post("/api/v1/auth/logout")
                             .header("Authorization", "Bearer " + expiredToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(request)))
-                    .andExpect(status().isNoContent())
-                    .andExpect(content().string(""));
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status", is(401)))
+                    .andExpect(jsonPath("$.title", is("No autenticado")));
 
-            verify(authenticationService).logout(any(LogoutRequest.class));
-            verifyNoInteractions(tokenService);
+            verify(tokenService).validateAndParseAccessToken(expiredToken);
+            verify(tokenService, never()).revokeTokenForUser(any(), any());
+            verifyNoInteractions(authenticationService);
         }
 
         @Test

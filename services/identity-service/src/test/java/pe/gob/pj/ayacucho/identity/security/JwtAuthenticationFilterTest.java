@@ -376,12 +376,12 @@ class JwtAuthenticationFilterTest {
         }
 
         @Test
-        @DisplayName("Omite POST /api/v1/auth/logout")
-        void shouldNotFilter_postLogout_returnsTrue() {
+        @DisplayName("No omite POST /api/v1/auth/logout (requiere Access Token JWT válido - TASK-RBAC-02 §2.5)")
+        void shouldNotFilter_postLogout_returnsFalse() {
             when(request.getMethod()).thenReturn("POST");
             when(request.getServletPath()).thenReturn("/api/v1/auth/logout");
 
-            assertThat(filter.shouldNotFilter(request)).isTrue();
+            assertThat(filter.shouldNotFilter(request)).isFalse();
         }
 
         @Test

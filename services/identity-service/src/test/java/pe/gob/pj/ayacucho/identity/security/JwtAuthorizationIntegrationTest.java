@@ -236,6 +236,32 @@ class JwtAuthorizationIntegrationTest {
                     .andExpect(jsonPath("$.detail", is("No cuenta con los privilegios requeridos para acceder a este recurso.")))
                     .andExpect(jsonPath("$.instance", is("/api/v1/test/usuario-crear")));
         }
+
+        @Test
+        @DisplayName("Roles judiciales con EXPEDIENTE_CONSULTAR acceden y ADMINISTRADOR sin ese permiso recibe HTTP 403")
+        void expedienteConsultarAuthorityAllowsJudicialRolesAndBlocksAdmin() throws Exception {
+            for (String role : List.of("PERSONAL_JUDICIAL", "PERSONAL_VALIDADOR")) {
+                String token = createSignedJwt(List.of(role), List.of("EXPEDIENTE_CONSULTAR"));
+                SignedJWT signedJWT = SignedJWT.parse(token);
+                when(tokenService.validateAndParseAccessToken(token)).thenReturn(signedJWT.getJWTClaimsSet());
+
+                mockMvc.perform(get("/api/v1/test/expediente-consultar")
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.operacion", is("EXPEDIENTE_CONSULTAR ejecutada exitosamente")));
+            }
+
+            String adminToken = createSignedJwt(
+                    List.of("ADMINISTRADOR"), List.of("USUARIO_CREAR", "USUARIO_MODIFICAR"));
+            SignedJWT adminSignedJwt = SignedJWT.parse(adminToken);
+            when(tokenService.validateAndParseAccessToken(adminToken)).thenReturn(adminSignedJwt.getJWTClaimsSet());
+
+            mockMvc.perform(get("/api/v1/test/expediente-consultar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status", is(403)));
+        }
     }
 
     @Nested
@@ -285,6 +311,12 @@ class JwtAuthorizationIntegrationTest {
         @PreAuthorize("hasAuthority('USUARIO_CREAR')")
         public ResponseEntity<Map<String, String>> usuarioCrearEndpoint() {
             return ResponseEntity.ok(Map.of("operacion", "USUARIO_CREAR ejecutada exitosamente"));
+        }
+
+        @GetMapping("/expediente-consultar")
+        @PreAuthorize("hasAuthority('EXPEDIENTE_CONSULTAR')")
+        public ResponseEntity<Map<String, String>> expedienteConsultarEndpoint() {
+            return ResponseEntity.ok(Map.of("operacion", "EXPEDIENTE_CONSULTAR ejecutada exitosamente"));
         }
 
         @GetMapping("/me")

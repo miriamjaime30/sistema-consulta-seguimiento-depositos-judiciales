@@ -36,11 +36,11 @@ import java.util.Objects;
  *         <li>{@code GET /.well-known/jwks.json}: Claves públicas JWKS para verificación descentralizada (RF-06).</li>
  *         <li>{@code POST /api/v1/auth/login}: Inicio de sesión (RF-01).</li>
  *         <li>{@code POST /api/v1/auth/refresh}: Renovación con rotación de Refresh Token (RF-03).</li>
- *         <li>{@code POST /api/v1/auth/logout}: Cierre de sesión y revocación (RF-02).</li>
  *         <li>{@code /actuator/health}, {@code /actuator/prometheus}, {@code /actuator/info}: Observabilidad autorizada (H-ID12-02, DT-10, AC-02).</li>
  *       </ul>
  *   </li>
- *   <li>Protección estricta de cualquier otra ruta ({@code anyRequest().authenticated()}).</li>
+ *   <li>Protección estricta de {@code POST /api/v1/auth/logout} y de cualquier otra ruta ({@code anyRequest().authenticated()}),
+ *       exigiendo Access Token JWT válido para cierre de sesión y validación de titularidad (TASK-RBAC-02 §2.5).</li>
  *   <li>Incorporación del filtro {@link JwtAuthenticationFilter} antes de {@link UsernamePasswordAuthenticationFilter}.</li>
  *   <li>Desactivación del registro duplicado de {@link JwtAuthenticationFilter} en el contenedor de servlets
  *       mediante {@link FilterRegistrationBean#setEnabled(false)}.</li>
@@ -77,8 +77,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
                 .requestMatchers(HttpMethod.POST,
                         "/api/v1/auth/login",
-                        "/api/v1/auth/refresh",
-                        "/api/v1/auth/logout").permitAll()
+                        "/api/v1/auth/refresh").permitAll()
                 .requestMatchers(
                         "/actuator/health",
                         "/actuator/prometheus",

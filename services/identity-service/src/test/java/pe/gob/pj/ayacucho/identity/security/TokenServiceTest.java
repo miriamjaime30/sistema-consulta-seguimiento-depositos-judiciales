@@ -18,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.security.access.AccessDeniedException;
 import pe.gob.pj.ayacucho.identity.config.JwtProperties;
 import pe.gob.pj.ayacucho.identity.config.RsaKeyProperties;
 import pe.gob.pj.ayacucho.identity.domain.Permiso;
@@ -404,6 +405,38 @@ class TokenServiceTest {
             assertThatThrownBy(() -> tokenService.revokeAllUserTokens(null))
                     .isInstanceOf(IllegalArgumentException.class);
         }
+
+        @Test
+        @DisplayName("revokeTokenForUser: revoca el refresh token cuando pertenece al usuario autenticado (TASK-RBAC-02 §2.5)")
+        void revokeTokenForUserRevokesOwnToken() throws Exception {
+            String raw = "ccddee00112233445566778899ccddee00112233445566778899ccddee00112233";
+            String hash = calculateSha256(raw);
+
+            RefreshToken token = new RefreshToken(usuario, hash, NOW.plus(7, ChronoUnit.DAYS), "ip", "ua");
+            when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(token));
+
+            tokenService.revokeTokenForUser(raw, usuario.getIdUsuario());
+
+            assertThat(token.isRevocado()).isTrue();
+            verify(refreshTokenRepository).save(token);
+        }
+
+        @Test
+        @DisplayName("revokeTokenForUser: rechaza con AccessDeniedException y NO revoca cuando el refresh token pertenece a otro usuario")
+        void revokeTokenForUserRejectsForeignTokenWithoutRevoking() throws Exception {
+            String raw = "ffeedd00112233445566778899ffeedd00112233445566778899ffeedd00112233";
+            String hash = calculateSha256(raw);
+            UUID actorAjeno = UUID.randomUUID();
+
+            RefreshToken token = new RefreshToken(usuario, hash, NOW.plus(7, ChronoUnit.DAYS), "ip", "ua");
+            when(refreshTokenRepository.findByTokenHash(hash)).thenReturn(Optional.of(token));
+
+            assertThatThrownBy(() -> tokenService.revokeTokenForUser(raw, actorAjeno))
+                    .isInstanceOf(AccessDeniedException.class);
+
+            assertThat(token.isRevocado()).isFalse();
+            verify(refreshTokenRepository, never()).save(any());
+        }
     }
 
     // =========================================================================
@@ -427,6 +460,47 @@ class TokenServiceTest {
             assertThat(claims.getIssuer()).isEqualTo(ISSUER);
             assertThat(claims.getStringClaim("username")).isEqualTo("mvalenzuela");
             assertThat(claims.getStringClaim("correo")).isEqualTo("validador@example.test");
+        }
+
+        @Test
+        @DisplayName("JWT emitido incluye EXPEDIENTE_CONSULTAR para roles judiciales y lo excluye de ADMINISTRADOR (TASK-RBAC-02 §2.3)")
+        void accessTokenClaimsIncludeExpedienteConsultarOnlyForJudicialRoles() throws Exception {
+            when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Permiso expConsultar = new Permiso("EXPEDIENTE_CONSULTAR", "Consultar expedientes", "EXPEDIENTES");
+            rolValidador.addPermiso(expConsultar);
+
+            Usuario personalJudicial = new Usuario("Juan", "Pérez Quispe", "jperez", "judicial@example.test", "hash_pw");
+            personalJudicial.setIdUsuario(UUID.randomUUID());
+            personalJudicial.setEstado(true);
+            Rol rolJudicial = new Rol("PERSONAL_JUDICIAL", "Personal judicial");
+            rolJudicial.addPermiso(new Permiso("DEPOSITO_REGISTRAR", "Registrar depósitos", "JUDICIAL"));
+            rolJudicial.addPermiso(new Permiso("REPORTE_CONSULTAR", "Consultar reportes", "REPORTES"));
+            rolJudicial.addPermiso(expConsultar);
+            personalJudicial.addRol(rolJudicial);
+
+            Usuario admin = new Usuario("Carlos", "Rojas Mendoza", "admin_user", "admin@example.test", "hash_pw");
+            admin.setIdUsuario(UUID.randomUUID());
+            admin.setEstado(true);
+            Rol rolAdmin = new Rol("ADMINISTRADOR", "Administrador");
+            rolAdmin.addPermiso(new Permiso("USUARIO_CREAR", "Crear usuarios", "IDENTIDAD"));
+            rolAdmin.addPermiso(new Permiso("USUARIO_MODIFICAR", "Modificar usuarios", "IDENTIDAD"));
+            admin.addRol(rolAdmin);
+
+            JWTClaimsSet validadorClaims = tokenService.validateAndParseAccessToken(
+                    tokenService.generateTokens(usuario, null, null).accessToken());
+            JWTClaimsSet judicialClaims = tokenService.validateAndParseAccessToken(
+                    tokenService.generateTokens(personalJudicial, null, null).accessToken());
+            JWTClaimsSet adminClaims = tokenService.validateAndParseAccessToken(
+                    tokenService.generateTokens(admin, null, null).accessToken());
+
+            assertThat(validadorClaims.getStringListClaim("authorities"))
+                    .containsExactlyInAnyOrder("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR");
+            assertThat(judicialClaims.getStringListClaim("authorities"))
+                    .containsExactlyInAnyOrder("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR");
+            assertThat(adminClaims.getStringListClaim("authorities"))
+                    .containsExactlyInAnyOrder("USUARIO_CREAR", "USUARIO_MODIFICAR")
+                    .doesNotContain("EXPEDIENTE_CONSULTAR", "DEPOSITO_REGISTRAR", "DEPOSITO_VALIDAR", "REPORTE_CONSULTAR");
         }
 
         @Test

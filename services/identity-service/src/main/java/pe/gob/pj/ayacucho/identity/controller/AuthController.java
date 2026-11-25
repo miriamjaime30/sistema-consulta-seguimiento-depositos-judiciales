@@ -9,6 +9,10 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,6 +30,8 @@ import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableExc
 import pe.gob.pj.ayacucho.identity.exception.InvalidCredentialsException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidTokenException;
 import pe.gob.pj.ayacucho.identity.exception.TokenCompromisedException;
+import pe.gob.pj.ayacucho.identity.security.TokenService;
+import pe.gob.pj.ayacucho.identity.security.UserPrincipal;
 import pe.gob.pj.ayacucho.identity.service.AuthenticationService;
 
 import java.net.URI;
@@ -59,10 +65,13 @@ public class AuthController {
             "El servicio de autenticación no se encuentra disponible temporalmente debido a indisponibilidad del servicio de protección distribuida.";
 
     private final AuthenticationService authenticationService;
+    private final TokenService tokenService;
 
-    public AuthController(AuthenticationService authenticationService) {
+    public AuthController(AuthenticationService authenticationService, TokenService tokenService) {
         this.authenticationService = Objects.requireNonNull(
                 authenticationService, "authenticationService no puede ser nulo");
+        this.tokenService = Objects.requireNonNull(
+                tokenService, "tokenService no puede ser nulo");
     }
 
     /**
@@ -96,12 +105,18 @@ public class AuthController {
     }
 
     /**
-     * Cierra sesión revocando el Refresh Token en PostgreSQL y retornando HTTP 204 No Content
-     * sin cuerpo conforme a {@code design.md} §4.1 (H-ID11-05).
+     * Cierra sesión revocando únicamente un Refresh Token perteneciente al usuario autenticado
+     * en PostgreSQL y retornando HTTP 204 No Content sin cuerpo (TASK-RBAC-02 §2.5).
      */
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(@Valid @RequestBody LogoutRequest request) {
-        authenticationService.logout(request);
+    public ResponseEntity<Void> logout(
+            @Valid @RequestBody LogoutRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null || principal.idUsuario() == null) {
+            throw new InsufficientAuthenticationException(
+                    "Acceso denegado: se requiere un token de acceso válido para cerrar sesión.");
+        }
+        tokenService.revokeTokenForUser(request.refreshToken(), principal.idUsuario());
         return ResponseEntity.noContent().build();
     }
 
@@ -187,6 +202,30 @@ public class AuthController {
                 "invalid-request",
                 "Solicitud inválida",
                 "El cuerpo de la solicitud tiene un formato JSON inválido o ilegible.",
+                request
+        );
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ProblemDetail> handleUnauthenticated(
+            AuthenticationException ex, HttpServletRequest request) {
+        return buildProblemResponse(
+                HttpStatus.UNAUTHORIZED,
+                "unauthorized",
+                "No autenticado",
+                "Acceso denegado: se requiere un token de acceso válido para acceder a este recurso.",
+                request
+        );
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetail> handleAccessDenied(
+            AccessDeniedException ex, HttpServletRequest request) {
+        return buildProblemResponse(
+                HttpStatus.FORBIDDEN,
+                "forbidden",
+                "Acceso denegado",
+                "No cuenta con los privilegios requeridos para revocar esta sesión.",
                 request
         );
     }
