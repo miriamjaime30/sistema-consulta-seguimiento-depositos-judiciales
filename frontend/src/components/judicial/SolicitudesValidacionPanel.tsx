@@ -8,6 +8,7 @@ import { judicialService } from '../../services/judicial.service'
 import {
   extractSolicitudMotivo,
   type AsociacionBeneficiario,
+  type SolicitudActuacion,
   type SolicitudCambio,
 } from '../../types/expediente.types'
 import { ConfirmActionDialog, type ConfirmSummaryItem } from './ConfirmActionDialog'
@@ -66,10 +67,11 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
   const [lookupError, setLookupError] = useState<string | null>(null)
   const [loadingLookup, setLoadingLookup] = useState(false)
 
-  // Detalle seleccionado y asociación vinculada
+  // Detalle seleccionado, historial de actuaciones y asociación vinculada
   const [selected, setSelected] = useState<SolicitudCambio | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [actuaciones, setActuaciones] = useState<SolicitudActuacion[]>([])
   const [linkedAsociacion, setLinkedAsociacion] = useState<AsociacionBeneficiario | null>(null)
   const [linkedAsociacionNote, setLinkedAsociacionNote] = useState<string | null>(null)
 
@@ -135,12 +137,19 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
     setDecisionSuccess(null)
     setDecisionMotivo('')
     setReasonTouched(false)
+    setActuaciones([])
     setLinkedAsociacion(null)
     setLinkedAsociacionNote(null)
 
     try {
       const fresh = await judicialService.getSolicitudCambio(idSolicitud)
       setSelected(fresh)
+      try {
+        const historial = await judicialService.getActuacionesSolicitud(idSolicitud)
+        setActuaciones(historial)
+      } catch {
+        setActuaciones([])
+      }
       if (fresh.idRelacion != null && canConsultAsociaciones) {
         try {
           const asoc = await judicialService.getAsociacion(fresh.idRelacion)
@@ -240,8 +249,14 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
 
       setDecisionSuccess(`Solicitud #${updated.idSolicitudCambio} ${verb}.`)
 
-      // Recargar bandeja y estado actualizado de la asociación vinculada
+      // Recargar bandeja, actuaciones y estado actualizado de la asociación vinculada
       await refreshInbox()
+      try {
+        const refreshedActs = await judicialService.getActuacionesSolicitud(updated.idSolicitudCambio)
+        setActuaciones(refreshedActs)
+      } catch {
+        // Mantener éxito de la decisión aunque no haya endpoint de actuaciones en mock
+      }
       if (updated.idRelacion != null && canConsultAsociaciones) {
         try {
           const freshAsoc = await judicialService.getAsociacion(updated.idRelacion)
@@ -283,8 +298,17 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
 
   const reasonValidationError = reasonTouched ? getDecisionReasonError(decisionMotivo) : null
   const isSelectedPending = selected?.estadoSolicitud === 'PENDIENTE'
+  const isSelectedObserved = selected?.estadoSolicitud === 'OBSERVADA'
   const isSelfRequested =
     Boolean(currentUserId && selected?.idUsuarioRegistra && selected.idUsuarioRegistra === currentUserId)
+  const isSelfSubsanated =
+    Boolean(currentUserId && selected?.idUsuarioSubsana && selected.idUsuarioSubsana === currentUserId)
+  const isPreviousObserver = Boolean(
+    currentUserId &&
+      (selected?.idUsuarioObserva === currentUserId ||
+        selected?.validadoresObservadores?.includes(currentUserId))
+  )
+  const cannotApproveFourEyes = isSelfRequested || isSelfSubsanated || isPreviousObserver
 
   const confirmDialogConfig = (): {
     title: string
@@ -545,18 +569,30 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             </div>
           )}
 
-          {isSelfRequested && isSelectedPending && (
+          {(isSelfRequested || isSelfSubsanated) && (isSelectedPending || isSelectedObserved) && (
             <div style={{ marginBottom: '1rem' }}>
               <Alert variant="warning" title="Restricción cuatro ojos">
-                El UUID del solicitante coincide con su sesión actual. El servidor rechazará la
-                autoaprobación o validación propia (HTTP 422).
+                El UUID del solicitante coincide con su sesión actual. No puede aprobar ni validar su
+                propia solicitud (el servidor rechazará con HTTP 422).
+              </Alert>
+            </div>
+          )}
+
+          {isPreviousObserver && isSelectedPending && !isSelfRequested && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert variant="warning" title="Separación de validadores — observador previo">
+                Su sesión participó previamente observando esta solicitud. Tras la subsanación, un
+                validador distinto debe aprobarla (el servidor rechazará su aprobación con HTTP 422).
               </Alert>
             </div>
           )}
 
           <dl className="pj-summary-dl" style={{ marginBottom: '1rem' }}>
             <dt>Tipo de cambio</dt>
-            <dd>{selected.tipoCambio}</dd>
+            <dd>
+              {selected.tipoCambio}
+              {selected.rondaRevision != null ? ` (Ronda #${selected.rondaRevision})` : ''}
+            </dd>
             <dt>ID Relación</dt>
             <dd>{selected.idRelacion != null ? `#${selected.idRelacion}` : '—'}</dd>
             <dt>ID Expediente</dt>
@@ -567,6 +603,55 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             <dd className="pj-mono-id">{selected.idUsuarioRegistra}</dd>
             <dt>Fecha de registro</dt>
             <dd>{formatDateTime(selected.fechaRegistro)}</dd>
+            {(selected.validadoresObservadores?.length || selected.idUsuarioObserva) && (
+              <>
+                <dt>Observadores previos (UUID)</dt>
+                <dd className="pj-mono-id">
+                  {selected.validadoresObservadores?.length
+                    ? selected.validadoresObservadores.join(', ')
+                    : selected.idUsuarioObserva}
+                </dd>
+              </>
+            )}
+            {selected.fechaObservacion && (
+              <>
+                <dt>Fecha de última observación</dt>
+                <dd>{formatDateTime(selected.fechaObservacion)}</dd>
+              </>
+            )}
+            {selected.motivoObservacion &&
+              (selected.estadoSolicitud !== 'RECHAZADA' ||
+                Boolean(selected.motivoResolucion) ||
+                Boolean(selected.idUsuarioObserva)) && (
+                <>
+                  <dt>Motivo de observación</dt>
+                  <dd>{selected.motivoObservacion}</dd>
+                </>
+              )}
+            {selected.idUsuarioSubsana && (
+              <>
+                <dt>Subsanado por (UUID)</dt>
+                <dd className="pj-mono-id">{selected.idUsuarioSubsana}</dd>
+              </>
+            )}
+            {selected.fechaSubsanacion && (
+              <>
+                <dt>Fecha de subsanación</dt>
+                <dd>{formatDateTime(selected.fechaSubsanacion)}</dd>
+              </>
+            )}
+            {selected.respuestaSubsanacion && (
+              <>
+                <dt>Respuesta de subsanación</dt>
+                <dd>{selected.respuestaSubsanacion}</dd>
+              </>
+            )}
+            {selected.documentoSubsanacionHashSha256 && (
+              <>
+                <dt>Hash SHA-256 subsanación</dt>
+                <dd className="pj-mono-id">{selected.documentoSubsanacionHashSha256}</dd>
+              </>
+            )}
             {selected.idUsuarioValida && (
               <>
                 {/* D2: Etiquetar según estado — solo "Validador final" en estados terminales */}
@@ -588,19 +673,43 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
                 <dd>{formatDateTime(selected.fechaValidacion)}</dd>
               </>
             )}
-            {selected.motivoObservacion && (
+            {(selected.motivoResolucion ||
+              (selected.estadoSolicitud === 'RECHAZADA' && selected.motivoObservacion)) && (
               <>
-                <dt>
-                  {selected.estadoSolicitud === 'RECHAZADA'
-                    ? 'Motivo de rechazo'
-                    : selected.estadoSolicitud === 'OBSERVADA'
-                      ? 'Motivo de observación'
-                      : 'Motivo de observación / rechazo'}
-                </dt>
-                <dd>{selected.motivoObservacion}</dd>
+                <dt>Motivo de rechazo</dt>
+                <dd>{selected.motivoResolucion ?? selected.motivoObservacion}</dd>
               </>
             )}
           </dl>
+
+          {actuaciones.length > 0 && (
+            <div
+              style={{
+                padding: '0.85rem 1rem',
+                border: '1px solid var(--pj-border)',
+                borderRadius: '6px',
+                background: 'var(--pj-ivory)',
+                marginBottom: '1rem',
+                fontSize: '0.82rem',
+              }}
+            >
+              <strong style={{ display: 'block', marginBottom: '0.45rem' }}>
+                Historial de observaciones, subsanaciones y actuaciones ({actuaciones.length})
+              </strong>
+              <ul style={{ margin: 0, paddingLeft: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                {actuaciones.map((act) => (
+                  <li key={act.idActuacion}>
+                    <strong>{act.accion}</strong> ({act.estadoAnterior ?? '—'} → {act.estadoNuevo ?? '—'}) ·{' '}
+                    Actor (UUID): <span className="pj-mono-id">{act.idUsuario}</span> ·{' '}
+                    {formatDateTime(act.fechaActuacion)}
+                    {act.motivoObservacion ? ` · Observación: ${act.motivoObservacion}` : ''}
+                    {act.respuestaSubsanacion ? ` · Subsanación: ${act.respuestaSubsanacion}` : ''}
+                    {act.motivoResolucion ? ` · Rechazo: ${act.motivoResolucion}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {linkedAsociacion && (
             <div
@@ -633,7 +742,7 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             </p>
           )}
 
-          {isSelectedPending ? (
+          {isSelectedPending || isSelectedObserved ? (
             <div
               style={{
                 paddingTop: '0.75rem',
@@ -643,12 +752,25 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
                 gap: '1rem',
               }}
             >
+              {isSelectedObserved && (
+                <Alert variant="info">
+                  Esta solicitud se encuentra en estado <strong>OBSERVADA</strong> (sin resolución
+                  definitiva) esperando subsanación del solicitante original. Desde esta bandeja no
+                  puede aprobarse ni observarse nuevamente, pero puede rechazarse definitivamente con
+                  motivo obligatorio.
+                </Alert>
+              )}
+
               <div className="pj-field-stack">
                 <label htmlFor={reasonId} className="pj-field-label">
-                  Motivo de observación o rechazo (requerido para Observar / Rechazar)
+                  {isSelectedObserved
+                    ? 'Motivo de rechazo definitivo (requerido)'
+                    : 'Motivo de observación o rechazo (requerido para Observar / Rechazar)'}
                 </label>
                 <p id={reasonHintId} className="pj-field-hint">
-                  Máximo 500 caracteres. Obligatorio si decide observar o rechazar la solicitud.
+                  {isSelectedObserved
+                    ? 'Máximo 500 caracteres. Obligatorio para rechazar una solicitud observada sin revocar la asociación.'
+                    : 'Máximo 500 caracteres. Obligatorio si decide observar o rechazar la solicitud.'}
                 </p>
                 <textarea
                   id={reasonId}
@@ -669,26 +791,33 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
               </div>
 
               <div className="pj-action-row">
-                <Button
-                  type="button"
-                  variant="primary"
-                  aria-label={`Aprobar solicitud #${selected.idSolicitudCambio}`}
-                  onClick={() => requestConfirm('aprobar')}
-                >
-                  Aprobar revocación
-                </Button>
+                {isSelectedPending && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={cannotApproveFourEyes}
+                      aria-label={`Aprobar solicitud #${selected.idSolicitudCambio}`}
+                      onClick={() => requestConfirm('aprobar')}
+                    >
+                      Aprobar revocación
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isSelfRequested || isSelfSubsanated}
+                      className="pj-btn-warning-outline"
+                      aria-label={`Observar solicitud #${selected.idSolicitudCambio}`}
+                      onClick={() => requestConfirm('observar')}
+                    >
+                      Observar solicitud
+                    </Button>
+                  </>
+                )}
                 <Button
                   type="button"
                   variant="outline"
-                  className="pj-btn-warning-outline"
-                  aria-label={`Observar solicitud #${selected.idSolicitudCambio}`}
-                  onClick={() => requestConfirm('observar')}
-                >
-                  Observar solicitud
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
+                  disabled={isSelfRequested || isSelfSubsanated}
                   className="pj-btn-danger-solid"
                   aria-label={`Rechazar solicitud #${selected.idSolicitudCambio}`}
                   onClick={() => requestConfirm('rechazar')}
@@ -699,18 +828,8 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
             </div>
           ) : (
             <Alert variant="info">
-              {selected.estadoSolicitud === 'OBSERVADA' ? (
-                <>
-                  Esta solicitud se encuentra en estado <strong>OBSERVADA</strong> (sin resolución
-                  definitiva). Su reapertura o subsanación requiere habilitación del flujo en el
-                  servicio judicial; desde esta bandeja no admite aprobación ni nueva observación.
-                </>
-              ) : (
-                <>
-                  Esta solicitud se encuentra en estado <strong>{selected.estadoSolicitud}</strong> y no
-                  admite nuevas decisiones de aprobación, observación o rechazo.
-                </>
-              )}
+              Esta solicitud se encuentra en estado <strong>{selected.estadoSolicitud}</strong> y no
+              admite nuevas decisiones de aprobación, observación o rechazo.
             </Alert>
           )}
         </section>

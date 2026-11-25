@@ -9,6 +9,7 @@ import {
   extractSolicitudMotivo,
   SHA256_HEX_REGEX,
   type AsociacionBeneficiario,
+  type SolicitudActuacion,
   type SolicitudCambio,
 } from '../../types/expediente.types'
 import { ConfirmActionDialog } from './ConfirmActionDialog'
@@ -19,6 +20,7 @@ type QueryMode = 'expediente' | 'relacion' | 'historial'
 export interface AsociacionesPanelProps {
   canConsult: boolean
   canRequestRevocation: boolean
+  currentUserId?: string
 }
 
 const formatDateTime = (value?: string | null): string => {
@@ -45,6 +47,7 @@ const parsePositiveInt = (raw: string): number | null => {
 export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   canConsult,
   canRequestRevocation,
+  currentUserId,
 }) => {
   const searchFormHeadingId = useId()
   const modeExpId = useId()
@@ -55,6 +58,11 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const motivoId = useId()
   const motivoHintId = useId()
   const motivoErrId = useId()
+  const subFormHeadingId = useId()
+  const subRespId = useId()
+  const subRespHintId = useId()
+  const subRespErrId = useId()
+  const subPresentaDocId = useId()
 
   const [mode, setMode] = useState<QueryMode>('expediente')
   const [expedienteIdInput, setExpedienteIdInput] = useState('')
@@ -87,6 +95,23 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const [revBlockingSolicitud, setRevBlockingSolicitud] = useState<SolicitudCambio | null>(null)
   const [revBlockingLoading, setRevBlockingLoading] = useState(false)
   const [revBlockingError, setRevBlockingError] = useState<string | null>(null)
+
+  // TASK-RBAC-07: Subsanación explícita de solicitud OBSERVADA (solo solicitante original)
+  const [subTarget, setSubTarget] = useState<SolicitudCambio | null>(null)
+  const [subRespuesta, setSubRespuesta] = useState('')
+  const [subRespuestaTouched, setSubRespuestaTouched] = useState(false)
+  const [subPresentaDoc, setSubPresentaDoc] = useState(false)
+  const [subHash, setSubHash] = useState('')
+  const [subHashTouched, setSubHashTouched] = useState(false)
+  const [subConfirmOpen, setSubConfirmOpen] = useState(false)
+  const [submittingSub, setSubmittingSub] = useState(false)
+  const [subError, setSubError] = useState<string | null>(null)
+  const [subSuccess, setSubSuccess] = useState<SolicitudCambio | null>(null)
+
+  // Historial de actuaciones inmutable por solicitud
+  const [actuacionesBySol, setActuacionesBySol] = useState<Record<number, SolicitudActuacion[]>>({})
+  const [actuacionesLoadingId, setActuacionesLoadingId] = useState<number | null>(null)
+  const [actuacionesErrorBySol, setActuacionesErrorBySol] = useState<Record<number, string>>({})
 
   const validateQueryInputs = (): { ok: true } | { ok: false; message: string } => {
     if (mode === 'expediente') {
@@ -189,17 +214,123 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
     return null
   }
 
-  const getHashError = (value: string): string | null => {
+  const getHashError = (value: string, required = false): string | null => {
     const trimmed = value.trim()
-    if (!trimmed) return null
+    if (!trimmed) {
+      return required
+        ? 'El hash SHA-256 es obligatorio cuando se presenta un documento de sustento.'
+        : null
+    }
     if (!SHA256_HEX_REGEX.test(trimmed)) {
       return 'El hash SHA-256 debe tener exactamente 64 caracteres hexadecimales (0-9, a-f).'
     }
     return null
   }
 
+  const getSubRespuestaError = (value: string): string | null => {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      return 'La respuesta a la observación es obligatoria.'
+    }
+    if (trimmed.length > 500) {
+      return 'La respuesta a la observación no puede exceder los 500 caracteres.'
+    }
+    return null
+  }
+
   const motivoValidationError = revMotivoTouched ? getMotivoError(revMotivo) : null
   const hashValidationError = revHashTouched ? getHashError(revHash) : null
+  const subRespuestaError = subRespuestaTouched ? getSubRespuestaError(subRespuesta) : null
+  const subHashError = subHashTouched ? getHashError(subHash, subPresentaDoc) : null
+
+  const openSubsanacionForm = (sol: SolicitudCambio) => {
+    setSubTarget(sol)
+    setSubRespuesta('')
+    setSubRespuestaTouched(false)
+    setSubPresentaDoc(false)
+    setSubHash('')
+    setSubHashTouched(false)
+    setSubError(null)
+    setSubSuccess(null)
+  }
+
+  const handleSubsanacionFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    setSubRespuestaTouched(true)
+    setSubHashTouched(true)
+    setSubError(null)
+
+    const rErr = getSubRespuestaError(subRespuesta)
+    const hErr = getHashError(subHash, subPresentaDoc)
+    if (rErr || hErr) {
+      return
+    }
+    setSubConfirmOpen(true)
+  }
+
+  const handleConfirmSubsanacion = async () => {
+    if (!subTarget || subTarget.idRelacion == null) return
+    setSubmittingSub(true)
+    setSubError(null)
+    try {
+      const trimmedHash = subHash.trim()
+      const updated = await judicialService.subsanarRevocacionAsociacion(
+        subTarget.idRelacion,
+        subTarget.idSolicitudCambio,
+        {
+          respuesta: subRespuesta.trim(),
+          presentaDocumento: subPresentaDoc,
+          ...(trimmedHash ? { documentoHashSha256: trimmedHash } : {}),
+        }
+      )
+      setSubConfirmOpen(false)
+      setSubSuccess(updated)
+      setSubTarget(null)
+      setSubRespuesta('')
+      setSubPresentaDoc(false)
+      setSubHash('')
+      setSubRespuestaTouched(false)
+      setSubHashTouched(false)
+      setRevBlockingSolicitud(updated)
+
+      await loadTraceability(updated.idRelacion ?? subTarget.idRelacion)
+      if (hasSearched && validateQueryInputs().ok) {
+        await executeCurrentSearch()
+      }
+    } catch (err) {
+      setSubConfirmOpen(false)
+      setSubError(
+        err instanceof ApiError
+          ? err.message
+          : 'No se pudo subsanar la solicitud de revocación en el servicio judicial.'
+      )
+    } finally {
+      setSubmittingSub(false)
+    }
+  }
+
+  const loadActuacionesForSolicitud = async (idSolicitud: number) => {
+    setActuacionesLoadingId(idSolicitud)
+    setActuacionesErrorBySol((prev) => {
+      const next = { ...prev }
+      delete next[idSolicitud]
+      return next
+    })
+    try {
+      const items = await judicialService.getActuacionesSolicitud(idSolicitud)
+      setActuacionesBySol((prev) => ({ ...prev, [idSolicitud]: items }))
+    } catch (err) {
+      setActuacionesErrorBySol((prev) => ({
+        ...prev,
+        [idSolicitud]:
+          err instanceof ApiError
+            ? err.message
+            : 'No se pudo cargar el historial de actuaciones de la solicitud.',
+      }))
+    } finally {
+      setActuacionesLoadingId(null)
+    }
+  }
 
   /**
    * D1: Al abrir el formulario de revocación, consultar el historial de solicitudes de la
@@ -481,6 +612,21 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
         </Alert>
       )}
 
+      {subSuccess && (
+        <Alert variant="success" title={`Subsanación enviada — Solicitud #${subSuccess.idSolicitudCambio}`}>
+          La solicitud <strong>#{subSuccess.idSolicitudCambio}</strong> regresó a estado{' '}
+          <strong>{subSuccess.estadoSolicitud}</strong> (ronda #{subSuccess.rondaRevision ?? 2}). La
+          asociación permanece <strong>ACTIVO</strong> hasta que un validador distinto al observador la
+          apruebe.
+        </Alert>
+      )}
+
+      {subError && (
+        <Alert variant="danger" title="No se pudo subsanar la solicitud">
+          {subError}
+        </Alert>
+      )}
+
       {hasSearched && !loadingSearch && !searchError && asociaciones.length === 0 && (
         <section className="pj-card">
           <Alert variant="info">
@@ -731,6 +877,119 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
         </section>
       )}
 
+      {subTarget && canRequestRevocation && (
+        <section className="pj-card" aria-labelledby={subFormHeadingId}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '0.75rem' }}>
+            <h3
+              id={subFormHeadingId}
+              style={{ margin: 0, fontSize: '1rem', color: 'var(--pj-crimson)' }}
+            >
+              Subsanar y reenviar — Solicitud #{subTarget.idSolicitudCambio}
+            </h3>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSubTarget(null)}
+            >
+              Cerrar subsanación
+            </Button>
+          </div>
+
+          <div style={{ marginBottom: '0.9rem', fontSize: '0.85rem', color: 'var(--pj-slate-dark)', lineHeight: 1.5 }}>
+            <div>
+              <strong>Estado actual:</strong> {subTarget.estadoSolicitud} ·{' '}
+              <strong>Ronda:</strong> #{subTarget.rondaRevision ?? 1}
+            </div>
+            {subTarget.motivoObservacion && (
+              <div style={{ marginTop: '0.25rem' }}>
+                <strong>Motivo de observación:</strong> {subTarget.motivoObservacion}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSubsanacionFormSubmit} noValidate aria-labelledby={subFormHeadingId}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div className="pj-field-stack">
+                <label htmlFor={subRespId} className="pj-field-label">
+                  Respuesta a la observación <span aria-hidden="true">*</span>
+                </label>
+                <p id={subRespHintId} className="pj-field-hint">
+                  Obligatorio (máximo 500 caracteres). Explique cómo atiende lo observado para devolver la solicitud a validación.
+                </p>
+                <textarea
+                  id={subRespId}
+                  name="respuestaSubsanacion"
+                  className={`pj-textarea ${subRespuestaError ? 'pj-control-invalid' : ''}`}
+                  required
+                  maxLength={500}
+                  value={subRespuesta}
+                  aria-invalid={subRespuestaError ? 'true' : 'false'}
+                  aria-describedby={subRespuestaError ? `${subRespHintId} ${subRespErrId}` : subRespHintId}
+                  onChange={(e) => setSubRespuesta(e.target.value)}
+                  onBlur={() => setSubRespuestaTouched(true)}
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  {subRespuestaError ? (
+                    <p id={subRespErrId} className="pj-field-error">
+                      {subRespuestaError}
+                    </p>
+                  ) : (
+                    <span />
+                  )}
+                  <span style={{ fontSize: '0.78rem', color: 'var(--pj-slate)' }}>
+                    {subRespuesta.trim().length}/500
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  id={subPresentaDocId}
+                  type="checkbox"
+                  checked={subPresentaDoc}
+                  onChange={(e) => setSubPresentaDoc(e.target.checked)}
+                  style={{ width: '1rem', height: '1rem', accentColor: 'var(--pj-crimson, #8b1d24)' }}
+                />
+                <label htmlFor={subPresentaDocId} style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+                  Presenta nuevo documento de sustento (exige hash SHA-256)
+                </label>
+              </div>
+
+              <Input
+                label={
+                  subPresentaDoc
+                    ? 'Hash SHA-256 del documento sustento *'
+                    : 'Hash SHA-256 del documento sustento (opcional)'
+                }
+                name="subsanacionDocumentoHashSha256"
+                type="text"
+                placeholder="64 caracteres hexadecimales (ej. a3b2...)"
+                helperText={
+                  subPresentaDoc
+                    ? 'Obligatorio cuando presenta documento de sustento: exactamente 64 dígitos hexadecimales.'
+                    : 'Opcional si no adjunta nuevo documento. Si lo ingresa, debe tener 64 dígitos hexadecimales.'
+                }
+                error={subHashError ?? undefined}
+                required={subPresentaDoc}
+                value={subHash}
+                onChange={(e) => setSubHash(e.target.value)}
+                onBlur={() => setSubHashTouched(true)}
+              />
+
+              <div className="pj-action-row">
+                <Button type="submit" variant="primary">
+                  Revisar y reenviar subsanación
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setSubTarget(null)}>
+                  Cancelar subsanación
+                </Button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
       {traceRelacionId !== null && (
         <section className="pj-card" aria-label={`Historial de solicitudes de la asociación ${traceRelacionId}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', marginBottom: '0.75rem' }}>
@@ -756,63 +1015,158 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
           )}
           {!loadingTrace && !traceError && traceSolicitudes.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {traceSolicitudes.map((sol) => (
-                <div
-                  key={sol.idSolicitudCambio}
-                  style={{
-                    padding: '0.85rem 1rem',
-                    border: '1px solid var(--pj-border)',
-                    borderRadius: '6px',
-                    background: 'var(--pj-ivory)',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.45rem' }}>
-                    <strong>
-                      Solicitud #{sol.idSolicitudCambio} · {sol.tipoCambio}
-                    </strong>
-                    <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
-                      {sol.estadoSolicitud}
-                    </Badge>
-                  </div>
-                  <div style={{ fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--pj-slate-dark)' }}>
-                    <div>
-                      <strong>Motivo propuesto:</strong> {extractSolicitudMotivo(sol.datosPropuestos) || '—'}
+              {traceSolicitudes.map((sol) => {
+                const isOriginalRequester = Boolean(
+                  currentUserId && sol.idUsuarioRegistra && sol.idUsuarioRegistra === currentUserId
+                )
+                const canSubsanarSol =
+                  canRequestRevocation &&
+                  sol.tipoCambio === 'REVOCACION_ASOCIACION' &&
+                  sol.estadoSolicitud === 'OBSERVADA' &&
+                  isOriginalRequester
+                const acts = actuacionesBySol[sol.idSolicitudCambio]
+                const actsErr = actuacionesErrorBySol[sol.idSolicitudCambio]
+                const rechazoTexto =
+                  sol.motivoResolucion ??
+                  (sol.estadoSolicitud === 'RECHAZADA' ? sol.motivoObservacion : null)
+                return (
+                  <div
+                    key={sol.idSolicitudCambio}
+                    style={{
+                      padding: '0.85rem 1rem',
+                      border: '1px solid var(--pj-border)',
+                      borderRadius: '6px',
+                      background: 'var(--pj-ivory)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.45rem' }}>
+                      <strong>
+                        Solicitud #{sol.idSolicitudCambio} · {sol.tipoCambio}
+                        {sol.rondaRevision != null ? ` · Ronda #${sol.rondaRevision}` : ''}
+                      </strong>
+                      <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
+                        {sol.estadoSolicitud}
+                      </Badge>
                     </div>
-                    {sol.motivoObservacion && (
+                    <div style={{ fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--pj-slate-dark)' }}>
                       <div>
-                        <strong>
-                          {sol.estadoSolicitud === 'RECHAZADA'
-                            ? 'Motivo de rechazo del validador:'
-                            : sol.estadoSolicitud === 'OBSERVADA'
-                              ? 'Observación del validador:'
-                              : 'Observación / Rechazo del validador:'}
-                        </strong>{' '}
-                        {sol.motivoObservacion}
+                        <strong>Motivo propuesto:</strong> {extractSolicitudMotivo(sol.datosPropuestos) || '—'}
                       </div>
-                    )}
-                    <div style={{ marginTop: '0.3rem', fontSize: '0.8rem', color: 'var(--pj-slate)' }}>
-                      Solicitante (UUID): <span className="pj-mono-id">{sol.idUsuarioRegistra}</span> ·{' '}
-                      Registro: {formatDateTime(sol.fechaRegistro)}
-                      {sol.idUsuarioValida && (
-                        <>
-                          {' '}
-                          {/* D2: Distinguir actuación intermedia (OBSERVADA) de resolución final (APROBADA/RECHAZADA) */}
-                          ·{' '}
-                          {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
-                            ? 'Validador final (UUID): '
-                            : 'Última actuación validadora (UUID): '}
-                          <span className="pj-mono-id">{sol.idUsuarioValida}</span>
-                          {' '}·{' '}
-                          {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
-                            ? 'Resolución final: '
-                            : 'Fecha última actuación: '}
-                          {formatDateTime(sol.fechaValidacion)}
-                        </>
+                      {sol.motivoObservacion &&
+                        (sol.estadoSolicitud !== 'RECHAZADA' || Boolean(sol.motivoResolucion) || Boolean(sol.idUsuarioObserva)) && (
+                        <div>
+                          <strong>Observación del validador:</strong> {sol.motivoObservacion}
+                        </div>
+                      )}
+                      {sol.respuestaSubsanacion && (
+                        <div>
+                          <strong>Respuesta de subsanación:</strong> {sol.respuestaSubsanacion}
+                          {sol.fechaSubsanacion ? ` (${formatDateTime(sol.fechaSubsanacion)})` : ''}
+                        </div>
+                      )}
+                      {sol.documentoSubsanacionHashSha256 && (
+                        <div style={{ fontSize: '0.78rem' }}>
+                          <strong>Hash SHA-256 subsanación:</strong>{' '}
+                          <span className="pj-mono-id">{sol.documentoSubsanacionHashSha256}</span>
+                        </div>
+                      )}
+                      {rechazoTexto && sol.estadoSolicitud === 'RECHAZADA' && (
+                        <div>
+                          <strong>Motivo de rechazo del validador:</strong> {rechazoTexto}
+                        </div>
+                      )}
+                      <div style={{ marginTop: '0.3rem', fontSize: '0.8rem', color: 'var(--pj-slate)' }}>
+                        Solicitante (UUID): <span className="pj-mono-id">{sol.idUsuarioRegistra}</span> ·{' '}
+                        Registro: {formatDateTime(sol.fechaRegistro)}
+                        {sol.idUsuarioObserva && (
+                          <>
+                            {' '}
+                            · Observado por (UUID): <span className="pj-mono-id">{sol.idUsuarioObserva}</span>
+                            {sol.fechaObservacion ? ` (${formatDateTime(sol.fechaObservacion)})` : ''}
+                          </>
+                        )}
+                        {sol.idUsuarioValida && (
+                          <>
+                            {' '}
+                            ·{' '}
+                            {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
+                              ? 'Validador final (UUID): '
+                              : 'Última actuación validadora (UUID): '}
+                            <span className="pj-mono-id">{sol.idUsuarioValida}</span>
+                            {' '}·{' '}
+                            {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
+                              ? 'Resolución final: '
+                              : 'Fecha última actuación: '}
+                            {formatDateTime(sol.fechaValidacion)}
+                          </>
+                        )}
+                      </div>
+
+                      {canRequestRevocation &&
+                        sol.estadoSolicitud === 'OBSERVADA' &&
+                        sol.tipoCambio === 'REVOCACION_ASOCIACION' &&
+                        !isOriginalRequester && (
+                          <p style={{ margin: '0.45rem 0 0 0', fontSize: '0.8rem', color: 'var(--pj-warning)' }}>
+                            Únicamente el solicitante original (<span className="pj-mono-id">{sol.idUsuarioRegistra}</span>) puede subsanar esta observación.
+                          </p>
+                        )}
+
+                      <div className="pj-action-row" style={{ marginTop: '0.6rem' }}>
+                        {canSubsanarSol && (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            aria-label={`Subsanar solicitud #${sol.idSolicitudCambio}`}
+                            onClick={() => openSubsanacionForm(sol)}
+                          >
+                            Subsanar y reenviar
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          loading={actuacionesLoadingId === sol.idSolicitudCambio}
+                          aria-label={`Ver actuaciones de solicitud #${sol.idSolicitudCambio}`}
+                          onClick={() => void loadActuacionesForSolicitud(sol.idSolicitudCambio)}
+                        >
+                          Ver historial de actuaciones
+                        </Button>
+                      </div>
+
+                      {actsErr && (
+                        <p style={{ margin: '0.4rem 0 0 0', fontSize: '0.8rem', color: 'var(--pj-danger)' }}>
+                          {actsErr}
+                        </p>
+                      )}
+                      {acts && (
+                        <div style={{ marginTop: '0.6rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--pj-border)' }}>
+                          <strong style={{ fontSize: '0.8rem' }}>Historial inmutable de actuaciones ({acts.length})</strong>
+                          {acts.length === 0 ? (
+                            <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.78rem', color: 'var(--pj-slate)' }}>
+                              Sin actuaciones registradas en auditoría.
+                            </p>
+                          ) : (
+                            <ul style={{ margin: '0.35rem 0 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem' }}>
+                              {acts.map((act) => (
+                                <li key={act.idActuacion}>
+                                  <strong>{act.accion}</strong> ({act.estadoAnterior ?? '—'} → {act.estadoNuevo ?? '—'}) ·{' '}
+                                  Usuario: <span className="pj-mono-id">{act.idUsuario}</span> ·{' '}
+                                  {formatDateTime(act.fechaActuacion)}
+                                  {act.motivoObservacion ? ` · Obs: ${act.motivoObservacion}` : ''}
+                                  {act.respuestaSubsanacion ? ` · Subsanación: ${act.respuestaSubsanacion}` : ''}
+                                  {act.motivoResolucion ? ` · Resolución: ${act.motivoResolucion}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </section>
@@ -825,12 +1179,12 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
         summaryItems={
           revTarget
             ? [
-                { label: 'ID Relación', value: `#${revTarget.idRelacion}` },
-                { label: 'ID Expediente', value: `#${revTarget.idExpediente}` },
-                { label: 'ID Beneficiario', value: `#${revTarget.idBeneficiario}` },
-                { label: 'Motivo', value: revMotivo.trim() },
-                ...(revHash.trim() ? [{ label: 'Hash SHA-256', value: revHash.trim() }] : []),
-              ]
+              { label: 'ID Relación', value: `#${revTarget.idRelacion}` },
+              { label: 'ID Expediente', value: `#${revTarget.idExpediente}` },
+              { label: 'ID Beneficiario', value: `#${revTarget.idBeneficiario}` },
+              { label: 'Motivo', value: revMotivo.trim() },
+              ...(revHash.trim() ? [{ label: 'Hash SHA-256', value: revHash.trim() }] : []),
+            ]
             : []
         }
         consequenceNotice="Importante: La asociación seguirá en estado ACTIVO mientras la solicitud figure como PENDIENTE. Un usuario distinto con facultad de validación deberá aprobarla."
@@ -839,6 +1193,29 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
         loading={submittingRev}
         onConfirm={() => void handleConfirmRevocation()}
         onCancel={() => setConfirmOpen(false)}
+      />
+
+      <ConfirmActionDialog
+        open={subConfirmOpen && subTarget !== null}
+        title={`Confirmar subsanación — Solicitud #${subTarget?.idSolicitudCambio ?? ''}`}
+        description="¿Confirma el envío de la subsanación para reingresar la solicitud a validación cuatro ojos (PENDIENTE)?"
+        summaryItems={
+          subTarget
+            ? [
+                { label: 'ID Solicitud', value: `#${subTarget.idSolicitudCambio}` },
+                { label: 'ID Relación', value: subTarget.idRelacion != null ? `#${subTarget.idRelacion}` : '—' },
+                { label: 'Observación previa', value: subTarget.motivoObservacion || '—' },
+                { label: 'Respuesta de subsanación', value: subRespuesta.trim() },
+                ...(subHash.trim() ? [{ label: 'Hash SHA-256 sustento', value: subHash.trim() }] : []),
+              ]
+            : []
+        }
+        consequenceNotice="Importante: La solicitud volverá a PENDIENTE conservando su historial. Ni usted ni el validador que observó previamente podrán aprobarla."
+        confirmLabel="Confirmar subsanación"
+        tone="primary"
+        loading={submittingSub}
+        onConfirm={() => void handleConfirmSubsanacion()}
+        onCancel={() => setSubConfirmOpen(false)}
       />
     </div>
   )

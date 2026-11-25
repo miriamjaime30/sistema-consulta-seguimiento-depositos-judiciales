@@ -143,6 +143,37 @@ export interface SolicitudCambio {
   fechaRegistro: string
   fechaValidacion?: string | null
   motivoObservacion?: string | null
+  idUsuarioObserva?: string | null
+  fechaObservacion?: string | null
+  idUsuarioSubsana?: string | null
+  fechaSubsanacion?: string | null
+  respuestaSubsanacion?: string | null
+  documentoSubsanacionHashSha256?: string | null
+  motivoResolucion?: string | null
+  rondaRevision?: number
+  validadoresObservadores?: string[]
+}
+
+export interface SubsanarRevocacionRequest {
+  respuesta: string
+  presentaDocumento?: boolean
+  documentoHashSha256?: string | null
+}
+
+export interface SolicitudActuacion {
+  idActuacion: number
+  idSolicitudCambio: number
+  idUsuario: string
+  accion: string
+  tipoActuacion: string
+  estadoAnterior?: string | null
+  estadoNuevo?: string | null
+  rondaRevision?: number | null
+  motivoObservacion?: string | null
+  respuestaSubsanacion?: string | null
+  motivoResolucion?: string | null
+  documentoHashSha256?: string | null
+  fechaActuacion: string
 }
 
 export interface DecisionSolicitudRequest {

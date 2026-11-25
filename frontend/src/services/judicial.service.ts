@@ -4,7 +4,9 @@ import {
   CrearExpedienteRequest,
   ExpedienteJudicial,
   SolicitarRevocacionAsociacionRequest,
+  SolicitudActuacion,
   SolicitudCambio,
+  SubsanarRevocacionRequest,
 } from '../types/expediente.types'
 import { apiClient } from './api.client'
 
@@ -81,6 +83,27 @@ export class JudicialService {
     data: SolicitarRevocacionAsociacionRequest
   ): Promise<SolicitudCambio> {
     return apiClient.post<SolicitudCambio>(`/asociaciones/${idRelacion}/solicitudes-revocacion`, data)
+  }
+
+  /**
+   * Subsana y reenvía a PENDIENTE una solicitud de revocación OBSERVADA (solo solicitante original).
+   */
+  async subsanarRevocacionAsociacion(
+    idRelacion: number,
+    idSolicitud: number,
+    data: SubsanarRevocacionRequest
+  ): Promise<SolicitudCambio> {
+    return apiClient.post<SolicitudCambio>(
+      `/asociaciones/${idRelacion}/solicitudes-revocacion/${idSolicitud}/subsanar`,
+      data
+    )
+  }
+
+  /**
+   * Consulta el historial cronológico inmutable de actuaciones de una solicitud.
+   */
+  async getActuacionesSolicitud(idSolicitud: number): Promise<SolicitudActuacion[]> {
+    return apiClient.get<SolicitudActuacion[]>(`/solicitudes-cambio/${idSolicitud}/actuaciones`)
   }
 
   /**

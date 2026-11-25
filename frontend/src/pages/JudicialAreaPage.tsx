@@ -529,6 +529,7 @@ export const JudicialAreaPage: React.FC = () => {
           <AsociacionesPanel
             canConsult={canConsultAsociaciones}
             canRequestRevocation={canRequestRevocation}
+            currentUserId={user?.id}
           />
         </div>
       )}
