@@ -79,7 +79,7 @@ describe('AuthService (Pruebas Unitarias)', () => {
     expect(authService.hasAuthority(user, 'USUARIO_CREAR')).toBe(false)
   })
 
-  it('debe rechazar tokens expirados o sin exp y limpiar sessionStorage', () => {
+  it('debe rechazar tokens expirados o sin exp preservando el refresh token y limpiando solo el access token', () => {
     const expiredPayload = {
       sub: '11111111-1111-4111-8111-111111111111',
       username: 'operador.test',
@@ -89,14 +89,15 @@ describe('AuthService (Pruebas Unitarias)', () => {
     }
 
     sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, createMockToken(expiredPayload))
-    sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-expired')
+    sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-valid-hex-token')
 
     const user = authService.getCurrentUser()
     expect(user).toBeNull()
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-valid-hex-token')
+    expect(authService.hasRefreshToken()).toBe(true)
 
-    // Token sin claim exp también debe rechazarse en sesión activa
+    // Token sin claim exp también debe rechazarse sin destruir un refreshToken vigente
     const noExpToken = createMockToken({
       sub: '11111111-1111-4111-8111-111111111111',
       username: 'operador.test',
@@ -104,6 +105,7 @@ describe('AuthService (Pruebas Unitarias)', () => {
     sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, noExpToken)
     expect(authService.getCurrentUser()).toBeNull()
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-valid-hex-token')
   })
 
   it('debe limpiar tokens e invocar /api/v1/auth/logout cuando hay sesión vigente', () => {
