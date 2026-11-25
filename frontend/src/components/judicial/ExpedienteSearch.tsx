@@ -3,7 +3,7 @@ import { Search } from 'lucide-react'
 import { Button } from '../common/Button'
 
 export interface ExpedienteSearchProps {
-  onSearch: (expedienteId: number) => void
+  onSearch: (expedienteIdOrNumero: number | string) => void
   loading?: boolean
   initialValue?: string
 }
@@ -12,7 +12,7 @@ export interface ExpedienteSearchProps {
  * Buscador de expedientes judicial según directriz modern-web-guidance:
  * - Envuelto semánticamente en <search> y <form>
  * - Campo accesible con label visible y enterkeyhint="search"
- * - Permite búsqueda rápida por identificador (ej. 120501)
+ * - Permite búsqueda por ID numérico directo (ej. 120501) o por número oficial (ej. 00123-2024-0-0501-JR-CI-01)
  */
 export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
   onSearch,
@@ -32,14 +32,22 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
       return
     }
 
-    // Acepta número directo (ej. 120501) o extrae el ID numérico
-    const parsedId = parseInt(trimmed.replace(/\D/g, ''), 10)
-    if (isNaN(parsedId) || parsedId <= 0) {
-      setError('El identificador de expediente debe contener un número válido mayor a cero.')
+    if (/^\d+$/.test(trimmed)) {
+      const parsedId = Number.parseInt(trimmed, 10)
+      if (!Number.isSafeInteger(parsedId) || parsedId <= 0) {
+        setError('El identificador numérico del expediente debe ser un entero positivo válido.')
+        return
+      }
+      onSearch(parsedId)
       return
     }
 
-    onSearch(parsedId)
+    if (/^[0-9A-Za-z-]+$/.test(trimmed) && trimmed.includes('-') && trimmed.length >= 6) {
+      onSearch(trimmed)
+      return
+    }
+
+    setError('Ingrese un ID numérico válido (ej. 120501) o un número oficial de expediente (ej. 00123-2024-0-0501-JR-CI-01).')
   }
 
   return (

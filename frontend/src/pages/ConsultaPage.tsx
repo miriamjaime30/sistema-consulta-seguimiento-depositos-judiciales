@@ -6,6 +6,7 @@ import { TimelineView } from '../components/judicial/TimelineView'
 import { Alert } from '../components/common/Alert'
 import { Skeleton } from '../components/common/Skeleton'
 import { reportsService } from '../services/reports.service'
+import { judicialService } from '../services/judicial.service'
 import { ExpedienteResumen, ExpedienteTimeline } from '../types/expediente.types'
 import { ApiError } from '../types/api.types'
 import { useAuth } from '../context/AuthContext'
@@ -40,7 +41,7 @@ export const ConsultaPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null)
   const [errorDetails, setErrorDetails] = useState<string | null>(null)
 
-  const fetchExpedienteData = async (id: number) => {
+  const fetchExpedienteData = async (idOrNumero: number | string) => {
     if (!canQueryReports) {
       return
     }
@@ -49,26 +50,43 @@ export const ConsultaPage: React.FC = () => {
     setError(null)
     setErrorDetails(null)
 
+    let resolvedId: number | undefined = typeof idOrNumero === 'number' ? idOrNumero : undefined
+
     try {
+      if (typeof idOrNumero === 'string') {
+        const expediente = await judicialService.getExpedienteByNumero(idOrNumero)
+        resolvedId = expediente.idExpediente
+        setExpedienteId(resolvedId)
+      }
+
+      if (!resolvedId || resolvedId <= 0) {
+        setError('No se pudo determinar el identificador numérico del expediente.')
+        return
+      }
+
       const [resumenData, timelineData] = await Promise.all([
-        reportsService.getResumen(id),
-        reportsService.getTimeline(id),
+        reportsService.getResumen(resolvedId),
+        reportsService.getTimeline(resolvedId),
       ])
 
       setResumen(resumenData)
       setTimeline(timelineData)
-      setSearchParams({ expedienteId: id.toString() })
+      setSearchParams({ expedienteId: resolvedId.toString() })
     } catch (err) {
       setResumen(null)
       setTimeline(null)
 
       if (err instanceof ApiError) {
         if (err.status === 404) {
-          setError(`Historial no disponible para el expediente #${id}.`)
+          setError(
+            typeof idOrNumero === 'string' && !resolvedId
+              ? `Expediente "${idOrNumero}" no encontrado en judicial-service.`
+              : `Historial no disponible para el expediente #${resolvedId ?? idOrNumero}.`
+          )
           setErrorDetails('No se encontraron registros causales o el expediente aún no ha sido indexado en reports-service.')
         } else if (err.status === 403) {
           setError('Acceso denegado (HTTP 403 Forbidden).')
-          setErrorDetails('El servidor rechazó la solicitud por carecer del permiso REPORTE_CONSULTAR.')
+          setErrorDetails('El servidor rechazó la solicitud por carecer del permiso requerido.')
         } else if (err.status === 400) {
           setError('Identificador de expediente inválido (HTTP 400 Bad Request).')
           setErrorDetails('El identificador de expediente debe ser un entero positivo mayor a cero.')
@@ -79,7 +97,7 @@ export const ConsultaPage: React.FC = () => {
           setError(err.message || 'Error al consultar el expediente.')
         }
       } else {
-        setError('Error de conexión con el servicio de reportes del API Gateway.')
+        setError('Error de conexión con el API Gateway.')
       }
     } finally {
       setLoading(false)
@@ -93,9 +111,11 @@ export const ConsultaPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, canQueryReports, parsedInitialId])
 
-  const handleSearch = (id: number) => {
-    setExpedienteId(id)
-    void fetchExpedienteData(id)
+  const handleSearch = (idOrNumero: number | string) => {
+    if (typeof idOrNumero === 'number') {
+      setExpedienteId(idOrNumero)
+    }
+    void fetchExpedienteData(idOrNumero)
   }
 
   if (authLoading) {
