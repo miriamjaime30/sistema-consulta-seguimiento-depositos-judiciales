@@ -358,4 +358,102 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
     expect(res.tipoCambio).toBe('REVOCACION_ASOCIACION')
     expect(String(fetchMock.mock.calls[0][0])).toContain('/asociaciones/5/solicitudes-revocacion')
   })
+
+  it('judicialService cubre historial de asociaciones, consulta/observación cuatro ojos y helpers de estado', async () => {
+    const token = makeUnpaddedJwt({
+      sub: '22222222-2222-4222-8222-222222222222',
+      username: 'validador.test',
+      roles: ['PERSONAL_VALIDADOR'],
+      authorities: ['ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_VALIDAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+    sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
+
+    const { judicialService } = await import('../services/judicial.service')
+    const { extractSolicitudMotivo } = await import('../types/expediente.types')
+    const { mapEstadoToBadgeVariant } = await import('../components/common/Badge')
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ idRelacion: 5, idBeneficiario: 2, idExpediente: 20, estadoAsociacion: 'ACTIVO' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ idSolicitudCambio: 91, idRelacion: 5, estadoSolicitud: 'PENDIENTE' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ idSolicitudCambio: 91, idRelacion: 5, estadoSolicitud: 'PENDIENTE' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            idSolicitudCambio: 91,
+            idRelacion: 5,
+            estadoSolicitud: 'OBSERVADA',
+            motivoObservacion: 'Adjuntar resolución completa',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Unprocessable Entity',
+            status: 422,
+            detail: 'El validador no puede aprobar su propia solicitud (cuatro ojos)',
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      )
+
+    globalThis.fetch = fetchMock as typeof fetch
+
+    const hist = await judicialService.getAsociacionHistorial(2, 20)
+    expect(hist).toHaveLength(1)
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/asociaciones/historial?idBeneficiario=2&idExpediente=20')
+
+    const sols = await judicialService.getSolicitudesByAsociacion(5)
+    expect(sols[0].idSolicitudCambio).toBe(91)
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/solicitudes-cambio/asociacion/5')
+
+    const det = await judicialService.getSolicitudCambio(91)
+    expect(det.idSolicitudCambio).toBe(91)
+    expect(String(fetchMock.mock.calls[2][0])).toContain('/solicitudes-cambio/91')
+
+    const obs = await judicialService.observarSolicitudCambio(91, 'Adjuntar resolución completa')
+    expect(obs.estadoSolicitud).toBe('OBSERVADA')
+    expect(String(fetchMock.mock.calls[3][0])).toContain('/solicitudes-cambio/91/observar')
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual({
+      motivo: 'Adjuntar resolución completa',
+    })
+
+    await expect(judicialService.aprobarSolicitudCambio(91)).rejects.toMatchObject({
+      status: 422,
+      message: 'El validador no puede aprobar su propia solicitud (cuatro ojos)',
+    })
+
+    expect(extractSolicitudMotivo('{"accion":"REVOCACION_ASOCIACION","motivo":"Error de digitación"}')).toBe(
+      'Error de digitación'
+    )
+    expect(extractSolicitudMotivo('Texto plano directo')).toBe('Texto plano directo')
+    expect(extractSolicitudMotivo(null)).toBe('')
+
+    expect(mapEstadoToBadgeVariant('ACTIVO')).toBe('success')
+    expect(mapEstadoToBadgeVariant('APROBADA')).toBe('success')
+    expect(mapEstadoToBadgeVariant('PENDIENTE')).toBe('warning')
+    expect(mapEstadoToBadgeVariant('OBSERVADA')).toBe('warning')
+    expect(mapEstadoToBadgeVariant('REVOCADO')).toBe('danger')
+    expect(mapEstadoToBadgeVariant('RECHAZADA')).toBe('danger')
+    expect(mapEstadoToBadgeVariant('INACTIVO')).toBe('neutral')
+  })
 })

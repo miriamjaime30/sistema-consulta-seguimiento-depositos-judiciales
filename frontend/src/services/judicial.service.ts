@@ -62,6 +62,18 @@ export class JudicialService {
   }
 
   /**
+   * Consulta el historial de asociaciones de un beneficiario en un expediente (requiere ASOCIACION_CONSULTAR).
+   */
+  async getAsociacionHistorial(
+    idBeneficiario: number,
+    idExpediente: number
+  ): Promise<AsociacionBeneficiario[]> {
+    return apiClient.get<AsociacionBeneficiario[]>(
+      `/asociaciones/historial?idBeneficiario=${encodeURIComponent(String(idBeneficiario))}&idExpediente=${encodeURIComponent(String(idExpediente))}`
+    )
+  }
+
+  /**
    * Solicita revocación cuatro ojos de una asociación (requiere ASOCIACION_REVOCAR_SOLICITAR).
    */
   async solicitarRevocacionAsociacion(
@@ -69,6 +81,20 @@ export class JudicialService {
     data: SolicitarRevocacionAsociacionRequest
   ): Promise<SolicitudCambio> {
     return apiClient.post<SolicitudCambio>(`/asociaciones/${idRelacion}/solicitudes-revocacion`, data)
+  }
+
+  /**
+   * Lista el historial de solicitudes cuatro ojos asociadas a una relación (requiere ASOCIACION_CONSULTAR o ASOCIACION_REVOCAR_VALIDAR).
+   */
+  async getSolicitudesByAsociacion(idRelacion: number): Promise<SolicitudCambio[]> {
+    return apiClient.get<SolicitudCambio[]>(`/solicitudes-cambio/asociacion/${idRelacion}`)
+  }
+
+  /**
+   * Consulta una solicitud de cambio por ID.
+   */
+  async getSolicitudCambio(idSolicitud: number): Promise<SolicitudCambio> {
+    return apiClient.get<SolicitudCambio>(`/solicitudes-cambio/${idSolicitud}`)
   }
 
   /**
@@ -83,6 +109,13 @@ export class JudicialService {
    */
   async aprobarSolicitudCambio(idSolicitud: number): Promise<SolicitudCambio> {
     return apiClient.post<SolicitudCambio>(`/solicitudes-cambio/${idSolicitud}/aprobar`, {})
+  }
+
+  /**
+   * Observa una solicitud de cambio con motivo obligatorio (la retorna para corrección sin aprobar).
+   */
+  async observarSolicitudCambio(idSolicitud: number, motivo: string): Promise<SolicitudCambio> {
+    return apiClient.post<SolicitudCambio>(`/solicitudes-cambio/${idSolicitud}/observar`, { motivo })
   }
 
   /**

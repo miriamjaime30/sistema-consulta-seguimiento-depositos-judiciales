@@ -144,3 +144,45 @@ export interface SolicitudCambio {
   fechaValidacion?: string | null
   motivoObservacion?: string | null
 }
+
+export interface DecisionSolicitudRequest {
+  motivo: string
+}
+
+export interface SolicitudCambioDatosRevocacion {
+  accion?: string
+  estadoAsociacion?: string
+  autorizado?: boolean
+  motivo?: string
+}
+
+export const SHA256_HEX_REGEX = /^[a-fA-F0-9]{64}$/
+
+/**
+ * Parsea de forma segura el payload JSON de datosPropuestos de una solicitud.
+ */
+export const parseDatosPropuestosRevocacion = (
+  datosPropuestos?: string | null
+): SolicitudCambioDatosRevocacion | null => {
+  if (!datosPropuestos) return null
+  const trimmed = datosPropuestos.trim()
+  if (!trimmed || !trimmed.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(trimmed) as SolicitudCambioDatosRevocacion
+    return typeof parsed === 'object' && parsed !== null ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Extrae el motivo legible desde datosPropuestos (JSON o texto plano).
+ */
+export const extractSolicitudMotivo = (datosPropuestos?: string | null): string => {
+  if (!datosPropuestos) return ''
+  const parsed = parseDatosPropuestosRevocacion(datosPropuestos)
+  if (typeof parsed?.motivo === 'string' && parsed.motivo.trim()) {
+    return parsed.motivo.trim()
+  }
+  return datosPropuestos.trim()
+}

@@ -21,16 +21,16 @@ export const Badge: React.FC<BadgeProps> = ({
 export const mapEstadoToBadgeVariant = (estado?: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' => {
   if (!estado) return 'neutral'
   const e = estado.toUpperCase()
-  if (['EN_TRAMITE', 'TRAMITE', 'ACTIVO', 'PROCESADO', 'REGISTRADO'].includes(e)) {
+  if (['EN_TRAMITE', 'TRAMITE', 'ACTIVO', 'PROCESADO', 'REGISTRADO', 'APROBADA', 'APROBADO'].includes(e)) {
     return 'success'
   }
-  if (['EN_EJECUCION', 'AUDIENCIA', 'PENDIENTE', 'EN_PROCESO'].includes(e)) {
+  if (['EN_EJECUCION', 'AUDIENCIA', 'PENDIENTE', 'EN_PROCESO', 'OBSERVADA'].includes(e)) {
     return 'warning'
   }
   if (['SENTENCIA', 'CONCLUIDO', 'FINAL'].includes(e)) {
     return 'info'
   }
-  if (['ANOMALIA', 'RECHAZADO', 'FALLIDO', 'OBSERVADO'].includes(e)) {
+  if (['ANOMALIA', 'RECHAZADO', 'RECHAZADA', 'FALLIDO', 'OBSERVADO', 'REVOCADO'].includes(e)) {
     return 'danger'
   }
   return 'neutral'
