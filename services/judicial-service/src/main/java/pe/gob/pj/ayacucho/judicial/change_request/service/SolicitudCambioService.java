@@ -32,6 +32,7 @@ import java.util.Collection;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -316,10 +317,15 @@ public class SolicitudCambioService {
 
         // Reintento idempotente solo cuando ya pasó a PENDIENTE con exactamente la misma subsanación
         if (solicitud.getEstadoSolicitud() == EstadoSolicitud.PENDIENTE) {
+            boolean hashCoincide = (solicitud.getDocumentoSubsanacionHashSha256() == null && hashNormalizado == null)
+                || (solicitud.getDocumentoSubsanacionHashSha256() != null
+                    && hashNormalizado != null
+                    && solicitud.getDocumentoSubsanacionHashSha256().equalsIgnoreCase(hashNormalizado));
+
             if (solicitud.getFechaSubsanacion() != null
                     && idUsuarioActual.equals(solicitud.getIdUsuarioSubsana())
                     && Objects.equals(solicitud.getRespuestaSubsanacion(), respuestaLimpia)
-                    && Objects.equals(solicitud.getDocumentoSubsanacionHashSha256(), hashNormalizado)) {
+                    && hashCoincide) {
                 return SolicitudCambioResponse.from(solicitud);
             }
             throw new EstadoInvalidoException(
@@ -555,7 +561,6 @@ public class SolicitudCambioService {
         detalle.put("estadoAnterior", estadoAnterior);
         detalle.put("estadoNuevo", EstadoSolicitud.OBSERVADA.name());
         detalle.put("rondaRevision", rondaActual);
-        detalle.put("motivo", motivoLimpio);
         detalle.put("motivoObservacion", motivoLimpio);
         if (idUsuarioValida != null) {
             detalle.put("idUsuarioObserva", idUsuarioValida.toString());
@@ -745,7 +750,7 @@ public class SolicitudCambioService {
             throw new IllegalArgumentException(
                 "El hash SHA-256 del documento sustento debe tener exactamente 64 caracteres hexadecimales");
         }
-        return limpio;
+        return limpio != null ? limpio.toLowerCase(Locale.ROOT) : null;
     }
 
     private SolicitudActuacionResponse mapAuditoriaToActuacion(Long idSolicitud, AuditoriaJudicial aud) {

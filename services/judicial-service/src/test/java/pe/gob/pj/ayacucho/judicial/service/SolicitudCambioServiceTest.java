@@ -390,7 +390,8 @@ class SolicitudCambioServiceTest {
         ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
         verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_OBSERVADA"), eq("solicitud_cambio"), eq("1"), jsonCaptor.capture(), anyString());
         JsonNode obsJson = objectMapper.readTree(jsonCaptor.getValue());
-        assertThat(obsJson.get("motivo").asText()).isEqualTo(motivoConEspeciales);
+        assertThat(obsJson.get("motivoObservacion").asText()).isEqualTo(motivoConEspeciales);
+        assertThat(obsJson.has("motivo")).isFalse();
 
         // Una vez RECHAZADA, no se puede aprobar ni observar
         solicitudPendiente.setEstadoSolicitud(EstadoSolicitud.RECHAZADA);
@@ -582,5 +583,132 @@ class SolicitudCambioServiceTest {
             92L, Set.of("ASOCIACION_CONSULTAR"));
         assertThat(actuaciones).hasSize(2);
         assertThat(actuaciones.get(1).motivoObservacion()).isEqualTo("Falta documento");
+    }
+
+    @Test
+    @DisplayName("H2: Historial actuaciones soporta clave canónica motivoObservacion y clave histórica motivo")
+    void historialActuaciones_soportaLecturaToleranteClaveCanonicaYHistorica() {
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(93L)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .estadoSolicitud(EstadoSolicitud.OBSERVADA)
+            .build();
+        when(solicitudRepository.findById(93L)).thenReturn(Optional.of(sol));
+        when(auditoriaRepository.findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc("solicitud_cambio", "93"))
+            .thenReturn(List.of(
+                AuditoriaJudicial.builder()
+                    .idAuditoria(20L)
+                    .idUsuario(usuarioValidador)
+                    .accion("SOLICITUD_OBSERVADA")
+                    .entidad("solicitud_cambio")
+                    .idEntidad("93")
+                    .fechaOperacion(Instant.now().minusSeconds(50))
+                    .detalle("{\"tipoActuacion\":\"OBSERVACION\",\"estadoNuevo\":\"OBSERVADA\",\"motivoObservacion\":\"Observación canónica\",\"rondaRevision\":1}")
+                    .build(),
+                AuditoriaJudicial.builder()
+                    .idAuditoria(21L)
+                    .idUsuario(usuarioValidador)
+                    .accion("SOLICITUD_OBSERVADA")
+                    .entidad("solicitud_cambio")
+                    .idEntidad("93")
+                    .fechaOperacion(Instant.now().minusSeconds(20))
+                    .detalle("{\"motivo\":\"Observación legacy histórica\"}")
+                    .build()
+            ));
+
+        List<SolicitudActuacionResponse> actuaciones = solicitudService.historialActuaciones(
+            93L, Set.of("ASOCIACION_CONSULTAR"));
+        assertThat(actuaciones).hasSize(2);
+        assertThat(actuaciones.get(0).motivoObservacion()).isEqualTo("Observación canónica");
+        assertThat(actuaciones.get(1).motivoObservacion()).isEqualTo("Observación legacy histórica");
+    }
+
+    @Test
+    @DisplayName("H3: Normalización SHA-256 e idempotencia case-insensitive con validación estricta")
+    void subsanarRevocacion_h3_normalizacionSha256EIdempotenciaCaseInsensitive() {
+        String baseHexLower = "a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890a1b2c3d4e5f67890";
+        String baseHexUpper = "A1B2C3D4E5F67890A1B2C3D4E5F67890A1B2C3D4E5F67890A1B2C3D4E5F67890";
+        String baseHexMixed = "A1b2C3d4E5f67890a1B2c3D4e5F67890A1b2C3d4E5f67890a1B2c3D4e5F67890";
+        String hashDiferente = "f".repeat(64);
+
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(94L)
+            .beneficiarioExpediente(asociacionActiva)
+            .expediente(asociacionActiva.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .datosPropuestos("{\"motivo\":\"Mandato revocado\"}")
+            .estadoSolicitud(EstadoSolicitud.OBSERVADA)
+            .idUsuarioValida(usuarioValidador)
+            .idUsuarioObserva(usuarioValidador)
+            .motivoObservacion("Subsanar documento")
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(94L)).thenReturn(Optional.of(sol));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 5. Hash inválido: no hexadecimal o longitud incorrecta lanza IllegalArgumentException
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta", true, "not-a-valid-sha256"),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("64 caracteres hexadecimales");
+
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta", true, "a".repeat(63)),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("64 caracteres hexadecimales");
+
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta", true, "z".repeat(64)),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("64 caracteres hexadecimales");
+
+        // 1. Subsanación inicial con hash en minúsculas -> persiste normalizado en minúsculas
+        SolicitudCambioResponse inicial = solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta subsanación", true, baseHexLower),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+
+        assertThat(inicial.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(inicial.documentoSubsanacionHashSha256()).isEqualTo(baseHexLower);
+        assertThat(sol.getDocumentoSubsanacionHashSha256()).isEqualTo(baseHexLower);
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("94"), anyString(), anyString());
+
+        // 6 & 2. Reintento idéntico pero con hash en MAYÚSCULAS -> idempotente exitoso
+        SolicitudCambioResponse retryUpper = solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta subsanación", true, baseHexUpper),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+        assertThat(retryUpper.idSolicitudCambio()).isEqualTo(94L);
+        assertThat(retryUpper.rondaRevision()).isEqualTo(inicial.rondaRevision());
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("94"), anyString(), anyString());
+
+        // 3. Reintento idéntico con combinación de mayúsculas y minúsculas -> idempotente exitoso
+        SolicitudCambioResponse retryMixed = solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta subsanación", true, baseHexMixed),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+        assertThat(retryMixed.idSolicitudCambio()).isEqualTo(94L);
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("94"), anyString(), anyString());
+
+        // 1b. Reintento idéntico en minúsculas -> idempotente exitoso
+        SolicitudCambioResponse retryLower = solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta subsanación", true, baseHexLower),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR"));
+        assertThat(retryLower.idSolicitudCambio()).isEqualTo(94L);
+        verify(auditoria, times(1)).registrar(
+            eq(usuarioRegistrador), eq("SOLICITUD_SUBSANADA"), eq("solicitud_cambio"), eq("94"), anyString(), anyString());
+
+        // 4. Reintento con hash diferente -> lanza EstadoInvalidoException y no altera subsanación previa
+        assertThatThrownBy(() -> solicitudService.subsanarRevocacionAsociacion(
+            50L, 94L, new SubsanarRevocacionRequest("Respuesta subsanación", true, hashDiferente),
+            usuarioRegistrador, "10.0.0.1", Set.of("ASOCIACION_REVOCAR_SOLICITAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+
+        assertThat(sol.getDocumentoSubsanacionHashSha256()).isEqualTo(baseHexLower);
     }
 }

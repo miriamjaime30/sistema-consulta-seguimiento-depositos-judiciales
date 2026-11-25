@@ -209,7 +209,9 @@ public class SolicitudCambio {
         this.idUsuarioSubsana = idSubsanador;
         this.fechaSubsanacion = Instant.now();
         this.respuestaSubsanacion = respuesta;
-        this.documentoSubsanacionHashSha256 = nuevoDocumentoHashSha256;
+        this.documentoSubsanacionHashSha256 = nuevoDocumentoHashSha256 != null
+            ? nuevoDocumentoHashSha256.trim().toLowerCase(java.util.Locale.ROOT)
+            : null;
         this.rondaRevision = (this.rondaRevision != null && this.rondaRevision >= 1)
             ? this.rondaRevision + 1
             : 2;

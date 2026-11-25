@@ -114,4 +114,20 @@ class SolicitudCambioDomainTest {
             sol.subsanarYReenviar(registrador, "Reintento directo en PENDIENTE", null)
         );
     }
+
+    @Test
+    @DisplayName("H3: Domain subsanarYReenviar normaliza hash SHA-256 a minúsculas")
+    void debeNormalizarHashSha256AMinusculas() {
+        UUID registrador = UUID.randomUUID();
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+            .idUsuarioRegistra(registrador)
+            .estadoSolicitud(EstadoSolicitud.OBSERVADA)
+            .build();
+
+        String hashMayusculas = "A1B2C3D4E5F67890".repeat(4);
+        sol.subsanarYReenviar(registrador, "Respuesta", hashMayusculas);
+
+        assertEquals(hashMayusculas.toLowerCase(), sol.getDocumentoSubsanacionHashSha256());
+    }
 }
