@@ -5,15 +5,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
+import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
+import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SubsanarRevocacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudActuacionResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.repository.SolicitudCambioRepository;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
@@ -29,8 +33,10 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -50,6 +56,7 @@ public class SolicitudCambioService {
     public static final String AUTHORITY_ASOCIACION_REVOCAR_VALIDAR = "ASOCIACION_REVOCAR_VALIDAR";
 
     private static final int MAX_MOTIVO_LENGTH = 500;
+    private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
     private static final List<EstadoSolicitud> ESTADOS_SOLICITUD_ABIERTA =
         List.of(EstadoSolicitud.PENDIENTE, EstadoSolicitud.OBSERVADA);
 
@@ -58,6 +65,7 @@ public class SolicitudCambioService {
     private final ExpedienteRepository expedienteRepository;
     private final BeneficiarioExpedienteRepository asociacionRepository;
     private final AuditoriaJudicialService auditoria;
+    private final AuditoriaJudicialRepository auditoriaRepository;
     private final OutboxService outboxService;
     private final ObjectMapper objectMapper;
 
@@ -67,7 +75,18 @@ public class SolicitudCambioService {
                                   AuditoriaJudicialService auditoria,
                                   OutboxService outboxService) {
         this(solicitudRepository, depositoRepository, expedienteRepository, null,
-             auditoria, outboxService, new ObjectMapper());
+             auditoria, null, outboxService, new ObjectMapper());
+    }
+
+    public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
+                                  DepositoJudicialRepository depositoRepository,
+                                  ExpedienteRepository expedienteRepository,
+                                  BeneficiarioExpedienteRepository asociacionRepository,
+                                  AuditoriaJudicialService auditoria,
+                                  OutboxService outboxService,
+                                  ObjectMapper objectMapper) {
+        this(solicitudRepository, depositoRepository, expedienteRepository, asociacionRepository,
+             auditoria, null, outboxService, objectMapper);
     }
 
     @Autowired
@@ -76,6 +95,7 @@ public class SolicitudCambioService {
                                   ExpedienteRepository expedienteRepository,
                                   BeneficiarioExpedienteRepository asociacionRepository,
                                   AuditoriaJudicialService auditoria,
+                                  @Autowired(required = false) AuditoriaJudicialRepository auditoriaRepository,
                                   OutboxService outboxService,
                                   ObjectMapper objectMapper) {
         this.solicitudRepository = solicitudRepository;
@@ -83,6 +103,7 @@ public class SolicitudCambioService {
         this.expedienteRepository = expedienteRepository;
         this.asociacionRepository = asociacionRepository;
         this.auditoria = auditoria;
+        this.auditoriaRepository = auditoriaRepository;
         this.outboxService = outboxService;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -225,12 +246,134 @@ public class SolicitudCambioService {
         SolicitudCambio guardada = solicitudRepository.save(solicitud);
 
         Map<String, Object> detalleAuditoria = new LinkedHashMap<>();
+        detalleAuditoria.put("idSolicitud", guardada.getIdSolicitudCambio());
         detalleAuditoria.put("tipo", TipoCambio.REVOCACION_ASOCIACION.name());
+        detalleAuditoria.put("tipoActuacion", "REGISTRO");
+        detalleAuditoria.put("estadoAnterior", null);
+        detalleAuditoria.put("estadoNuevo", EstadoSolicitud.PENDIENTE.name());
+        detalleAuditoria.put("rondaRevision", guardada.getRondaRevision() != null ? guardada.getRondaRevision() : 1);
         detalleAuditoria.put("idRelacion", idRelacion);
         detalleAuditoria.put("motivo", motivo);
+        if (documentoHashSha256 != null && !documentoHashSha256.isBlank()) {
+            detalleAuditoria.put("documentoHashSha256", documentoHashSha256);
+        }
         auditoria.registrar(idUsuarioRegistra, "SOLICITUD_REGISTRADA", "solicitud_cambio",
             String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
 
+        return SolicitudCambioResponse.from(guardada);
+    }
+
+    /**
+     * TASK-RBAC-07: Subsanación explícita y reenvío a PENDIENTE de una solicitud OBSERVADA
+     * de tipo REVOCACION_ASOCIACION.
+     * - Exclusivo para REVOCACION_ASOCIACION y authority ASOCIACION_REVOCAR_SOLICITAR.
+     * - Únicamente el usuario que registró originalmente la solicitud puede subsanarla.
+     * - Bloqueo pesimista ordenado solicitud_cambio -> beneficiario_expediente.
+     * - Conserva datosPropuestos e historial previo; reintento con idéntico payload es idempotente.
+     */
+    @Transactional
+    public SolicitudCambioResponse subsanarRevocacionAsociacion(Long idRelacion,
+                                                                 Long idSolicitud,
+                                                                 SubsanarRevocacionRequest req,
+                                                                 UUID idUsuarioActual,
+                                                                 String direccionIp,
+                                                                 Set<String> actorAuthorities) {
+        if (actorAuthorities == null || !actorAuthorities.contains(AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR)) {
+            throw new AccessDeniedException(
+                "No tiene autoridad " + AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR + " para subsanar revocaciones");
+        }
+        if (idUsuarioActual == null) {
+            throw new IllegalArgumentException("El identificador del usuario solicitante es obligatorio");
+        }
+        if (req == null) {
+            throw new IllegalArgumentException("Los datos de subsanación son obligatorios");
+        }
+        String respuestaLimpia = validarMotivoObligatorio(
+            req.respuesta(), "La respuesta a la observación es obligatoria");
+        String hashNormalizado = normalizarYValidarHashSubsanacion(
+            req.presentaDocumento(), req.documentoHashSha256());
+
+        SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
+
+        if (solicitud.getTipoCambio() != TipoCambio.REVOCACION_ASOCIACION) {
+            throw new EstadoInvalidoException(
+                "Solo las solicitudes de revocación de asociación admiten subsanación explícita");
+        }
+        if (solicitud.getBeneficiarioExpediente() == null
+                || !Objects.equals(solicitud.getBeneficiarioExpediente().getIdRelacion(), idRelacion)) {
+            throw new IllegalArgumentException(
+                "La solicitud id=" + idSolicitud + " no corresponde a la asociación id=" + idRelacion);
+        }
+        if (!idUsuarioActual.equals(solicitud.getIdUsuarioRegistra())) {
+            throw new AccessDeniedException(
+                "Únicamente el usuario que registró originalmente la solicitud puede subsanarla");
+        }
+
+        if (solicitud.getEstadoSolicitud().isTerminal()) {
+            throw new EstadoInvalidoException(
+                "No se puede subsanar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
+        }
+
+        // Reintento idempotente solo cuando ya pasó a PENDIENTE con exactamente la misma subsanación
+        if (solicitud.getEstadoSolicitud() == EstadoSolicitud.PENDIENTE) {
+            if (solicitud.getFechaSubsanacion() != null
+                    && idUsuarioActual.equals(solicitud.getIdUsuarioSubsana())
+                    && Objects.equals(solicitud.getRespuestaSubsanacion(), respuestaLimpia)
+                    && Objects.equals(solicitud.getDocumentoSubsanacionHashSha256(), hashNormalizado)) {
+                return SolicitudCambioResponse.from(solicitud);
+            }
+            throw new EstadoInvalidoException(
+                "La solicitud id=" + idSolicitud + " se encuentra en estado PENDIENTE y no requiere subsanación");
+        }
+
+        if (solicitud.getEstadoSolicitud() != EstadoSolicitud.OBSERVADA) {
+            throw new EstadoInvalidoException(
+                "La solicitud id=" + idSolicitud + " debe estar en estado OBSERVADA para ser subsanada");
+        }
+
+        if (asociacionRepository == null) {
+            throw new IllegalStateException("BeneficiarioExpedienteRepository no configurado");
+        }
+        // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) -> BeneficiarioExpediente
+        BeneficiarioExpediente asociacion = asociacionRepository.findByIdWithLock(idRelacion)
+            .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
+        if (asociacion.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
+            throw new AsociacionNoActivaException(
+                "No se puede subsanar la solicitud porque la asociación id=" + idRelacion
+                + " ya no está activa; estado actual=" + asociacion.getEstadoAsociacion());
+        }
+
+        String estadoAnterior = solicitud.getEstadoSolicitud().name();
+        Integer rondaAnterior = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
+        String motivoObservacionVigente = solicitud.getMotivoObservacion();
+        UUID idUsuarioObserva = solicitud.getIdUsuarioObserva();
+
+        solicitud.subsanarYReenviar(idUsuarioActual, respuestaLimpia, hashNormalizado);
+        SolicitudCambio guardada = solicitudRepository.save(solicitud);
+
+        Map<String, Object> detalleAuditoria = new LinkedHashMap<>();
+        detalleAuditoria.put("idSolicitud", guardada.getIdSolicitudCambio());
+        detalleAuditoria.put("tipo", guardada.getTipoCambio().name());
+        detalleAuditoria.put("tipoActuacion", "SUBSANACION");
+        detalleAuditoria.put("estadoAnterior", estadoAnterior);
+        detalleAuditoria.put("estadoNuevo", EstadoSolicitud.PENDIENTE.name());
+        detalleAuditoria.put("rondaRevision", rondaAnterior);
+        detalleAuditoria.put("rondaSiguiente", guardada.getRondaRevision());
+        detalleAuditoria.put("idRelacion", idRelacion);
+        detalleAuditoria.put("motivoObservacion", motivoObservacionVigente);
+        detalleAuditoria.put("respuestaSubsanacion", respuestaLimpia);
+        if (hashNormalizado != null) {
+            detalleAuditoria.put("documentoHashSha256", hashNormalizado);
+        }
+        if (idUsuarioObserva != null) {
+            detalleAuditoria.put("idUsuarioObserva", idUsuarioObserva.toString());
+        }
+        detalleAuditoria.put("idUsuarioSolicita", idUsuarioActual.toString());
+
+        auditoria.registrar(idUsuarioActual, "SOLICITUD_SUBSANADA", "solicitud_cambio",
+            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
+
+        // No se emite evento Outbox ni se altera la asociación: es transición interna hacia PENDIENTE.
         return SolicitudCambioResponse.from(guardada);
     }
 
@@ -260,7 +403,7 @@ public class SolicitudCambioService {
     private SolicitudCambioResponse ejecutarAprobacionConLock(SolicitudCambio solicitud,
                                                               UUID idUsuarioValida,
                                                               String direccionIp) {
-        validarCuatroOjos(solicitud.getIdUsuarioRegistra(), idUsuarioValida);
+        validarCuatroOjos(solicitud, idUsuarioValida);
 
         // Distinguir reintento idempotente del mismo validador vs repetición terminal inválida
         if (solicitud.getEstadoSolicitud() == EstadoSolicitud.APROBADA) {
@@ -274,6 +417,12 @@ public class SolicitudCambioService {
         if (solicitud.getEstadoSolicitud().isTerminal()) {
             throw new IllegalStateException(
                 "No se puede aprobar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
+        }
+
+        // Separación de validadores: quien observó la solicitud no puede aprobarla tras su subsanación
+        if (solicitud.fueObservadaPor(idUsuarioValida)) {
+            throw new AutoaprobacionException(
+                "El validador que observó previamente la solicitud no puede aprobarla tras su subsanación (separación de validadores)");
         }
 
         BeneficiarioExpediente asociacionBloqueada = null;
@@ -298,6 +447,8 @@ public class SolicitudCambioService {
             motivoRevocacion = extraerMotivoDesdeDatosPropuestos(solicitud.getDatosPropuestos());
         }
 
+        String estadoAnterior = solicitud.getEstadoSolicitud().name();
+        Integer rondaActual = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
         solicitud.resolver(EstadoSolicitud.APROBADA, idUsuarioValida, null);
         SolicitudCambio guardada = solicitudRepository.save(solicitud);
 
@@ -329,7 +480,26 @@ public class SolicitudCambioService {
         Map<String, Object> detalleSolicitud = new LinkedHashMap<>();
         detalleSolicitud.put("idSolicitud", guardada.getIdSolicitudCambio());
         detalleSolicitud.put("tipo", guardada.getTipoCambio().name());
+        detalleSolicitud.put("tipoActuacion", "APROBACION");
+        detalleSolicitud.put("estadoAnterior", estadoAnterior);
+        detalleSolicitud.put("estadoNuevo", EstadoSolicitud.APROBADA.name());
+        detalleSolicitud.put("rondaRevision", rondaActual);
         detalleSolicitud.put("resultado", EstadoSolicitud.APROBADA.name());
+        if (guardada.getIdUsuarioRegistra() != null) {
+            detalleSolicitud.put("idUsuarioSolicita", guardada.getIdUsuarioRegistra().toString());
+        }
+        if (guardada.getIdUsuarioObserva() != null) {
+            detalleSolicitud.put("idUsuarioObserva", guardada.getIdUsuarioObserva().toString());
+        }
+        if (idUsuarioValida != null) {
+            detalleSolicitud.put("idUsuarioValida", idUsuarioValida.toString());
+        }
+        if (guardada.getMotivoObservacion() != null) {
+            detalleSolicitud.put("motivoObservacion", guardada.getMotivoObservacion());
+        }
+        if (guardada.getRespuestaSubsanacion() != null) {
+            detalleSolicitud.put("respuestaSubsanacion", guardada.getRespuestaSubsanacion());
+        }
         if (asociacionBloqueada != null) {
             detalleSolicitud.put("idRelacion", asociacionBloqueada.getIdRelacion());
         }
@@ -371,12 +541,25 @@ public class SolicitudCambioService {
                                                                String motivoLimpio,
                                                                UUID idUsuarioValida,
                                                                String direccionIp) {
-        validarCuatroOjos(solicitud.getIdUsuarioRegistra(), idUsuarioValida);
+        validarCuatroOjos(solicitud, idUsuarioValida);
+        String estadoAnterior = solicitud.getEstadoSolicitud() != null ? solicitud.getEstadoSolicitud().name() : null;
+        Integer rondaActual = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
+
         solicitud.resolver(EstadoSolicitud.OBSERVADA, idUsuarioValida, motivoLimpio);
         SolicitudCambio guardada = solicitudRepository.save(solicitud);
 
         Map<String, Object> detalle = new LinkedHashMap<>();
+        detalle.put("idSolicitud", guardada.getIdSolicitudCambio());
+        detalle.put("tipo", guardada.getTipoCambio() != null ? guardada.getTipoCambio().name() : null);
+        detalle.put("tipoActuacion", "OBSERVACION");
+        detalle.put("estadoAnterior", estadoAnterior);
+        detalle.put("estadoNuevo", EstadoSolicitud.OBSERVADA.name());
+        detalle.put("rondaRevision", rondaActual);
         detalle.put("motivo", motivoLimpio);
+        detalle.put("motivoObservacion", motivoLimpio);
+        if (idUsuarioValida != null) {
+            detalle.put("idUsuarioObserva", idUsuarioValida.toString());
+        }
         detalle.put("resultado", EstadoSolicitud.OBSERVADA.name());
         auditoria.registrar(idUsuarioValida, "SOLICITUD_OBSERVADA", "solicitud_cambio",
             String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
@@ -412,12 +595,29 @@ public class SolicitudCambioService {
                                                            String motivoLimpio,
                                                            UUID idUsuarioValida,
                                                            String direccionIp) {
-        validarCuatroOjos(solicitud.getIdUsuarioRegistra(), idUsuarioValida);
+        validarCuatroOjos(solicitud, idUsuarioValida);
+        String estadoAnterior = solicitud.getEstadoSolicitud() != null ? solicitud.getEstadoSolicitud().name() : null;
+        Integer rondaActual = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
+        String motivoObservacionPrevio = solicitud.getMotivoObservacion();
+
         solicitud.resolver(EstadoSolicitud.RECHAZADA, idUsuarioValida, motivoLimpio);
         SolicitudCambio guardada = solicitudRepository.save(solicitud);
 
         Map<String, Object> detalle = new LinkedHashMap<>();
+        detalle.put("idSolicitud", guardada.getIdSolicitudCambio());
+        detalle.put("tipo", guardada.getTipoCambio() != null ? guardada.getTipoCambio().name() : null);
+        detalle.put("tipoActuacion", "RECHAZO");
+        detalle.put("estadoAnterior", estadoAnterior);
+        detalle.put("estadoNuevo", EstadoSolicitud.RECHAZADA.name());
+        detalle.put("rondaRevision", rondaActual);
         detalle.put("motivo", motivoLimpio);
+        detalle.put("motivoResolucion", motivoLimpio);
+        if (motivoObservacionPrevio != null) {
+            detalle.put("motivoObservacion", motivoObservacionPrevio);
+        }
+        if (idUsuarioValida != null) {
+            detalle.put("idUsuarioValida", idUsuarioValida.toString());
+        }
         detalle.put("resultado", EstadoSolicitud.RECHAZADA.name());
         auditoria.registrar(idUsuarioValida, "SOLICITUD_RECHAZADA", "solicitud_cambio",
             String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
@@ -491,6 +691,24 @@ public class SolicitudCambioService {
         return SolicitudCambioResponse.from(solicitud);
     }
 
+    /**
+     * TASK-RBAC-07: Consulta el historial cronológico inmutable de actuaciones registrado
+     * en auditoria_judicial para la solicitud indicada (sin exponer IP ni datos sensibles).
+     */
+    public List<SolicitudActuacionResponse> historialActuaciones(Long idSolicitud, Set<String> actorAuthorities) {
+        SolicitudCambio solicitud = buscarSolicitud(idSolicitud);
+        validarPermisoLecturaPorTipo(solicitud.getTipoCambio(), actorAuthorities);
+        if (auditoriaRepository == null) {
+            return List.of();
+        }
+        return auditoriaRepository
+            .findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc(
+                "solicitud_cambio", String.valueOf(idSolicitud))
+            .stream()
+            .map(a -> mapAuditoriaToActuacion(idSolicitud, a))
+            .collect(Collectors.toList());
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private SolicitudCambio buscarSolicitud(Long idSolicitud) {
@@ -504,13 +722,97 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-07: Valida que el validador sea diferente al registrador (cuatro ojos).
+     * CU-07: Valida que el validador sea diferente al registrador y al subsanador (cuatro ojos).
      * Esta restricción también la protege el CHECK de PostgreSQL 'chk_solicitud_cuatro_ojos'.
      */
-    private void validarCuatroOjos(UUID idRegistrador, UUID idValidador) {
-        if (idRegistrador != null && idRegistrador.equals(idValidador)) {
+    private void validarCuatroOjos(SolicitudCambio solicitud, UUID idValidador) {
+        if (solicitud.getIdUsuarioRegistra() != null && solicitud.getIdUsuarioRegistra().equals(idValidador)) {
             throw new AutoaprobacionException();
         }
+        if (solicitud.getIdUsuarioSubsana() != null && solicitud.getIdUsuarioSubsana().equals(idValidador)) {
+            throw new AutoaprobacionException(
+                "El usuario que subsanó la solicitud no puede validarla (principio cuatro ojos)");
+        }
+    }
+
+    private String normalizarYValidarHashSubsanacion(Boolean presentaDocumento, String rawHash) {
+        String limpio = rawHash != null && !rawHash.isBlank() ? rawHash.trim() : null;
+        if (Boolean.TRUE.equals(presentaDocumento) && limpio == null) {
+            throw new IllegalArgumentException(
+                "El hash SHA-256 es obligatorio cuando se presenta un documento de sustento");
+        }
+        if (limpio != null && !SHA256_HEX_PATTERN.matcher(limpio).matches()) {
+            throw new IllegalArgumentException(
+                "El hash SHA-256 del documento sustento debe tener exactamente 64 caracteres hexadecimales");
+        }
+        return limpio;
+    }
+
+    private SolicitudActuacionResponse mapAuditoriaToActuacion(Long idSolicitud, AuditoriaJudicial aud) {
+        JsonNode node = null;
+        if (aud.getDetalle() != null && !aud.getDetalle().isBlank()) {
+            try {
+                node = objectMapper.readTree(aud.getDetalle());
+            } catch (JsonProcessingException ignored) {
+                node = null;
+            }
+        }
+        String tipoActuacion = textField(node, "tipoActuacion");
+        if (tipoActuacion == null) {
+            tipoActuacion = inferirTipoActuacion(aud.getAccion());
+        }
+        String estadoAnterior = textField(node, "estadoAnterior");
+        String estadoNuevo = textField(node, "estadoNuevo");
+        if (estadoNuevo == null) {
+            estadoNuevo = textField(node, "resultado");
+        }
+        Integer ronda = node != null && node.hasNonNull("rondaRevision") && node.get("rondaRevision").canConvertToInt()
+            ? node.get("rondaRevision").asInt()
+            : null;
+        String motivoObservacion = textField(node, "motivoObservacion");
+        if (motivoObservacion == null && "SOLICITUD_OBSERVADA".equals(aud.getAccion())) {
+            motivoObservacion = textField(node, "motivo");
+        }
+        String respuestaSubsanacion = textField(node, "respuestaSubsanacion");
+        String motivoResolucion = textField(node, "motivoResolucion");
+        if (motivoResolucion == null && "SOLICITUD_RECHAZADA".equals(aud.getAccion())) {
+            motivoResolucion = textField(node, "motivo");
+        }
+        String hash = textField(node, "documentoHashSha256");
+
+        return new SolicitudActuacionResponse(
+            aud.getIdAuditoria(),
+            idSolicitud,
+            aud.getIdUsuario(),
+            aud.getAccion(),
+            tipoActuacion,
+            estadoAnterior,
+            estadoNuevo,
+            ronda,
+            motivoObservacion,
+            respuestaSubsanacion,
+            motivoResolucion,
+            hash,
+            aud.getFechaOperacion()
+        );
+    }
+
+    private static String textField(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    private static String inferirTipoActuacion(String accion) {
+        if (accion == null) {
+            return null;
+        }
+        return switch (accion) {
+            case "SOLICITUD_REGISTRADA" -> "REGISTRO";
+            case "SOLICITUD_OBSERVADA" -> "OBSERVACION";
+            case "SOLICITUD_SUBSANADA" -> "SUBSANACION";
+            case "SOLICITUD_APROBADA" -> "APROBACION";
+            case "SOLICITUD_RECHAZADA" -> "RECHAZO";
+            default -> accion;
+        };
     }
 
     private void validarPermisoRegistroPorTipo(TipoCambio tipoCambio, Set<String> authorities) {

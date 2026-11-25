@@ -9,10 +9,12 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.AsociacionResponse;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.SubsanarRevocacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
@@ -22,7 +24,9 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * CU-03: Vinculación temporal de beneficiarios con expedientes y solicitudes cuatro ojos de revocación.
@@ -86,6 +90,31 @@ public class AsociacionController {
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(solicitudCambioService.solicitarRevocacionAsociacion(
                 idRelacion, request, idUsuario, httpReq.getRemoteAddr()));
+    }
+
+    /**
+     * Subsanación explícita y reenvío a PENDIENTE de una solicitud OBSERVADA de revocación.
+     * Solo puede ejecutarla el solicitante original con authority ASOCIACION_REVOCAR_SOLICITAR.
+     */
+    @PostMapping("/{idRelacion}/solicitudes-revocacion/{idSolicitud}/subsanar")
+    @PreAuthorize("hasAuthority('ASOCIACION_REVOCAR_SOLICITAR')")
+    public ResponseEntity<SolicitudCambioResponse> subsanarRevocacion(
+            @PathVariable Long idRelacion,
+            @PathVariable Long idSolicitud,
+            @Valid @RequestBody SubsanarRevocacionRequest request,
+            Authentication auth,
+            HttpServletRequest httpReq) {
+        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
+        if (solicitudCambioService == null) {
+            throw new IllegalStateException("SolicitudCambioService no disponible");
+        }
+        Set<String> authorities = auth != null && auth.getAuthorities() != null
+            ? auth.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet())
+            : Set.of();
+        return ResponseEntity.ok(solicitudCambioService.subsanarRevocacionAsociacion(
+            idRelacion, idSolicitud, request, idUsuario, httpReq.getRemoteAddr(), authorities));
     }
 
     /**

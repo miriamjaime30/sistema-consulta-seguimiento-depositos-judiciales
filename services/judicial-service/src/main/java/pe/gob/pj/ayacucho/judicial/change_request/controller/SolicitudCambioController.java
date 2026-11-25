@@ -3,6 +3,7 @@ package pe.gob.pj.ayacucho.judicial.change_request.controller;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudActuacionResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import org.springframework.http.HttpStatus;
@@ -61,6 +62,17 @@ public class SolicitudCambioController {
     @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR', 'ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_SOLICITAR', 'ASOCIACION_REVOCAR_VALIDAR')")
     public ResponseEntity<SolicitudCambioResponse> buscarPorId(@PathVariable Long id, Authentication auth) {
         return ResponseEntity.ok(solicitudService.buscarPorId(id, extractAuthorities(auth)));
+    }
+
+    /**
+     * GET — Historial cronológico de actuaciones (auditoria_judicial) de una solicitud.
+     */
+    @GetMapping("/{id}/actuaciones")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR', 'ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_SOLICITAR', 'ASOCIACION_REVOCAR_VALIDAR')")
+    public ResponseEntity<List<SolicitudActuacionResponse>> historialActuaciones(
+            @PathVariable Long id,
+            Authentication auth) {
+        return ResponseEntity.ok(solicitudService.historialActuaciones(id, extractAuthorities(auth)));
     }
 
     /**

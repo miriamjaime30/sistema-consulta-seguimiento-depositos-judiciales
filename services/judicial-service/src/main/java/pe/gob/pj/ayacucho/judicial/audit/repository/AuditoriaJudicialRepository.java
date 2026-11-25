@@ -10,5 +10,6 @@ import java.util.UUID;
 @Repository
 public interface AuditoriaJudicialRepository extends JpaRepository<AuditoriaJudicial, Long> {
     List<AuditoriaJudicial> findByEntidadAndIdEntidadOrderByFechaOperacionDesc(String entidad, String idEntidad);
+    List<AuditoriaJudicial> findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc(String entidad, String idEntidad);
     List<AuditoriaJudicial> findByIdUsuarioOrderByFechaOperacionDesc(UUID idUsuario);
 }
