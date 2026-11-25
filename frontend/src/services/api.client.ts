@@ -323,6 +323,10 @@ class ApiClient {
       headers.set('X-Correlation-Id', this.generateCorrelationId())
     }
 
+    if (options.signal?.aborted) {
+      throw new DOMException('La solicitud fue cancelada.', 'AbortError')
+    }
+
     try {
       const response = await fetch(url, {
         ...options,
@@ -377,6 +381,9 @@ class ApiClient {
       if (error instanceof ApiError) {
         throw error
       }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error
+      }
       throw new ApiError(
         0,
         error instanceof Error ? error.message : 'Error de conexión con el servicio'
@@ -384,8 +391,8 @@ class ApiClient {
     }
   }
 
-  get<T>(endpoint: string, headers?: HeadersInit): Promise<T> {
-    return this.request<T>(endpoint, { method: 'GET', headers })
+  get<T>(endpoint: string, headers?: HeadersInit, signal?: AbortSignal): Promise<T> {
+    return this.request<T>(endpoint, { method: 'GET', headers, signal })
   }
 
   post<T>(endpoint: string, data?: unknown, headers?: HeadersInit): Promise<T> {

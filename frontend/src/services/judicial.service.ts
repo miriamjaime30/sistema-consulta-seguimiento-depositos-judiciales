@@ -1,3 +1,4 @@
+import { PageResponse } from '../types/api.types'
 import { CrearDepositoRequest, DepositoJudicial } from '../types/deposito.types'
 import {
   AsociacionBeneficiario,
@@ -7,8 +8,16 @@ import {
   SolicitudActuacion,
   SolicitudCambio,
   SubsanarRevocacionRequest,
+  TipoCambioSolicitud,
 } from '../types/expediente.types'
 import { apiClient } from './api.client'
+
+export interface ListarSolicitudesPendientesParams {
+  page?: number
+  size?: number
+  tipoCambio?: TipoCambioSolicitud
+  signal?: AbortSignal
+}
 
 export class JudicialService {
   /**
@@ -121,10 +130,36 @@ export class JudicialService {
   }
 
   /**
-   * Lista solicitudes pendientes visibles según permisos del validador.
+   * Lista solicitudes pendientes paginadas visibles según permisos del validador.
    */
-  async listarSolicitudesPendientes(): Promise<SolicitudCambio[]> {
-    return apiClient.get<SolicitudCambio[]>('/solicitudes-cambio/pendientes')
+  async listarSolicitudesPendientes(
+    params: ListarSolicitudesPendientesParams = {}
+  ): Promise<PageResponse<SolicitudCambio>> {
+    const searchParams = new URLSearchParams()
+    const safePage =
+      typeof params.page === 'number' && Number.isInteger(params.page) && params.page >= 0
+        ? params.page
+        : 0
+    const safeSize =
+      typeof params.size === 'number' &&
+      Number.isInteger(params.size) &&
+      params.size >= 1 &&
+      params.size <= 100
+        ? params.size
+        : 20
+
+    searchParams.set('page', String(safePage))
+    searchParams.set('size', String(safeSize))
+
+    if (params.tipoCambio) {
+      searchParams.set('tipoCambio', params.tipoCambio)
+    }
+
+    return apiClient.get<PageResponse<SolicitudCambio>>(
+      `/solicitudes-cambio/pendientes?${searchParams.toString()}`,
+      undefined,
+      params.signal
+    )
   }
 
   /**

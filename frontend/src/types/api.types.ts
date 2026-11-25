@@ -15,6 +15,16 @@ export interface ProblemDetails {
   errores?: string[]
 }
 
+export interface PageResponse<T> {
+  content: T[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+  first: boolean
+  last: boolean
+}
+
 export class ApiError extends Error {
   status: number
   problemDetails?: ProblemDetails
