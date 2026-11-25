@@ -77,9 +77,17 @@ public class ApiGatewayEndToEndIntegrationTest {
     public static final String ADMIN_USERNAME = "admin.general";
     public static final String ADMIN_PASSWORD = "PasswordAdmin2026!";
 
+    public static final UUID VALIDADOR_USER_ID = UUID.fromString("44444444-4444-4444-8444-444444444444");
+    public static final String VALIDADOR_USERNAME = "validador.judicial";
+    public static final String VALIDADOR_PASSWORD = "PasswordValidador2026!";
+
     public static final UUID NO_PERM_USER_ID = UUID.fromString("33333333-3333-4333-8333-333333333333");
     public static final String NO_PERM_USERNAME = "usuario.sinpermiso";
     public static final String NO_PERM_PASSWORD = "PasswordBasico2026!";
+
+    private static final String JUDICIAL_REFRESH_TOKEN = "a".repeat(64);
+    private static final String VALIDADOR_REFRESH_TOKEN = "b".repeat(64);
+    private static final String ADMIN_REFRESH_TOKEN = "c".repeat(64);
 
     private static RSAKey rsaJwk;
     private static JWSSigner signer;
@@ -94,6 +102,7 @@ public class ApiGatewayEndToEndIntegrationTest {
 
     // Tokens reales obtenidos mediante flujo de login real
     private static String tokenPersonalJudicial;
+    private static String tokenPersonalValidador;
     private static String tokenAdministrador;
     private static String tokenSinPermisos;
 
@@ -146,17 +155,22 @@ public class ApiGatewayEndToEndIntegrationTest {
                         if (JUDICIAL_USERNAME.equals(username) && JUDICIAL_PASSWORD.equals(password)) {
                             String jwt = buildJwt(JUDICIAL_USER_ID, JUDICIAL_USERNAME,
                                     List.of("PERSONAL_JUDICIAL"),
-                                    List.of("DEPOSITO_REGISTRAR", "REPORTE_CONSULTAR"));
-                            return loginSuccessResponse(jwt);
+                                    List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR"));
+                            return loginSuccessResponse(jwt, JUDICIAL_REFRESH_TOKEN);
+                        } else if (VALIDADOR_USERNAME.equals(username) && VALIDADOR_PASSWORD.equals(password)) {
+                            String jwt = buildJwt(VALIDADOR_USER_ID, VALIDADOR_USERNAME,
+                                    List.of("PERSONAL_VALIDADOR"),
+                                    List.of("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR"));
+                            return loginSuccessResponse(jwt, VALIDADOR_REFRESH_TOKEN);
                         } else if (ADMIN_USERNAME.equals(username) && ADMIN_PASSWORD.equals(password)) {
-                            // ADMINISTRADOR: no tiene REPORTE_CONSULTAR
+                            // ADMINISTRADOR: sin EXPEDIENTE_CONSULTAR ni REPORTE_CONSULTAR
                             String jwt = buildJwt(ADMIN_USER_ID, ADMIN_USERNAME,
                                     List.of("ADMINISTRADOR"),
                                     List.of("USUARIO_CREAR", "USUARIO_MODIFICAR"));
-                            return loginSuccessResponse(jwt);
+                            return loginSuccessResponse(jwt, ADMIN_REFRESH_TOKEN);
                         } else if (NO_PERM_USERNAME.equals(username) && NO_PERM_PASSWORD.equals(password)) {
                             String jwt = buildJwt(NO_PERM_USER_ID, NO_PERM_USERNAME, List.of(), List.of());
-                            return loginSuccessResponse(jwt);
+                            return loginSuccessResponse(jwt, "d".repeat(64));
                         } else {
                             // Credenciales inválidas -> HTTP 401 RFC 7807
                             return new MockResponse()
@@ -164,6 +178,40 @@ public class ApiGatewayEndToEndIntegrationTest {
                                     .setHeader("Content-Type", "application/problem+json")
                                     .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/invalid-credentials\",\"title\":\"Credenciales inválidas\",\"status\":401,\"detail\":\"Nombre de usuario o contraseña incorrectos.\"}");
                         }
+                    } catch (Exception e) {
+                        return new MockResponse().setResponseCode(400);
+                    }
+                }
+
+                // Endpoint autenticado /api/v1/auth/logout con verificación de propiedad del refresh token (§2.5)
+                if (path.contains("/api/v1/auth/logout") && "POST".equalsIgnoreCase(request.getMethod())) {
+                    String authHeader = request.getHeader("Authorization");
+                    if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                        return new MockResponse().setResponseCode(401)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"status\":401,\"title\":\"No autenticado\"}");
+                    }
+                    JWTClaimsSet claims = parseClaims(authHeader.substring(7));
+                    if (claims == null) {
+                        return new MockResponse().setResponseCode(401);
+                    }
+                    try {
+                        @SuppressWarnings("unchecked")
+                        Map<String, String> payload = objectMapper.readValue(request.getBody().readUtf8(), Map.class);
+                        String refreshToken = payload.get("refreshToken");
+                        String actorSub = claims.getSubject();
+                        String expectedOwner = switch (refreshToken == null ? "" : refreshToken) {
+                            case String rt when rt.equals(JUDICIAL_REFRESH_TOKEN) -> JUDICIAL_USER_ID.toString();
+                            case String rt when rt.equals(VALIDADOR_REFRESH_TOKEN) -> VALIDADOR_USER_ID.toString();
+                            case String rt when rt.equals(ADMIN_REFRESH_TOKEN) -> ADMIN_USER_ID.toString();
+                            default -> actorSub;
+                        };
+                        if (!expectedOwner.equals(actorSub)) {
+                            return new MockResponse().setResponseCode(403)
+                                    .setHeader("Content-Type", "application/problem+json")
+                                    .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"No cuenta con los privilegios requeridos para revocar esta sesión.\"}");
+                        }
+                        return new MockResponse().setResponseCode(204);
                     } catch (Exception e) {
                         return new MockResponse().setResponseCode(400);
                     }
@@ -195,37 +243,56 @@ public class ApiGatewayEndToEndIntegrationTest {
                     return new MockResponse().setResponseCode(401);
                 }
 
-                // Extraer roles
                 @SuppressWarnings("unchecked")
-                List<String> roles = (List<String>) claims.getClaim("roles");
-                boolean isPersonalJudicial = roles != null && roles.contains("PERSONAL_JUDICIAL");
-                boolean isAdmin = roles != null && roles.contains("ADMINISTRADOR");
+                List<String> perms = (List<String>) claims.getClaim("authorities");
+                boolean canConsultExpediente = perms != null && perms.contains("EXPEDIENTE_CONSULTAR");
+                boolean canRegisterDeposito = perms != null && perms.contains("DEPOSITO_REGISTRAR");
+                boolean canValidateDeposito = perms != null && perms.contains("DEPOSITO_VALIDAR");
 
-                // Verificar RBAC: Expedientes requiere PERSONAL_JUDICIAL o ADMINISTRADOR
-                if (!isPersonalJudicial && !isAdmin) {
-                    return new MockResponse().setResponseCode(403)
-                            .setHeader("Content-Type", "application/problem+json")
-                            .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Rol PERSONAL_JUDICIAL o ADMINISTRADOR requerido\"}");
-                }
-
-                // GET /api/v1/expedientes/{id}
-                if (path.startsWith("/api/v1/expedientes/")) {
-                    String idStr = path.substring("/api/v1/expedientes/".length());
-                    if ("999999".equals(idStr)) {
+                // GET /api/v1/expedientes/numero/{numero} o /api/v1/expedientes/{id} -> EXPEDIENTE_CONSULTAR
+                if (path.startsWith("/api/v1/expedientes/") && "GET".equalsIgnoreCase(request.getMethod())) {
+                    if (!canConsultExpediente) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso EXPEDIENTE_CONSULTAR requerido\"}");
+                    }
+                    String suffix = path.substring("/api/v1/expedientes/".length());
+                    if ("999999".equals(suffix)) {
                         return new MockResponse().setResponseCode(404)
                                 .setHeader("Content-Type", "application/problem+json")
                                 .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/expediente-not-found\",\"title\":\"Expediente no encontrado\",\"status\":404,\"detail\":\"El expediente con ID 999999 no existe.\"}");
                     }
                     return new MockResponse().setResponseCode(200)
                             .setHeader("Content-Type", "application/json")
-                            .setBody("{\"id\":" + idStr + ",\"numero\":\"00123-2024-0-0501-JR-CI-01\",\"estado\":\"EN_TRAMITE\",\"userId\":\"" + claims.getSubject() + "\"}");
+                            .setBody("{\"id\":120501,\"numero\":\"00123-2024-0-0501-JR-CI-01\",\"estado\":\"EN_TRAMITE\",\"userId\":\"" + claims.getSubject() + "\"}");
                 }
 
-                // POST /api/v1/expedientes
+                // POST /api/v1/expedientes -> DEPOSITO_REGISTRAR (sin ADMINISTRADOR ni PERSONAL_VALIDADOR)
                 if (path.equals("/api/v1/expedientes") && "POST".equalsIgnoreCase(request.getMethod())) {
+                    if (!canRegisterDeposito) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso DEPOSITO_REGISTRAR requerido\"}");
+                    }
                     return new MockResponse().setResponseCode(201)
                             .setHeader("Content-Type", "application/json")
                             .setBody("{\"id\":120501,\"numero\":\"00123-2024-0-0501-JR-CI-01\",\"estado\":\"EN_TRAMITE\",\"registradoPor\":\"" + claims.getSubject() + "\"}");
+                }
+
+                // GET /api/v1/solicitudes-cambio/pendientes y POST /api/v1/solicitudes-cambio/{id}/aprobar -> DEPOSITO_VALIDAR
+                if (path.equals("/api/v1/solicitudes-cambio/pendientes")
+                        || (path.matches("^/api/v1/solicitudes-cambio/\\d+/aprobar$") && "POST".equalsIgnoreCase(request.getMethod()))) {
+                    if (!canValidateDeposito) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso DEPOSITO_VALIDAR requerido\"}");
+                    }
+                    String body = path.equals("/api/v1/solicitudes-cambio/pendientes")
+                            ? "[]"
+                            : "{\"idSolicitud\":1,\"estado\":\"APROBADO\"}";
+                    return new MockResponse().setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody(body);
                 }
 
                 return new MockResponse().setResponseCode(404);
@@ -402,7 +469,7 @@ public class ApiGatewayEndToEndIntegrationTest {
                         assertThat(roles).contains("PERSONAL_JUDICIAL");
                         @SuppressWarnings("unchecked")
                         List<String> perms = (List<String>) claims.getClaim("authorities");
-                        assertThat(perms).contains("DEPOSITO_REGISTRAR", "REPORTE_CONSULTAR");
+                        assertThat(perms).contains("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR");
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
@@ -820,6 +887,185 @@ public class ApiGatewayEndToEndIntegrationTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // FASE 5: Alineación RBAC TASK-RBAC-02 y Logout Autenticado (§2.5)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    @Order(23)
+    @DisplayName("23. Login de PERSONAL_VALIDADOR vía API Gateway emite DEPOSITO_VALIDAR, EXPEDIENTE_CONSULTAR y REPORTE_CONSULTAR")
+    void test23_loginPersonalValidadorViaGateway() {
+        String body = String.format("{\"username\":\"%s\",\"password\":\"%s\"}",
+                VALIDADOR_USERNAME, VALIDADOR_PASSWORD);
+
+        webTestClient.post()
+                .uri("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.accessToken").isNotEmpty()
+                .consumeWith(result -> {
+                    try {
+                        String respJson = new String(result.getResponseBody());
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> map = objectMapper.readValue(respJson, Map.class);
+                        tokenPersonalValidador = (String) map.get("accessToken");
+                        JWTClaimsSet claims = parseClaims(tokenPersonalValidador);
+                        assertThat(claims).isNotNull();
+                        assertThat(claims.getSubject()).isEqualTo(VALIDADOR_USER_ID.toString());
+                        @SuppressWarnings("unchecked")
+                        List<String> perms = (List<String>) claims.getClaim("authorities");
+                        assertThat(perms).containsExactlyInAnyOrder(
+                                "DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR");
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+    }
+
+    @Test
+    @Order(24)
+    @DisplayName("24. ADMINISTRADOR recibe HTTP 403 en endpoints judiciales (sin EXPEDIENTE_CONSULTAR, DEPOSITO_REGISTRAR ni DEPOSITO_VALIDAR)")
+    void test24_administradorDenegadoEnJudicialViaGateway() {
+        webTestClient.get()
+                .uri("/api/v1/expedientes/120501")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenAdministrador)
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(403)
+                .jsonPath("$.title").isEqualTo("Acceso denegado");
+
+        webTestClient.post()
+                .uri("/api/v1/expedientes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenAdministrador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"numeroExpediente\":\"00347-2024-0-AYAC-JR-FA-01\"}")
+                .exchange()
+                .expectStatus().isForbidden();
+
+        webTestClient.get()
+                .uri("/api/v1/solicitudes-cambio/pendientes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenAdministrador)
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    @Order(25)
+    @DisplayName("25. PERSONAL_VALIDADOR consulta expedientes/pendientes/timeline, aprueba solicitud y recibe 403 en alta y métricas")
+    void test25_personalValidadorRbacViaGateway() {
+        webTestClient.get()
+                .uri("/api/v1/expedientes/120501")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk();
+
+        webTestClient.get()
+                .uri("/api/v1/solicitudes-cambio/pendientes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk();
+
+        webTestClient.post()
+                .uri("/api/v1/solicitudes-cambio/1/aprobar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk();
+
+        webTestClient.get()
+                .uri("/api/v1/reports/expedientes/120501/timeline")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk();
+
+        webTestClient.post()
+                .uri("/api/v1/expedientes")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"numeroExpediente\":\"00347-2024-0-AYAC-JR-FA-01\"}")
+                .exchange()
+                .expectStatus().isForbidden();
+
+        webTestClient.get()
+                .uri("/api/v1/reports/anomalies/metrics")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isForbidden();
+    }
+
+    @Test
+    @Order(26)
+    @DisplayName("26. POST /api/v1/auth/logout sin token o con JWT expirado retorna 401 en el API Gateway (§2.5)")
+    void test26_logoutSinTokenOExpiradoRetorna401EnGateway() throws Exception {
+        String body = "{\"refreshToken\":\"" + JUDICIAL_REFRESH_TOKEN + "\"}";
+
+        webTestClient.post()
+                .uri("/api/v1/auth/logout")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401);
+
+        Instant past = Instant.now().minusSeconds(3600);
+        JWTClaimsSet expiredClaims = new JWTClaimsSet.Builder()
+                .issuer(ISSUER)
+                .subject(JUDICIAL_USER_ID.toString())
+                .issueTime(Date.from(past.minusSeconds(900)))
+                .expirationTime(Date.from(past))
+                .jwtID(UUID.randomUUID().toString())
+                .build();
+        SignedJWT expiredJwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), expiredClaims);
+        expiredJwt.sign(signer);
+
+        webTestClient.post()
+                .uri("/api/v1/auth/logout")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredJwt.serialize())
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange()
+                .expectStatus().isUnauthorized()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(401);
+    }
+
+    @Test
+    @Order(27)
+    @DisplayName("27. POST /api/v1/auth/logout sobre refreshToken de otro usuario retorna 403 vía Gateway (§2.5)")
+    void test27_logoutTokenAjenoRetorna403EnGateway() {
+        webTestClient.post()
+                .uri("/api/v1/auth/logout")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"refreshToken\":\"" + JUDICIAL_REFRESH_TOKEN + "\"}")
+                .exchange()
+                .expectStatus().isForbidden()
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.status").isEqualTo(403)
+                .jsonPath("$.title").isEqualTo("Acceso denegado");
+    }
+
+    @Test
+    @Order(28)
+    @DisplayName("28. POST /api/v1/auth/logout con JWT válido y refreshToken propio retorna 204 No Content vía Gateway (§2.5)")
+    void test28_logoutPropioAutenticadoRetorna204EnGateway() {
+        webTestClient.post()
+                .uri("/api/v1/auth/logout")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalJudicial)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"refreshToken\":\"" + JUDICIAL_REFRESH_TOKEN + "\"}")
+                .exchange()
+                .expectStatus().isNoContent();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Utilidades auxiliares
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -845,11 +1091,11 @@ public class ApiGatewayEndToEndIntegrationTest {
         return signed.serialize();
     }
 
-    private static MockResponse loginSuccessResponse(String token) {
+    private static MockResponse loginSuccessResponse(String token, String refreshToken) {
         return new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
-                .setBody("{\"accessToken\":\"" + token + "\",\"refreshToken\":\"TASK62K_REMOVED_TEST_FIXTURE\",\"tokenType\":\"Bearer\",\"expiresIn\":900}");
+                .setBody("{\"accessToken\":\"" + token + "\",\"refreshToken\":\"" + refreshToken + "\",\"tokenType\":\"Bearer\",\"expiresIn\":900}");
     }
 
     private static JWTClaimsSet parseClaims(String token) {

@@ -199,6 +199,27 @@ class ExpedienteReportControllerSecurityTest {
                 .andExpect(jsonPath("$.status").value(403));
     }
 
+    @Test
+    @DisplayName("Caso 8B: Usuario con EXPEDIENTE_CONSULTAR y DEPOSITO_REGISTRAR sin REPORTE_CONSULTAR recibe 403 en reports-service")
+    void expedienteConsultarSinReporteConsultarRetorna403EnReports() throws Exception {
+        mockTokenClaims("token.sin.reporte",
+                List.of("PERSONAL_JUDICIAL"),
+                List.of("EXPEDIENTE_CONSULTAR", "DEPOSITO_REGISTRAR"));
+
+        mockMvc.perform(get("/api/v1/reports/expedientes/105/timeline")
+                        .header("Authorization", "Bearer token.sin.reporte")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.title").value("Acceso denegado"));
+
+        mockMvc.perform(get("/api/v1/reports/expedientes/105/resumen")
+                        .header("Authorization", "Bearer token.sin.reporte")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403));
+    }
+
     // ─────────────────────────────────────────────────────────────────
     // Casos de Diagnóstico Administrativo (ROLE_ADMINISTRADOR)
     // ─────────────────────────────────────────────────────────────────
