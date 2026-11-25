@@ -18,11 +18,14 @@ export const AppRoutes: React.FC = () => {
       {/* Consulta y trazabilidad: si no hay sesión muestra vista informativa; con sesión aplica REPORTE_CONSULTAR */}
       <Route path="/seguimiento" element={<ConsultaPage />} />
 
-      {/* Área judicial: requiere PERSONAL_JUDICIAL o PERSONAL_VALIDADOR */}
+      {/* Área judicial: requiere rol operativo/validador y al menos un permiso granular judicial */}
       <Route
         path="/judicial"
         element={
-          <ProtectedRoute requiredRole={['PERSONAL_JUDICIAL', 'PERSONAL_VALIDADOR']}>
+          <ProtectedRoute
+            requiredRole={['PERSONAL_JUDICIAL', 'PERSONAL_VALIDADOR']}
+            requiredAuthority={['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR']}
+          >
             <JudicialAreaPage />
           </ProtectedRoute>
         }

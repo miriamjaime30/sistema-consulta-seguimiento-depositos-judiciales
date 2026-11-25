@@ -183,7 +183,7 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
       sub: '11111111-1111-4111-8111-111111111111',
       username: 'operador.consulta',
       roles: ['PERSONAL_JUDICIAL'],
-      authorities: ['REPORTE_CONSULTAR'],
+      authorities: ['EXPEDIENTE_CONSULTAR', 'REPORTE_CONSULTAR'],
       exp: Math.floor(Date.now() / 1000) + 900,
     })
     sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
@@ -288,5 +288,36 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
     expect(calledUrls).toContain('/api/v1/reports/expedientes/77/resumen')
     expect(calledUrls).toContain('/api/v1/reports/expedientes/77/timeline')
     expect(calledUrls.some((u) => u.includes('12320240050101'))).toBe(false)
+  })
+
+  it('en /seguimiento sin EXPEDIENTE_CONSULTAR bloquea búsqueda por número oficial sin llamar a judicial-service', async () => {
+    const token = makeUnpaddedJwt({
+      sub: '11111111-1111-4111-8111-111111111111',
+      username: 'operador.solo.reportes',
+      roles: ['PERSONAL_JUDICIAL'],
+      authorities: ['REPORTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+    sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+    render(
+      <MemoryRouter initialEntries={['/seguimiento']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    const input = screen.getByLabelText(/Número o Código de Expediente Judicial/i)
+    fireEvent.change(input, { target: { value: '00123-2024-0-0501-JR-CI-01' } })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Acceso denegado \(HTTP 403 Forbidden\)/i)
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(/EXPEDIENTE_CONSULTAR/i)
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 })

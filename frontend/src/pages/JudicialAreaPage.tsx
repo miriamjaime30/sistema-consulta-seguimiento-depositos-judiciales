@@ -12,15 +12,22 @@ import { Badge, mapEstadoToBadgeVariant } from '../components/common/Badge'
 
 /**
  * Área operativa de judicial-service.
- * Alineación estricta con RBAC real del backend:
- * - Consulta de expedientes y depósitos (`GET`): PERSONAL_JUDICIAL, PERSONAL_VALIDADOR, ADMINISTRADOR.
- * - Registro de expedientes (`POST`): únicamente PERSONAL_JUDICIAL o ADMINISTRADOR (PERSONAL_VALIDADOR recibe 403).
+ * Alineación estricta con RBAC granular del backend (TASK-RBAC-02):
+ * - Consulta de expedientes (`GET /api/v1/expedientes/{id}`): permiso `EXPEDIENTE_CONSULTAR`.
+ * - Consulta de depósitos (`GET /api/v1/depositos/{id}`): permisos `DEPOSITO_REGISTRAR` o `DEPOSITO_VALIDAR`.
+ * - Registro de expedientes (`POST /api/v1/expedientes`): permiso granular `DEPOSITO_REGISTRAR`.
+ * - `ADMINISTRADOR` queda estrictamente excluido de todas las operaciones judiciales.
  */
 export const JudicialAreaPage: React.FC = () => {
-  const { user, hasRole } = useAuth()
-  const canRegisterExpediente = hasRole('PERSONAL_JUDICIAL') || hasRole('ADMINISTRADOR')
+  const { user, hasAuthority, hasAnyAuthority } = useAuth()
+  const canConsultExpediente = hasAuthority('EXPEDIENTE_CONSULTAR')
+  const canConsultDeposito = hasAnyAuthority(['DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
+  const canRegisterExpediente = hasAuthority('DEPOSITO_REGISTRAR')
+  const canViewConsultTab = canConsultExpediente || canConsultDeposito
 
-  const [activeTab, setActiveTab] = useState<'consultar' | 'nuevo-expediente'>('consultar')
+  const [activeTab, setActiveTab] = useState<'consultar' | 'nuevo-expediente'>(
+    canViewConsultTab ? 'consultar' : 'nuevo-expediente'
+  )
 
   // Estado para consulta de expediente
   const [searchExpId, setSearchExpId] = useState('')
@@ -52,6 +59,7 @@ export const JudicialAreaPage: React.FC = () => {
 
   const handleSearchExpediente = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canConsultExpediente) return
     setSearchError(null)
     setExpedienteResult(null)
 
@@ -142,6 +150,7 @@ export const JudicialAreaPage: React.FC = () => {
 
   const handleSearchDeposito = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canConsultDeposito) return
     setDepError(null)
     setDepositoResult(null)
 
@@ -189,7 +198,9 @@ export const JudicialAreaPage: React.FC = () => {
         </p>
         {!canRegisterExpediente && (
           <div style={{ marginTop: '0.75rem' }}>
-            <Badge variant="info">Perfil de Validación / Consulta únicamente (sin permisos de alta de expedientes)</Badge>
+            <Badge variant="info">
+              Perfil de Validación / Consulta únicamente (sin permiso DEPOSITO_REGISTRAR)
+            </Badge>
           </div>
         )}
       </div>
@@ -205,23 +216,25 @@ export const JudicialAreaPage: React.FC = () => {
           marginBottom: '2rem',
         }}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'consultar'}
-          onClick={() => setActiveTab('consultar')}
-          className="pj-btn pj-btn-sm"
-          style={{
-            borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
-            borderBottom: activeTab === 'consultar' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
-            backgroundColor: activeTab === 'consultar' ? 'var(--pj-paper)' : 'transparent',
-            color: activeTab === 'consultar' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
-            fontWeight: 600,
-          }}
-        >
-          <Search size={15} aria-hidden="true" />
-          <span>Consultar Expediente / Depósito</span>
-        </button>
+        {canViewConsultTab && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'consultar'}
+            onClick={() => setActiveTab('consultar')}
+            className="pj-btn pj-btn-sm"
+            style={{
+              borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
+              borderBottom: activeTab === 'consultar' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
+              backgroundColor: activeTab === 'consultar' ? 'var(--pj-paper)' : 'transparent',
+              color: activeTab === 'consultar' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
+              fontWeight: 600,
+            }}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span>Consultar Expediente / Depósito</span>
+          </button>
+        )}
 
         {canRegisterExpediente && (
           <button
@@ -245,93 +258,97 @@ export const JudicialAreaPage: React.FC = () => {
       </div>
 
       {/* Pestaña: Consultar */}
-      {activeTab === 'consultar' && (
+      {activeTab === 'consultar' && canViewConsultTab && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2rem' }}>
           {/* Consulta de Expediente */}
-          <div className="pj-card">
-            <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>Consultar Causa en judicial-service</h2>
-            <form onSubmit={handleSearchExpediente} style={{ marginBottom: '1.5rem' }}>
-              <Input
-                label="Identificador Numérico de Causa (ID)"
-                id="search-exp-id"
-                value={searchExpId}
-                onChange={(e) => setSearchExpId(e.target.value)}
-                placeholder="Ingrese ID numérico de causa"
-                inputMode="numeric"
-                required
-              />
-              <Button type="submit" variant="primary" loading={searchLoading}>
-                Consultar en Despacho
-              </Button>
-            </form>
+          {canConsultExpediente && (
+            <div className="pj-card">
+              <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>Consultar Causa en judicial-service</h2>
+              <form onSubmit={handleSearchExpediente} style={{ marginBottom: '1.5rem' }}>
+                <Input
+                  label="Identificador Numérico de Causa (ID)"
+                  id="search-exp-id"
+                  value={searchExpId}
+                  onChange={(e) => setSearchExpId(e.target.value)}
+                  placeholder="Ingrese ID numérico de causa"
+                  inputMode="numeric"
+                  required
+                />
+                <Button type="submit" variant="primary" loading={searchLoading}>
+                  Consultar en Despacho
+                </Button>
+              </form>
 
-            {searchError && <Alert variant="danger">{searchError}</Alert>}
+              {searchError && <Alert variant="danger">{searchError}</Alert>}
 
-            {expedienteResult && (
-              <div style={{ borderTop: '1px solid var(--pj-border)', paddingTop: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h3 style={{ fontSize: '1.05rem' }}>{expedienteResult.numeroExpediente}</h3>
-                  <Badge variant={mapEstadoToBadgeVariant(expedienteResult.estado)}>
-                    {expedienteResult.estado}
-                  </Badge>
+              {expedienteResult && (
+                <div style={{ borderTop: '1px solid var(--pj-border)', paddingTop: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <h3 style={{ fontSize: '1.05rem' }}>{expedienteResult.numeroExpediente}</h3>
+                    <Badge variant={mapEstadoToBadgeVariant(expedienteResult.estado)}>
+                      {expedienteResult.estado}
+                    </Badge>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <div><strong>ID Causa:</strong> {expedienteResult.idExpediente}</div>
+                    <div><strong>Año / Distrito:</strong> {expedienteResult.anio} • {expedienteResult.codigoDistritoJudicial}</div>
+                    <div><strong>Materia:</strong> {expedienteResult.materia || 'No especificada'}</div>
+                    <div><strong>Órgano:</strong> {expedienteResult.tipoOrgano} • {expedienteResult.especialidad} (Juzgado {expedienteResult.numeroJuzgado})</div>
+                    {expedienteResult.versionAgregado != null && (
+                      <div><strong>Versión Agregado:</strong> v{expedienteResult.versionAgregado}</div>
+                    )}
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <div><strong>ID Causa:</strong> {expedienteResult.idExpediente}</div>
-                  <div><strong>Año / Distrito:</strong> {expedienteResult.anio} • {expedienteResult.codigoDistritoJudicial}</div>
-                  <div><strong>Materia:</strong> {expedienteResult.materia || 'No especificada'}</div>
-                  <div><strong>Órgano:</strong> {expedienteResult.tipoOrgano} • {expedienteResult.especialidad} (Juzgado {expedienteResult.numeroJuzgado})</div>
-                  {expedienteResult.versionAgregado != null && (
-                    <div><strong>Versión Agregado:</strong> v{expedienteResult.versionAgregado}</div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {/* Consulta de Depósito */}
-          <div className="pj-card">
-            <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>Consultar Depósito Judicial</h2>
-            <form onSubmit={handleSearchDeposito} style={{ marginBottom: '1.5rem' }}>
-              <Input
-                label="Identificador de Depósito Judicial (ID)"
-                id="search-dep-id"
-                value={searchDepId}
-                onChange={(e) => setSearchDepId(e.target.value)}
-                placeholder="Ingrese ID numérico de depósito"
-                inputMode="numeric"
-                required
-              />
-              <Button type="submit" variant="secondary" loading={depLoading}>
-                Consultar Depósito
-              </Button>
-            </form>
+          {canConsultDeposito && (
+            <div className="pj-card">
+              <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem' }}>Consultar Depósito Judicial</h2>
+              <form onSubmit={handleSearchDeposito} style={{ marginBottom: '1.5rem' }}>
+                <Input
+                  label="Identificador de Depósito Judicial (ID)"
+                  id="search-dep-id"
+                  value={searchDepId}
+                  onChange={(e) => setSearchDepId(e.target.value)}
+                  placeholder="Ingrese ID numérico de depósito"
+                  inputMode="numeric"
+                  required
+                />
+                <Button type="submit" variant="secondary" loading={depLoading}>
+                  Consultar Depósito
+                </Button>
+              </form>
 
-            {depError && <Alert variant="danger">{depError}</Alert>}
+              {depError && <Alert variant="danger">{depError}</Alert>}
 
-            {depositoResult && (
-              <div style={{ borderTop: '1px solid var(--pj-border)', paddingTop: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h3 style={{ fontSize: '1.05rem' }}>N° Depósito: {depositoResult.numeroDeposito}</h3>
-                  <Badge variant={mapEstadoToBadgeVariant(depositoResult.estadoDeposito)}>
-                    {depositoResult.estadoDeposito}
-                  </Badge>
+              {depositoResult && (
+                <div style={{ borderTop: '1px solid var(--pj-border)', paddingTop: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <h3 style={{ fontSize: '1.05rem' }}>N° Depósito: {depositoResult.numeroDeposito}</h3>
+                    <Badge variant={mapEstadoToBadgeVariant(depositoResult.estadoDeposito)}>
+                      {depositoResult.estadoDeposito}
+                    </Badge>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <div><strong>ID Depósito:</strong> {depositoResult.idDeposito}</div>
+                    <div><strong>Monto Consignado:</strong> {depositoResult.moneda} {depositoResult.monto}</div>
+                    <div><strong>Depositante:</strong> {depositoResult.depositante}</div>
+                    <div><strong>Expediente Vinculado:</strong> #{depositoResult.idExpediente}</div>
+                    {depositoResult.idBeneficiario != null && (
+                      <div><strong>ID Beneficiario Asociado:</strong> #{depositoResult.idBeneficiario}</div>
+                    )}
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  <div><strong>ID Depósito:</strong> {depositoResult.idDeposito}</div>
-                  <div><strong>Monto Consignado:</strong> {depositoResult.moneda} {depositoResult.monto}</div>
-                  <div><strong>Depositante:</strong> {depositoResult.depositante}</div>
-                  <div><strong>Expediente Vinculado:</strong> #{depositoResult.idExpediente}</div>
-                  {depositoResult.idBeneficiario != null && (
-                    <div><strong>ID Beneficiario Asociado:</strong> #{depositoResult.idBeneficiario}</div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Pestaña: Registrar Nuevo Expediente (solo PERSONAL_JUDICIAL / ADMINISTRADOR) */}
+      {/* Pestaña: Registrar Nuevo Expediente (únicamente permiso granular DEPOSITO_REGISTRAR) */}
       {activeTab === 'nuevo-expediente' && canRegisterExpediente && (
         <div className="pj-card" style={{ maxWidth: '640px' }}>
           <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>Apertura de Expediente Judicial</h2>

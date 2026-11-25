@@ -76,7 +76,11 @@ describe('AuthService (Pruebas Unitarias)', () => {
     }
 
     expect(authService.hasAuthority(user, 'REPORTE_CONSULTAR')).toBe(true)
+    expect(authService.hasAuthority(user, ' reporte_consultar ')).toBe(true)
     expect(authService.hasAuthority(user, 'USUARIO_CREAR')).toBe(false)
+    expect(authService.hasAnyAuthority(user, ['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR'])).toBe(true)
+    expect(authService.hasAnyAuthority(user, ['DEPOSITO_VALIDAR', 'USUARIO_CREAR'])).toBe(false)
+    expect(authService.hasAnyAuthority(null, ['DEPOSITO_REGISTRAR'])).toBe(false)
   })
 
   it('debe rechazar tokens expirados o sin exp preservando el refresh token y limpiando solo el access token', () => {

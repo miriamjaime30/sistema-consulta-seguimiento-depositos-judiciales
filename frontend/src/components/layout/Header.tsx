@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
 
 export const Header: React.FC = () => {
-  const { user, isAuthenticated, logout, hasRole, hasAuthority } = useAuth()
+  const { user, isAuthenticated, logout, hasRole, hasAuthority, hasAnyAuthority } = useAuth()
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
@@ -16,8 +16,10 @@ export const Header: React.FC = () => {
     navigate('/login')
   }
 
-  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend
-  const isJudicial = hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')
+  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend (TASK-RBAC-02)
+  const isJudicial =
+    (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')) &&
+    hasAnyAuthority(['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
   const isAdmin = hasRole('ADMINISTRADOR')
   const canViewSeguimientoNav = !isAuthenticated || hasAuthority('REPORTE_CONSULTAR')
 

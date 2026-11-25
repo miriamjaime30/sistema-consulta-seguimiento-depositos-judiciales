@@ -5,10 +5,13 @@ import { useAuth } from '../context/AuthContext'
 import { Alert } from '../components/common/Alert'
 
 export const HomePage: React.FC = () => {
-  const { isAuthenticated, hasRole, hasAuthority } = useAuth()
+  const { isAuthenticated, hasRole, hasAuthority, hasAnyAuthority } = useAuth()
 
   const canConsultReports = isAuthenticated && hasAuthority('REPORTE_CONSULTAR')
-  const isJudicialStaff = isAuthenticated && (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR'))
+  const isJudicialStaff =
+    isAuthenticated &&
+    (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')) &&
+    hasAnyAuthority(['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
   const isAdmin = isAuthenticated && hasRole('ADMINISTRADOR')
 
   return (

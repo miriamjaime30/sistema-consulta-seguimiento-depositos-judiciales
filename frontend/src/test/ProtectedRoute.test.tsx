@@ -119,13 +119,59 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
     expect(screen.queryByText(/Diagnóstico Operacional/i)).not.toBeInTheDocument()
   })
 
+  it('ADMINISTRADOR al intentar acceder directamente a /judicial recibe HTTP 403 sin exponer controles judiciales', () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '22222222-2222-4222-8222-222222222222',
+      username: 'admin.test',
+      correo: 'admin.test@example.test',
+      roles: ['ADMINISTRADOR'],
+      authorities: ['USUARIO_CREAR', 'USUARIO_MODIFICAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/judicial']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.queryByText(/Gestión Jurisdiccional y Depósitos/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Registrar Nuevo Expediente/i)).not.toBeInTheDocument()
+  })
+
+  it('PERSONAL_JUDICIAL sin permisos granulares judiciales recibe HTTP 403 en /judicial', () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'operador.sinpermiso',
+      correo: 'operador.sinpermiso@example.test',
+      roles: ['PERSONAL_JUDICIAL'],
+      authorities: ['REPORTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/judicial']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Permiso Insuficiente \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByText(/EXPEDIENTE_CONSULTAR o DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Gestión Jurisdiccional y Depósitos/i)).not.toBeInTheDocument()
+  })
+
   it('PERSONAL_VALIDADOR en /judicial no visualiza la pestaña Registrar Nuevo Expediente', () => {
     vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
       id: '44444444-4444-4444-8444-444444444444',
       username: 'validador.test',
       correo: 'validador.test@example.test',
       roles: ['PERSONAL_VALIDADOR'],
-      authorities: ['DEPOSITO_VALIDAR', 'REPORTE_CONSULTAR'],
+      authorities: ['DEPOSITO_VALIDAR', 'EXPEDIENTE_CONSULTAR', 'REPORTE_CONSULTAR'],
       exp: Math.floor(Date.now() / 1000) + 900,
     })
 
@@ -148,7 +194,7 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       sub: '11111111-1111-4111-8111-111111111111',
       username: 'operador.test',
       roles: ['PERSONAL_JUDICIAL'],
-      authorities: ['REPORTE_CONSULTAR'],
+      authorities: ['DEPOSITO_REGISTRAR', 'EXPEDIENTE_CONSULTAR', 'REPORTE_CONSULTAR'],
       exp: nowSec + 5, // Expira en 5 segundos
     })
     sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)

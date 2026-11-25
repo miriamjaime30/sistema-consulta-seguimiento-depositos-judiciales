@@ -138,8 +138,14 @@ export class AuthService {
   }
 
   hasAuthority(user: UserPrincipal | null, authority: string): boolean {
-    if (!user) return false
-    return user.authorities.includes(authority)
+    if (!user || !authority) return false
+    const normalized = authority.trim().toUpperCase()
+    return user.authorities.some((a) => a.trim().toUpperCase() === normalized)
+  }
+
+  hasAnyAuthority(user: UserPrincipal | null, authorities: string[]): boolean {
+    if (!user || authorities.length === 0) return false
+    return authorities.some((authority) => this.hasAuthority(user, authority))
   }
 }
 

@@ -6,7 +6,7 @@ import { Alert } from '../components/common/Alert'
 export interface ProtectedRouteProps {
   children: React.ReactNode
   requiredRole?: string | string[]
-  requiredAuthority?: string
+  requiredAuthority?: string | string[]
 }
 
 /**
@@ -20,7 +20,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requiredRole,
   requiredAuthority,
 }) => {
-  const { user, isAuthenticated, loading, hasRole, hasAuthority } = useAuth()
+  const { user, isAuthenticated, loading, hasRole, hasAnyAuthority } = useAuth()
   const location = useLocation()
 
   if (loading) {
@@ -57,17 +57,20 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     }
   }
 
-  if (requiredAuthority && !hasAuthority(requiredAuthority)) {
-    return (
-      <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
-        <Alert variant="danger" title="Permiso Insuficiente (HTTP 403 Forbidden)">
-          <p>
-            Su cuenta (<strong>{user.username}</strong>) no posee el permiso específico{' '}
-            <code>{requiredAuthority}</code> requerido para acceder a esta vista.
-          </p>
-        </Alert>
-      </div>
-    )
+  if (requiredAuthority) {
+    const authorities = Array.isArray(requiredAuthority) ? requiredAuthority : [requiredAuthority]
+    if (!hasAnyAuthority(authorities)) {
+      return (
+        <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
+          <Alert variant="danger" title="Permiso Insuficiente (HTTP 403 Forbidden)">
+            <p>
+              Su cuenta (<strong>{user.username}</strong>) no posee el permiso específico{' '}
+              <code>{authorities.join(' o ')}</code> requerido para acceder a esta vista.
+            </p>
+          </Alert>
+        </div>
+      )
+    }
   }
 
   return <>{children}</>

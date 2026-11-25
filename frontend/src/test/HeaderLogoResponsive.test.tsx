@@ -114,4 +114,49 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
     expect(screen.queryByText('Administración')).not.toBeInTheDocument()
   })
+
+  it('PERSONAL_VALIDADOR con permisos granulares ve Área Judicial y Trazabilidad de Reportes sin Administración', () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      username: 'validador.test',
+      correo: 'validador.test@example.test',
+      roles: ['PERSONAL_VALIDADOR'],
+      authorities: ['DEPOSITO_VALIDAR', 'EXPEDIENTE_CONSULTAR', 'REPORTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Área Judicial')).toBeInTheDocument()
+    expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
+    expect(screen.queryByText('Administración')).not.toBeInTheDocument()
+  })
+
+  it('PERSONAL_JUDICIAL sin autoridades judiciales no visualiza enlace Área Judicial', () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'operador.reportes',
+      correo: 'operador.reportes@example.test',
+      roles: ['PERSONAL_JUDICIAL'],
+      authorities: ['REPORTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.queryByText('Área Judicial')).not.toBeInTheDocument()
+    expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
+  })
 })

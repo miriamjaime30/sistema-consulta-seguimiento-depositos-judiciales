@@ -31,6 +31,7 @@ export const ConsultaPage: React.FC = () => {
 
   const { user, isAuthenticated, loading: authLoading, hasAuthority } = useAuth()
   const canQueryReports = isAuthenticated && hasAuthority('REPORTE_CONSULTAR')
+  const canLookupByNumero = isAuthenticated && hasAuthority('EXPEDIENTE_CONSULTAR')
 
   const [expedienteId, setExpedienteId] = useState<number | undefined>(
     parsedInitialId && !isNaN(parsedInitialId) && parsedInitialId > 0 ? parsedInitialId : undefined
@@ -43,6 +44,16 @@ export const ConsultaPage: React.FC = () => {
 
   const fetchExpedienteData = async (idOrNumero: number | string) => {
     if (!canQueryReports) {
+      return
+    }
+
+    if (typeof idOrNumero === 'string' && !canLookupByNumero) {
+      setResumen(null)
+      setTimeline(null)
+      setError('Acceso denegado (HTTP 403 Forbidden).')
+      setErrorDetails(
+        'La resolución por número oficial de expediente requiere el permiso EXPEDIENTE_CONSULTAR. Puede consultar directamente por identificador numérico.'
+      )
       return
     }
 
@@ -201,6 +212,7 @@ export const ConsultaPage: React.FC = () => {
           onSearch={handleSearch}
           loading={loading}
           initialValue={expedienteId ? expedienteId.toString() : ''}
+          allowNumeroSearch={canLookupByNumero}
         />
       </div>
 

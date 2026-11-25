@@ -14,6 +14,7 @@ interface AuthContextType {
   logout: () => void
   hasRole: (role: string) => boolean
   hasAuthority: (authority: string) => boolean
+  hasAnyAuthority: (authorities: string[]) => boolean
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -216,6 +217,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user]
   )
 
+  const hasAnyAuthority = useCallback(
+    (authorities: string[]) => authService.hasAnyAuthority(user, authorities),
+    [user]
+  )
+
   const value = useMemo<AuthContextType>(
     () => ({
       user,
@@ -228,8 +234,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       logout,
       hasRole,
       hasAuthority,
+      hasAnyAuthority,
     }),
-    [user, loading, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice, login, logout, hasRole, hasAuthority]
+    [user, loading, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice, login, logout, hasRole, hasAuthority, hasAnyAuthority]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -6,6 +6,7 @@ export interface ExpedienteSearchProps {
   onSearch: (expedienteIdOrNumero: number | string) => void
   loading?: boolean
   initialValue?: string
+  allowNumeroSearch?: boolean
 }
 
 /**
@@ -18,6 +19,7 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
   onSearch,
   loading = false,
   initialValue = '',
+  allowNumeroSearch = true,
 }) => {
   const [query, setQuery] = useState(initialValue)
   const [error, setError] = useState<string | null>(null)
@@ -95,7 +97,9 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
           </div>
 
           <div id="search-help" style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>
-            Ingrese el identificador asignado por la Corte Superior de Justicia de Ayacucho.
+            {allowNumeroSearch
+              ? 'Ingrese el identificador asignado por la Corte Superior de Justicia de Ayacucho.'
+              : 'Ingrese el identificador numérico de la causa (la búsqueda por número oficial requiere el permiso EXPEDIENTE_CONSULTAR).'}
           </div>
 
           {error && (
