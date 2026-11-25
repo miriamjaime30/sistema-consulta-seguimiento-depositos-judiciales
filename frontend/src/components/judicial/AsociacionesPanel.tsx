@@ -83,6 +83,10 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const [submittingRev, setSubmittingRev] = useState(false)
   const [revError, setRevError] = useState<string | null>(null)
   const [revCreated, setRevCreated] = useState<SolicitudCambio | null>(null)
+  // D1: solicitud bloqueante detectada al abrir formulario de revocación
+  const [revBlockingSolicitud, setRevBlockingSolicitud] = useState<SolicitudCambio | null>(null)
+  const [revBlockingLoading, setRevBlockingLoading] = useState(false)
+  const [revBlockingError, setRevBlockingError] = useState<string | null>(null)
 
   const validateQueryInputs = (): { ok: true } | { ok: false; message: string } => {
     if (mode === 'expediente') {
@@ -197,7 +201,12 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const motivoValidationError = revMotivoTouched ? getMotivoError(revMotivo) : null
   const hashValidationError = revHashTouched ? getHashError(revHash) : null
 
-  const openRevocationForm = (asoc: AsociacionBeneficiario) => {
+  /**
+   * D1: Al abrir el formulario de revocación, consultar el historial de solicitudes de la
+   * asociación para detectar si ya existe una solicitud PENDIENTE u OBSERVADA que bloquearía
+   * la creación de una nueva. Muestra advertencia sin ocultar el formulario.
+   */
+  const openRevocationForm = async (asoc: AsociacionBeneficiario) => {
     setRevTarget(asoc)
     setRevMotivo('')
     setRevMotivoTouched(false)
@@ -205,6 +214,28 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
     setRevHashTouched(false)
     setRevError(null)
     setRevCreated(null)
+    setRevBlockingSolicitud(null)
+    setRevBlockingError(null)
+    setRevBlockingLoading(true)
+    try {
+      const solicitudes = await judicialService.getSolicitudesByAsociacion(asoc.idRelacion)
+      const bloqueante = solicitudes.find(
+        (s) => s.estadoSolicitud === 'OBSERVADA' || s.estadoSolicitud === 'PENDIENTE'
+      )
+      setRevBlockingSolicitud(bloqueante ?? null)
+      setTraceError(null)
+      setTraceRelacionId(asoc.idRelacion)
+      setTraceSolicitudes(solicitudes)
+    } catch (err) {
+      setRevBlockingSolicitud(null)
+      setRevBlockingError(
+        err instanceof ApiError
+          ? `No se pudo verificar el historial de solicitudes (${err.message}). Si existe una solicitud abierta, el servidor rechazará duplicados (HTTP 409).`
+          : 'No se pudo verificar el historial de solicitudes de la asociación. Si existe una solicitud abierta, el servidor rechazará duplicados (HTTP 409).'
+      )
+    } finally {
+      setRevBlockingLoading(false)
+    }
   }
 
   const handleRevocationFormSubmit = (e: React.FormEvent) => {
@@ -246,11 +277,39 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       }
     } catch (err) {
       setConfirmOpen(false)
-      setRevError(
-        err instanceof ApiError
-          ? err.message
-          : 'No se pudo registrar la solicitud de revocación en el servicio judicial.'
-      )
+      if (err instanceof ApiError && err.status === 409) {
+        // D1: 409 puede provenir de solicitud PENDIENTE u OBSERVADA ya existente; refrescar trazabilidad
+        let bloqueanteDetectada: SolicitudCambio | null = revBlockingSolicitud
+        try {
+          const solicitudes = await judicialService.getSolicitudesByAsociacion(revTarget.idRelacion)
+          const bloqueante = solicitudes.find(
+            (s) => s.estadoSolicitud === 'OBSERVADA' || s.estadoSolicitud === 'PENDIENTE'
+          )
+          bloqueanteDetectada = bloqueante ?? null
+          setRevBlockingSolicitud(bloqueanteDetectada)
+          setRevBlockingError(null)
+          setTraceError(null)
+          setTraceSolicitudes(solicitudes)
+          setTraceRelacionId(revTarget.idRelacion)
+        } catch {
+          // Si falla el refresco secundario, el mensaje de error principal se muestra igualmente
+        }
+        const serverDetail = (err.message || 'Conflicto de solicitud abierta (HTTP 409)').replace(/\.+$/, '')
+        const bloqueDetails = bloqueanteDetectada
+          ? ` Se encontró la solicitud #${bloqueanteDetectada.idSolicitudCambio} en estado ${bloqueanteDetectada.estadoSolicitud}.`
+          : ''
+        const nextStep =
+          bloqueanteDetectada?.estadoSolicitud === 'OBSERVADA'
+            ? ' Debe atenderse o resolverse la observación existente antes de iniciar otra solicitud de revocación.'
+            : ' Debe esperarse a que el validador resuelva la solicitud existente antes de iniciar otra.'
+        setRevError(`${serverDetail}.${bloqueDetails}${nextStep}`)
+      } else {
+        setRevError(
+          err instanceof ApiError
+            ? err.message
+            : 'No se pudo registrar la solicitud de revocación en el servicio judicial.'
+        )
+      }
     } finally {
       setSubmittingRev(false)
     }
@@ -523,7 +582,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                               variant="primary"
                               size="sm"
                               aria-label={`Solicitar revocación de asociación #${item.idRelacion}`}
-                              onClick={() => openRevocationForm(item)}
+                              onClick={() => void openRevocationForm(item)}
                             >
                               Solicitar revocación
                             </Button>
@@ -563,6 +622,50 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
             <strong>{revTarget.estadoAsociacion}</strong>. La revocación requiere aprobación posterior de un
             validador distinto (principio de cuatro ojos).
           </p>
+
+          {/* D1: Advertencia de solicitud bloqueante (PENDIENTE u OBSERVADA) */}
+          {revBlockingLoading && (
+            <p role="status" style={{ fontSize: '0.85rem', color: 'var(--pj-slate)', marginBottom: '0.75rem' }}>
+              Verificando solicitudes existentes…
+            </p>
+          )}
+          {!revBlockingLoading && revBlockingError && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert variant="warning" title="No se pudo verificar el historial de solicitudes">
+                {revBlockingError}
+              </Alert>
+            </div>
+          )}
+          {!revBlockingLoading && revBlockingSolicitud && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert
+                variant="warning"
+                title={`Solicitud ${revBlockingSolicitud.estadoSolicitud} existente — Asociación #${revTarget.idRelacion}`}
+              >
+                Ya existe la solicitud{' '}
+                <strong>#{revBlockingSolicitud.idSolicitudCambio}</strong> en estado{' '}
+                <strong>{revBlockingSolicitud.estadoSolicitud}</strong>.{' '}
+                {revBlockingSolicitud.estadoSolicitud === 'OBSERVADA' ? (
+                  <>
+                    {revBlockingSolicitud.motivoObservacion && (
+                      <>
+                        Observación del validador:{' '}
+                        <strong>{revBlockingSolicitud.motivoObservacion}</strong>.{' '}
+                      </>
+                    )}
+                    Debe atenderse o resolverse esta observación antes de iniciar otra solicitud de
+                    revocación. Mientras permanezca en estado <strong>OBSERVADA</strong>, el sistema
+                    impide crear una nueva solicitud (HTTP 409).
+                  </>
+                ) : (
+                  <>
+                    Esta solicitud está pendiente de validación cuatro ojos. No es posible registrar
+                    otra solicitud hasta que sea resuelta (HTTP 409).
+                  </>
+                )}
+              </Alert>
+            </div>
+          )}
 
           <form onSubmit={handleRevocationFormSubmit} noValidate aria-labelledby={revFormHeadingId}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>

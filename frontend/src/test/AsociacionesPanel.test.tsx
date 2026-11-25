@@ -135,12 +135,22 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
   })
 
   it('valida criterio de consulta, motivo obligatorio y SHA-256 inválido antes de confirmar', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValueOnce(
-      new Response(JSON.stringify([sampleActivo]), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    ) as typeof fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
 
     render(<AsociacionesPanel canConsult={true} canRequestRevocation={true} />)
 
@@ -160,6 +170,9 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     })
 
     fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Esta asociación aún no registra solicitudes cuatro ojos/i)).toBeInTheDocument()
+    })
     fireEvent.change(screen.getByLabelText(/Hash SHA-256/i), { target: { value: '1234' } })
     fireEvent.click(screen.getByRole('button', { name: /Revisar y enviar solicitud/i }))
 
@@ -242,5 +255,198 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     })
     expect(screen.getAllByText('ACTIVO').length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText('REVOCADO')).not.toBeInTheDocument()
+  })
+
+  it('D1: consulta solicitudes existentes al abrir formulario y advierte sobre solicitud OBSERVADA bloqueante', async () => {
+    const solicitudObservada: SolicitudCambio = {
+      idSolicitudCambio: 94,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: '11111111-1111-4111-8111-111111111111',
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"accion":"REVOCACION_ASOCIACION","motivo":"Resolución 01"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-24T10:30:00Z',
+      fechaValidacion: '2026-11-24T12:00:00Z',
+      motivoObservacion: 'Falta adjuntar resolución judicial firmada',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(JSON.stringify([solicitudObservada]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(<AsociacionesPanel canConsult={true} canRequestRevocation={true} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud OBSERVADA existente — Asociación #5/i)).toBeInTheDocument()
+    })
+    expect(screen.getAllByText(/#94/).length).toBeGreaterThanOrEqual(1)
+    expect(
+      screen.getAllByText(/Falta adjuntar resolución judicial firmada/i).length
+    ).toBeGreaterThanOrEqual(1)
+    expect(
+      screen.getByText(/Debe atenderse o resolverse esta observación antes de iniciar otra solicitud/i)
+    ).toBeInTheDocument()
+    expect(screen.getByText(/HTTP 409/i)).toBeInTheDocument()
+  })
+
+  it('D1: advierte sobre solicitud PENDIENTE existente al abrir el formulario de revocación', async () => {
+    const solicitudPendiente: SolicitudCambio = {
+      idSolicitudCambio: 95,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: '11111111-1111-4111-8111-111111111111',
+      idUsuarioValida: null,
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Cese de mandato"}',
+      estadoSolicitud: 'PENDIENTE',
+      fechaRegistro: '2026-11-25T09:00:00Z',
+      fechaValidacion: null,
+      motivoObservacion: null,
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(JSON.stringify([solicitudPendiente]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(<AsociacionesPanel canConsult={true} canRequestRevocation={true} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud PENDIENTE existente — Asociación #5/i)).toBeInTheDocument()
+    })
+    expect(screen.getAllByText(/#95/).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/pendiente de validación cuatro ojos/i)).toBeInTheDocument()
+  })
+
+  it('D1: maneja error al consultar historial preventivo y mantiene manejo real de conflicto concurrente 409', async () => {
+    let solicitaCalls = 0
+    const concurrenteObservada: SolicitudCambio = {
+      idSolicitudCambio: 99,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: '33333333-3333-4333-8333-333333333333',
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Creada por otro operador"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-25T10:00:00Z',
+      fechaValidacion: '2026-11-25T10:15:00Z',
+      motivoObservacion: 'Subsanar documento',
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        solicitaCalls += 1
+        if (solicitaCalls === 1) {
+          return new Response(
+            JSON.stringify({ status: 500, detail: 'Falla temporal al consultar historial' }),
+            { status: 500, headers: { 'Content-Type': 'application/problem+json' } }
+          )
+        }
+        return new Response(JSON.stringify([concurrenteObservada]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/asociaciones/5/solicitudes-revocacion') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Conflict',
+            status: 409,
+            detail: 'Ya existe una solicitud abierta para la asociación 5',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(<AsociacionesPanel canConsult={true} canRequestRevocation={true} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
+
+    // Error al consultar el historial preventivo muestra advertencia pero no oculta errores 409 reales
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /No se pudo verificar el historial de solicitudes/i })).toBeInTheDocument()
+      expect(screen.getByText(/Falla temporal al consultar historial/i)).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText(/Motivo de la revocación/i), {
+      target: { value: 'Intento concurrente' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y enviar solicitud/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar solicitud/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Ya existe una solicitud abierta para la asociación 5/i)
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(/Se encontró la solicitud #99 en estado OBSERVADA/i)
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(/Debe atenderse o resolverse la observación existente antes de iniciar otra/i)
+      ).toBeInTheDocument()
+    })
   })
 })
