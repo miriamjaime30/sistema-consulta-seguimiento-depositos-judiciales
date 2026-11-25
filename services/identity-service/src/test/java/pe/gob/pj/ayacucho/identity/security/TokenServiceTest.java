@@ -203,6 +203,37 @@ class TokenServiceTest {
         }
 
         @Test
+        @DisplayName("Access Token emite authorities de revocación según rol sin mezclar solicitar y validar")
+        void accessTokenEmitsAssociationRevocationAuthoritiesByRole() throws Exception {
+            when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            Usuario personalJudicial = new Usuario("Juan", "Perez", "jperez_jud", "jperez@example.test", "hash");
+            personalJudicial.setIdUsuario(UUID.randomUUID());
+            personalJudicial.setEstado(true);
+            Rol rolJudicial = new Rol("PERSONAL_JUDICIAL", "Personal judicial");
+            rolJudicial.addPermiso(new Permiso("ASOCIACION_CONSULTAR", "Consultar asociaciones", "JUDICIAL"));
+            rolJudicial.addPermiso(new Permiso("ASOCIACION_REVOCAR_SOLICITAR", "Solicitar revocación", "JUDICIAL"));
+            personalJudicial.addRol(rolJudicial);
+
+            rolValidador.addPermiso(new Permiso("ASOCIACION_CONSULTAR", "Consultar asociaciones", "JUDICIAL"));
+            rolValidador.addPermiso(new Permiso("ASOCIACION_REVOCAR_VALIDAR", "Validar revocación", "JUDICIAL"));
+
+            JWTClaimsSet claimsJudicial = SignedJWT.parse(
+                    tokenService.generateTokens(personalJudicial, null, null).accessToken()).getJWTClaimsSet();
+            assertThat(claimsJudicial.getStringListClaim("authorities"))
+                    .containsExactlyInAnyOrder("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_SOLICITAR")
+                    .doesNotContain("ASOCIACION_REVOCAR_VALIDAR");
+
+            JWTClaimsSet claimsValidador = SignedJWT.parse(
+                    tokenService.generateTokens(usuario, null, null).accessToken()).getJWTClaimsSet();
+            assertThat(claimsValidador.getStringListClaim("authorities"))
+                    .containsExactlyInAnyOrder(
+                            "DEPOSITO_VALIDAR", "REPORTE_CONSULTAR",
+                            "ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR")
+                    .doesNotContain("ASOCIACION_REVOCAR_SOLICITAR");
+        }
+
+        @Test
         @DisplayName("Rechaza emitir tokens si el usuario es nulo, no tiene ID o está inactivo")
         void rejectInvalidUser() {
             assertThatThrownBy(() -> tokenService.generateTokens(null, null, null))

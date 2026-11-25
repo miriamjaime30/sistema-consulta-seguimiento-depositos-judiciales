@@ -262,6 +262,49 @@ class JwtAuthorizationIntegrationTest {
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                     .andExpect(jsonPath("$.status", is(403)));
         }
+
+        @Test
+        @DisplayName("Authorities ASOCIACION_* separan solicitud vs validación y bloquean a ADMINISTRADOR")
+        void associationRevocationAuthoritiesSeparateRolesAndBlockAdmin() throws Exception {
+            String judicialToken = createSignedJwt(
+                    List.of("PERSONAL_JUDICIAL"),
+                    List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_SOLICITAR"));
+            when(tokenService.validateAndParseAccessToken(judicialToken))
+                    .thenReturn(SignedJWT.parse(judicialToken).getJWTClaimsSet());
+
+            String validadorToken = createSignedJwt(
+                    List.of("PERSONAL_VALIDADOR"),
+                    List.of("ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR", "DEPOSITO_VALIDAR"));
+            when(tokenService.validateAndParseAccessToken(validadorToken))
+                    .thenReturn(SignedJWT.parse(validadorToken).getJWTClaimsSet());
+
+            String adminToken = createSignedJwt(
+                    List.of("ADMINISTRADOR"),
+                    List.of("USUARIO_CREAR", "USUARIO_MODIFICAR"));
+            when(tokenService.validateAndParseAccessToken(adminToken))
+                    .thenReturn(SignedJWT.parse(adminToken).getJWTClaimsSet());
+
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-solicitar")
+                            .header("Authorization", "Bearer " + judicialToken))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-validar")
+                            .header("Authorization", "Bearer " + judicialToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-validar")
+                            .header("Authorization", "Bearer " + validadorToken))
+                    .andExpect(status().isOk());
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-solicitar")
+                            .header("Authorization", "Bearer " + validadorToken))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-solicitar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/test/asociacion-revocar-validar")
+                            .header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     @Nested
@@ -317,6 +360,18 @@ class JwtAuthorizationIntegrationTest {
         @PreAuthorize("hasAuthority('EXPEDIENTE_CONSULTAR')")
         public ResponseEntity<Map<String, String>> expedienteConsultarEndpoint() {
             return ResponseEntity.ok(Map.of("operacion", "EXPEDIENTE_CONSULTAR ejecutada exitosamente"));
+        }
+
+        @PostMapping("/asociacion-revocar-solicitar")
+        @PreAuthorize("hasAuthority('ASOCIACION_REVOCAR_SOLICITAR')")
+        public ResponseEntity<Map<String, String>> asociacionRevocarSolicitarEndpoint() {
+            return ResponseEntity.ok(Map.of("operacion", "ASOCIACION_REVOCAR_SOLICITAR ejecutada exitosamente"));
+        }
+
+        @PostMapping("/asociacion-revocar-validar")
+        @PreAuthorize("hasAuthority('ASOCIACION_REVOCAR_VALIDAR')")
+        public ResponseEntity<Map<String, String>> asociacionRevocarValidarEndpoint() {
+            return ResponseEntity.ok(Map.of("operacion", "ASOCIACION_REVOCAR_VALIDAR ejecutada exitosamente"));
         }
 
         @GetMapping("/me")
