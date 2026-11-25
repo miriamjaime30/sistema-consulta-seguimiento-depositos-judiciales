@@ -376,7 +376,7 @@ export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProp
               style={{ width: '1rem', height: '1rem', accentColor: 'var(--pj-crimson, #8b1d24)' }}
             />
             <label htmlFor={`${inboxHeadingId}-filter`} style={{ fontSize: '0.875rem', fontWeight: 500 }}>
-              Mostrar solo revocaciones de asociación (`REVOCACION_ASOCIACION`)
+              Mostrar solo revocaciones de asociación (REVOCACION_ASOCIACION)
             </label>
           </div>
           <span style={{ fontSize: '0.82rem', color: 'var(--pj-slate)' }}>

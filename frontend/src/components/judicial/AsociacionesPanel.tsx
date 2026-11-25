@@ -386,7 +386,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                 />
               )}
 
-              <div style={{ paddingBottom: '0.15rem' }}>
+              <div style={{ marginBottom: '1.25rem' }}>
                 <Button type="submit" variant="primary" loading={loadingSearch}>
                   Consultar asociaciones
                 </Button>
@@ -620,7 +620,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                   Revisar y enviar solicitud
                 </Button>
                 <Button type="button" variant="outline" onClick={() => setRevTarget(null)}>
-                  Cancelar
+                  Descartar formulario
                 </Button>
               </div>
             </div>
