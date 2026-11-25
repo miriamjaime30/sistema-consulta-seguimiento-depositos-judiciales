@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Shield, FilePlus, Search } from 'lucide-react'
+import { Shield, FilePlus, Search, Users, CheckSquare } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
@@ -9,6 +9,10 @@ import { ExpedienteJudicial } from '../types/expediente.types'
 import { DepositoJudicial } from '../types/deposito.types'
 import { ApiError } from '../types/api.types'
 import { Badge, mapEstadoToBadgeVariant } from '../components/common/Badge'
+import { AsociacionesPanel } from '../components/judicial/AsociacionesPanel'
+import { SolicitudesValidacionPanel } from '../components/judicial/SolicitudesValidacionPanel'
+
+type JudicialTab = 'consultar' | 'nuevo-expediente' | 'asociaciones' | 'bandeja'
 
 /**
  * Área operativa de judicial-service.
@@ -23,11 +27,39 @@ export const JudicialAreaPage: React.FC = () => {
   const canConsultExpediente = hasAuthority('EXPEDIENTE_CONSULTAR')
   const canConsultDeposito = hasAnyAuthority(['DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
   const canRegisterExpediente = hasAuthority('DEPOSITO_REGISTRAR')
+  const canConsultAsociaciones = hasAuthority('ASOCIACION_CONSULTAR')
+  const canRequestRevocation = hasAuthority('ASOCIACION_REVOCAR_SOLICITAR')
+  const canValidateRevocations = hasAuthority('ASOCIACION_REVOCAR_VALIDAR')
   const canViewConsultTab = canConsultExpediente || canConsultDeposito
 
-  const [activeTab, setActiveTab] = useState<'consultar' | 'nuevo-expediente'>(
-    canViewConsultTab ? 'consultar' : 'nuevo-expediente'
-  )
+  const visibleTabs: JudicialTab[] = [
+    ...(canViewConsultTab ? (['consultar'] as const) : []),
+    ...(canRegisterExpediente ? (['nuevo-expediente'] as const) : []),
+    ...(canConsultAsociaciones ? (['asociaciones'] as const) : []),
+    ...(canValidateRevocations ? (['bandeja'] as const) : []),
+  ]
+
+  const initialTab: JudicialTab = visibleTabs[0] ?? 'consultar'
+
+  const [activeTab, setActiveTab] = useState<JudicialTab>(initialTab)
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (visibleTabs.length < 2) return
+    const currentIndex = visibleTabs.indexOf(activeTab)
+    if (currentIndex === -1) return
+    let nextIndex: number | null = null
+    if (e.key === 'ArrowRight') nextIndex = (currentIndex + 1) % visibleTabs.length
+    else if (e.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length
+    else if (e.key === 'Home') nextIndex = 0
+    else if (e.key === 'End') nextIndex = visibleTabs.length - 1
+    if (nextIndex !== null) {
+      e.preventDefault()
+      const nextTab = visibleTabs[nextIndex]
+      setActiveTab(nextTab)
+      const btn = document.getElementById(`tab-${nextTab}`)
+      btn?.focus()
+    }
+  }
 
   // Estado para consulta de expediente
   const [searchExpId, setSearchExpId] = useState('')
@@ -209,8 +241,10 @@ export const JudicialAreaPage: React.FC = () => {
       <div
         role="tablist"
         aria-label="Operaciones judiciales"
+        onKeyDown={handleTabKeyDown}
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           gap: '0.5rem',
           borderBottom: '1px solid var(--pj-border)',
           marginBottom: '2rem',
@@ -218,6 +252,7 @@ export const JudicialAreaPage: React.FC = () => {
       >
         {canViewConsultTab && (
           <button
+            id="tab-consultar"
             type="button"
             role="tab"
             aria-selected={activeTab === 'consultar'}
@@ -238,6 +273,7 @@ export const JudicialAreaPage: React.FC = () => {
 
         {canRegisterExpediente && (
           <button
+            id="tab-nuevo-expediente"
             type="button"
             role="tab"
             aria-selected={activeTab === 'nuevo-expediente'}
@@ -253,6 +289,50 @@ export const JudicialAreaPage: React.FC = () => {
           >
             <FilePlus size={15} aria-hidden="true" />
             <span>Registrar Nuevo Expediente</span>
+          </button>
+        )}
+
+        {canConsultAsociaciones && (
+          <button
+            id="tab-asociaciones"
+            type="button"
+            role="tab"
+            aria-controls="panel-asociaciones"
+            aria-selected={activeTab === 'asociaciones'}
+            onClick={() => setActiveTab('asociaciones')}
+            className="pj-btn pj-btn-sm"
+            style={{
+              borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
+              borderBottom: activeTab === 'asociaciones' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
+              backgroundColor: activeTab === 'asociaciones' ? 'var(--pj-paper)' : 'transparent',
+              color: activeTab === 'asociaciones' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
+              fontWeight: 600,
+            }}
+          >
+            <Users size={15} aria-hidden="true" />
+            <span>Asociaciones</span>
+          </button>
+        )}
+
+        {canValidateRevocations && (
+          <button
+            id="tab-bandeja"
+            type="button"
+            role="tab"
+            aria-controls="panel-bandeja"
+            aria-selected={activeTab === 'bandeja'}
+            onClick={() => setActiveTab('bandeja')}
+            className="pj-btn pj-btn-sm"
+            style={{
+              borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
+              borderBottom: activeTab === 'bandeja' ? '2px solid var(--pj-crimson)' : '2px solid transparent',
+              backgroundColor: activeTab === 'bandeja' ? 'var(--pj-paper)' : 'transparent',
+              color: activeTab === 'bandeja' ? 'var(--pj-crimson)' : 'var(--pj-slate)',
+              fontWeight: 600,
+            }}
+          >
+            <CheckSquare size={15} aria-hidden="true" />
+            <span>Bandeja Cuatro Ojos</span>
           </button>
         )}
       </div>
@@ -442,6 +522,31 @@ export const JudicialAreaPage: React.FC = () => {
             </Button>
           </form>
         </div>
+      )}
+
+      {activeTab === 'asociaciones' && canConsultAsociaciones && (
+        <div id="panel-asociaciones" role="tabpanel" aria-labelledby="tab-asociaciones">
+          <AsociacionesPanel
+            canConsult={canConsultAsociaciones}
+            canRequestRevocation={canRequestRevocation}
+          />
+        </div>
+      )}
+
+      {activeTab === 'bandeja' && canValidateRevocations && (
+        <div id="panel-bandeja" role="tabpanel" aria-labelledby="tab-bandeja">
+          <SolicitudesValidacionPanel
+            canValidate={canValidateRevocations}
+            canConsultAsociaciones={canConsultAsociaciones}
+            currentUserId={user?.id}
+          />
+        </div>
+      )}
+
+      {visibleTabs.length === 0 && (
+        <Alert variant="warning">
+          Su cuenta autenticada no dispone de permisos operativos habilitados para este módulo judicial.
+        </Alert>
       )}
     </div>
   )

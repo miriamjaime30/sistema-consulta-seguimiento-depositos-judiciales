@@ -1,0 +1,710 @@
+import React, { useEffect, useId, useState } from 'react'
+import { Alert } from '../common/Alert'
+import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
+import { Button } from '../common/Button'
+import { Input } from '../common/Input'
+import { ApiError } from '../../types/api.types'
+import { judicialService } from '../../services/judicial.service'
+import {
+  extractSolicitudMotivo,
+  type AsociacionBeneficiario,
+  type SolicitudCambio,
+} from '../../types/expediente.types'
+import { ConfirmActionDialog, type ConfirmSummaryItem } from './ConfirmActionDialog'
+import './judicial-workflows.css'
+
+export interface SolicitudesValidacionPanelProps {
+  canValidate: boolean
+  canConsultAsociaciones: boolean
+  currentUserId?: string
+}
+
+type PendingDecisionType = 'aprobar' | 'observar' | 'rechazar'
+
+const formatDateTime = (value?: string | null): string => {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('es-PE', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  })
+}
+
+const parsePositiveInt = (raw: string): number | null => {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  return Number.isSafeInteger(num) && num > 0 ? num : null
+}
+
+/**
+ * Bandeja de validación cuatro ojos para PERSONAL_VALIDADOR (ASOCIACION_REVOCAR_VALIDAR).
+ * Permite listar solicitudes pendientes, consultar detalle, historial por ID y ejecutar
+ * aprobar, observar o rechazar con confirmación explícita.
+ */
+export const SolicitudesValidacionPanel: React.FC<SolicitudesValidacionPanelProps> = ({
+  canValidate,
+  canConsultAsociaciones,
+  currentUserId,
+}) => {
+  const inboxHeadingId = useId()
+  const lookupHeadingId = useId()
+  const tableCaptionId = useId()
+  const detailHeadingId = useId()
+  const reasonId = useId()
+  const reasonHintId = useId()
+  const reasonErrId = useId()
+
+  const [pendientes, setPendientes] = useState<SolicitudCambio[]>([])
+  const [loadingInbox, setLoadingInbox] = useState<boolean>(canValidate)
+  const [inboxError, setInboxError] = useState<string | null>(null)
+  const [onlyRevocations, setOnlyRevocations] = useState<boolean>(true)
+
+  // Consulta directa por ID (útil para historial APROBADA/OBSERVADA/RECHAZADA)
+  const [lookupIdInput, setLookupIdInput] = useState('')
+  const [lookupError, setLookupError] = useState<string | null>(null)
+  const [loadingLookup, setLoadingLookup] = useState(false)
+
+  // Detalle seleccionado y asociación vinculada
+  const [selected, setSelected] = useState<SolicitudCambio | null>(null)
+  const [loadingDetail, setLoadingDetail] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [linkedAsociacion, setLinkedAsociacion] = useState<AsociacionBeneficiario | null>(null)
+  const [linkedAsociacionNote, setLinkedAsociacionNote] = useState<string | null>(null)
+
+  // Decisión de validación (Aprobar / Observar / Rechazar)
+  const [decisionMotivo, setDecisionMotivo] = useState('')
+  const [reasonTouched, setReasonTouched] = useState(false)
+  const [confirmDecision, setConfirmDecision] = useState<PendingDecisionType | null>(null)
+  const [submittingDecision, setSubmittingDecision] = useState(false)
+  const [decisionError, setDecisionError] = useState<string | null>(null)
+  const [decisionSuccess, setDecisionSuccess] = useState<string | null>(null)
+
+  const refreshInbox = async () => {
+    setLoadingInbox(true)
+    setInboxError(null)
+    try {
+      const data = await judicialService.listarSolicitudesPendientes()
+      setPendientes(data)
+    } catch (err) {
+      setInboxError(
+        err instanceof ApiError
+          ? err.message
+          : 'No se pudo cargar la bandeja de solicitudes pendientes.'
+      )
+    } finally {
+      setLoadingInbox(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!canValidate) return
+    let active = true
+    const loadInitial = async () => {
+      try {
+        const data = await judicialService.listarSolicitudesPendientes()
+        if (active) {
+          setPendientes(data)
+          setInboxError(null)
+        }
+      } catch (err) {
+        if (active) {
+          setInboxError(
+            err instanceof ApiError
+              ? err.message
+              : 'No se pudo cargar la bandeja de solicitudes pendientes.'
+          )
+        }
+      } finally {
+        if (active) {
+          setLoadingInbox(false)
+        }
+      }
+    }
+    void loadInitial()
+    return () => {
+      active = false
+    }
+  }, [canValidate])
+
+  const loadSolicitudDetail = async (idSolicitud: number) => {
+    setLoadingDetail(true)
+    setDetailError(null)
+    setDecisionError(null)
+    setDecisionSuccess(null)
+    setDecisionMotivo('')
+    setReasonTouched(false)
+    setLinkedAsociacion(null)
+    setLinkedAsociacionNote(null)
+
+    try {
+      const fresh = await judicialService.getSolicitudCambio(idSolicitud)
+      setSelected(fresh)
+      if (fresh.idRelacion != null && canConsultAsociaciones) {
+        try {
+          const asoc = await judicialService.getAsociacion(fresh.idRelacion)
+          setLinkedAsociacion(asoc)
+        } catch (asocErr) {
+          setLinkedAsociacionNote(
+            asocErr instanceof ApiError
+              ? `No se pudo cargar la asociación vinculada #${fresh.idRelacion}: ${asocErr.message}`
+              : `No se pudo cargar la asociación vinculada #${fresh.idRelacion}.`
+          )
+        }
+      }
+    } catch (err) {
+      setSelected(null)
+      setDetailError(
+        err instanceof ApiError
+          ? err.message
+          : `No se pudo obtener el detalle de la solicitud #${idSolicitud}.`
+      )
+    } finally {
+      setLoadingDetail(false)
+    }
+  }
+
+  const handleLookupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLookupError(null)
+    const parsedId = parsePositiveInt(lookupIdInput)
+    if (!parsedId) {
+      setLookupError('Ingrese un ID de solicitud entero positivo.')
+      return
+    }
+    setLoadingLookup(true)
+    try {
+      await loadSolicitudDetail(parsedId)
+    } finally {
+      setLoadingLookup(false)
+    }
+  }
+
+  const getDecisionReasonError = (value: string): string | null => {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      return 'Debe ingresar el motivo de la observación o rechazo.'
+    }
+    if (trimmed.length > 500) {
+      return 'El motivo no puede superar los 500 caracteres.'
+    }
+    return null
+  }
+
+  const requestConfirm = (type: PendingDecisionType) => {
+    setDecisionError(null)
+    setDecisionSuccess(null)
+    if (type !== 'aprobar') {
+      setReasonTouched(true)
+      if (getDecisionReasonError(decisionMotivo)) {
+        return
+      }
+    }
+    setConfirmDecision(type)
+  }
+
+  const handleExecuteDecision = async () => {
+    if (!selected || !confirmDecision) return
+    setSubmittingDecision(true)
+    setDecisionError(null)
+    setDecisionSuccess(null)
+
+    try {
+      let updated: SolicitudCambio
+      if (confirmDecision === 'aprobar') {
+        updated = await judicialService.aprobarSolicitudCambio(selected.idSolicitudCambio)
+      } else if (confirmDecision === 'observar') {
+        updated = await judicialService.observarSolicitudCambio(
+          selected.idSolicitudCambio,
+          decisionMotivo.trim()
+        )
+      } else {
+        updated = await judicialService.rechazarSolicitudCambio(
+          selected.idSolicitudCambio,
+          decisionMotivo.trim()
+        )
+      }
+
+      setConfirmDecision(null)
+      setSelected(updated)
+      setDecisionMotivo('')
+      setReasonTouched(false)
+
+      const verb =
+        updated.estadoSolicitud === 'APROBADA'
+          ? 'aprobada y aplicada atómicamente'
+          : updated.estadoSolicitud === 'OBSERVADA'
+            ? 'marcada como OBSERVADA sin revocar la asociación'
+            : 'rechazada definitivamente sin revocar la asociación'
+
+      setDecisionSuccess(`Solicitud #${updated.idSolicitudCambio} ${verb}.`)
+
+      // Recargar bandeja y estado actualizado de la asociación vinculada
+      await refreshInbox()
+      if (updated.idRelacion != null && canConsultAsociaciones) {
+        try {
+          const freshAsoc = await judicialService.getAsociacion(updated.idRelacion)
+          setLinkedAsociacion(freshAsoc)
+        } catch {
+          // Si falla el refresco secundario de asociación no ocultar éxito de la decisión
+        }
+      }
+    } catch (err) {
+      setConfirmDecision(null)
+      if (err instanceof ApiError) {
+        if (err.status === 422 || err.status === 409) {
+          setDecisionError(err.message)
+        } else if (err.status === 403) {
+          setDecisionError(`Acceso denegado (403): ${err.message}`)
+        } else {
+          setDecisionError(err.message)
+        }
+      } else {
+        setDecisionError('Error de conexión al procesar la validación cuatro ojos.')
+      }
+    } finally {
+      setSubmittingDecision(false)
+    }
+  }
+
+  if (!canValidate) {
+    return (
+      <Alert variant="danger">
+        No cuenta con la autoridad <strong>ASOCIACION_REVOCAR_VALIDAR</strong> requerida para operar
+        la bandeja de validación cuatro ojos.
+      </Alert>
+    )
+  }
+
+  const visibleRows = onlyRevocations
+    ? pendientes.filter((s) => s.tipoCambio === 'REVOCACION_ASOCIACION')
+    : pendientes
+
+  const reasonValidationError = reasonTouched ? getDecisionReasonError(decisionMotivo) : null
+  const isSelectedPending = selected?.estadoSolicitud === 'PENDIENTE'
+  const isSelfRequested =
+    Boolean(currentUserId && selected?.idUsuarioRegistra && selected.idUsuarioRegistra === currentUserId)
+
+  const confirmDialogConfig = (): {
+    title: string
+    description: string
+    consequence: string
+    confirmLabel: string
+    tone: 'primary' | 'danger' | 'warning'
+    summaryItems: ConfirmSummaryItem[]
+  } | null => {
+    if (!selected || !confirmDecision) return null
+    const baseItems: ConfirmSummaryItem[] = [
+      { label: 'ID Solicitud', value: `#${selected.idSolicitudCambio}` },
+      { label: 'ID Asociación', value: selected.idRelacion != null ? `#${selected.idRelacion}` : '—' },
+      { label: 'ID Expediente', value: selected.idExpediente != null ? `#${selected.idExpediente}` : '—' },
+      { label: 'Motivo original', value: extractSolicitudMotivo(selected.datosPropuestos) || '—' },
+    ]
+    if (confirmDecision === 'aprobar') {
+      return {
+        title: `Confirmar aprobación — Solicitud #${selected.idSolicitudCambio}`,
+        description:
+          '¿Confirma la aprobación en segunda instancia (cuatro ojos) de esta revocación de asociación?',
+        consequence:
+          'Acción atómica e irreversible: la solicitud pasará a APROBADA y la asociación vinculada cambiará a estado REVOCADO.',
+        confirmLabel: 'Confirmar aprobación',
+        tone: 'primary',
+        summaryItems: baseItems,
+      }
+    }
+    if (confirmDecision === 'observar') {
+      return {
+        title: `Confirmar observación — Solicitud #${selected.idSolicitudCambio}`,
+        description: '¿Confirma observar esta solicitud para corrección o sustento adicional?',
+        consequence:
+          'La solicitud pasará a estado OBSERVADA y la asociación permanecerá en su estado vigente sin revocarse.',
+        confirmLabel: 'Confirmar observación',
+        tone: 'warning',
+        summaryItems: [...baseItems, { label: 'Motivo de observación', value: decisionMotivo.trim() }],
+      }
+    }
+    return {
+      title: `Confirmar rechazo — Solicitud #${selected.idSolicitudCambio}`,
+      description: '¿Confirma el rechazo definitivo de esta solicitud de revocación?',
+      consequence:
+        'La solicitud pasará a estado RECHAZADA y la asociación continuará vigente sin revocarse.',
+      confirmLabel: 'Confirmar rechazo',
+      tone: 'danger',
+      summaryItems: [...baseItems, { label: 'Motivo de rechazo', value: decisionMotivo.trim() }],
+    }
+  }
+
+  const dialogCfg = confirmDialogConfig()
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <section className="pj-card" aria-labelledby={inboxHeadingId}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <div>
+            <h2
+              id={inboxHeadingId}
+              style={{ margin: '0 0 0.25rem 0', fontSize: '1.1rem', color: 'var(--pj-crimson)' }}
+            >
+              Bandeja de Validación Cuatro Ojos
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--pj-slate)' }}>
+              Solicitudes pendientes en espera de segundo control por un validador distinto al solicitante.
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" loading={loadingInbox} onClick={() => void refreshInbox()}>
+            Actualizar bandeja
+          </Button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              id={`${inboxHeadingId}-filter`}
+              type="checkbox"
+              checked={onlyRevocations}
+              onChange={(e) => setOnlyRevocations(e.target.checked)}
+              style={{ width: '1rem', height: '1rem', accentColor: 'var(--pj-crimson, #8b1d24)' }}
+            />
+            <label htmlFor={`${inboxHeadingId}-filter`} style={{ fontSize: '0.875rem', fontWeight: 500 }}>
+              Mostrar solo revocaciones de asociación (`REVOCACION_ASOCIACION`)
+            </label>
+          </div>
+          <span style={{ fontSize: '0.82rem', color: 'var(--pj-slate)' }}>
+            Mostrando {visibleRows.length} de {pendientes.length} pendientes visibles
+          </span>
+        </div>
+
+        {loadingInbox && <p role="status">Cargando solicitudes pendientes…</p>}
+        {inboxError && <Alert variant="danger">{inboxError}</Alert>}
+
+        {!loadingInbox && !inboxError && visibleRows.length === 0 && (
+          <Alert variant="info">
+            No hay solicitudes pendientes que coincidan con el filtro seleccionado.
+          </Alert>
+        )}
+
+        {!loadingInbox && visibleRows.length > 0 && (
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby={tableCaptionId}
+            className="pj-responsive-table-wrap"
+          >
+            <table className="pj-responsive-table">
+              <caption id={tableCaptionId}>Solicitudes pendientes de validación ({visibleRows.length})</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID Solicitud</th>
+                  <th scope="col">Tipo / Vínculo</th>
+                  <th scope="col">Motivo Propuesto</th>
+                  <th scope="col">Solicitante (UUID)</th>
+                  <th scope="col">Registro</th>
+                  <th scope="col">Estado</th>
+                  <th scope="col">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((sol) => {
+                  const ownRequest = Boolean(currentUserId && sol.idUsuarioRegistra === currentUserId)
+                  return (
+                    <tr key={sol.idSolicitudCambio}>
+                      <th scope="row">#{sol.idSolicitudCambio}</th>
+                      <td data-label="Tipo / Vínculo">
+                        <div style={{ fontSize: '0.82rem' }}>
+                          <div style={{ fontWeight: 600 }}>{sol.tipoCambio}</div>
+                          <div>
+                            {sol.idRelacion != null ? `Asoc. #${sol.idRelacion}` : 'Sin asociación'} ·{' '}
+                            {sol.idExpediente != null ? `Exp. #${sol.idExpediente}` : '—'}
+                          </div>
+                        </div>
+                      </td>
+                      <td data-label="Motivo Propuesto">
+                        {extractSolicitudMotivo(sol.datosPropuestos) || '—'}
+                      </td>
+                      <td data-label="Solicitante (UUID)">
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                          <span className="pj-mono-id">{sol.idUsuarioRegistra}</span>
+                          {ownRequest && (
+                            <Badge variant="warning">Propia (no autoaprobable)</Badge>
+                          )}
+                        </div>
+                      </td>
+                      <td data-label="Registro">{formatDateTime(sol.fechaRegistro)}</td>
+                      <td data-label="Estado">
+                        <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
+                          {sol.estadoSolicitud}
+                        </Badge>
+                      </td>
+                      <td data-label="Acciones">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          aria-label={`Revisar solicitud #${sol.idSolicitudCambio}`}
+                          onClick={() => void loadSolicitudDetail(sol.idSolicitudCambio)}
+                        >
+                          Revisar detalle
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="pj-card" aria-labelledby={lookupHeadingId}>
+        <h3
+          id={lookupHeadingId}
+          style={{ margin: '0 0 0.65rem 0', fontSize: '0.98rem', color: 'var(--pj-slate-dark)' }}
+        >
+          Consultar Solicitud por ID (Detalle / Historial Resuelto)
+        </h3>
+        <search>
+          <form onSubmit={handleLookupSubmit} noValidate aria-labelledby={lookupHeadingId}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'flex-end' }}>
+              <div style={{ flex: '1 1 220px', maxWidth: '300px' }}>
+                <Input
+                  label="ID de Solicitud de Cambio"
+                  name="lookupSolicitudId"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Ej. 91"
+                  required
+                  value={lookupIdInput}
+                  onChange={(e) => {
+                    setLookupIdInput(e.target.value)
+                    if (lookupError) setLookupError(null)
+                  }}
+                />
+              </div>
+              <div style={{ marginBottom: '1.25rem' }}>
+                <Button type="submit" variant="outline" loading={loadingLookup}>
+                  Consultar detalle
+                </Button>
+              </div>
+            </div>
+          </form>
+        </search>
+        {lookupError && <Alert variant="warning">{lookupError}</Alert>}
+      </section>
+
+      {loadingDetail && (
+        <section className="pj-card">
+          <p role="status">Cargando detalle actualizado de la solicitud…</p>
+        </section>
+      )}
+
+      {detailError && <Alert variant="danger">{detailError}</Alert>}
+
+      {selected && !loadingDetail && (
+        <section className="pj-card" aria-labelledby={detailHeadingId}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <h3 id={detailHeadingId} style={{ margin: 0, fontSize: '1.05rem', color: 'var(--pj-crimson)' }}>
+              Detalle de Solicitud #{selected.idSolicitudCambio}
+            </h3>
+            <Badge variant={mapEstadoToBadgeVariant(selected.estadoSolicitud)}>
+              {selected.estadoSolicitud}
+            </Badge>
+          </div>
+
+          {decisionSuccess && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert variant="success" title="Decisión registrada">
+                {decisionSuccess}
+              </Alert>
+            </div>
+          )}
+
+          {decisionError && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert variant="danger" title="Operación rechazada por el servidor">
+                {decisionError}
+              </Alert>
+            </div>
+          )}
+
+          {isSelfRequested && isSelectedPending && (
+            <div style={{ marginBottom: '1rem' }}>
+              <Alert variant="warning" title="Restricción cuatro ojos">
+                El UUID del solicitante coincide con su sesión actual. El servidor rechazará la
+                autoaprobación o validación propia (HTTP 422).
+              </Alert>
+            </div>
+          )}
+
+          <dl className="pj-summary-dl" style={{ marginBottom: '1rem' }}>
+            <dt>Tipo de cambio</dt>
+            <dd>{selected.tipoCambio}</dd>
+            <dt>ID Relación</dt>
+            <dd>{selected.idRelacion != null ? `#${selected.idRelacion}` : '—'}</dd>
+            <dt>ID Expediente</dt>
+            <dd>{selected.idExpediente != null ? `#${selected.idExpediente}` : '—'}</dd>
+            <dt>Motivo propuesto</dt>
+            <dd>{extractSolicitudMotivo(selected.datosPropuestos) || '—'}</dd>
+            <dt>Solicitante (UUID)</dt>
+            <dd className="pj-mono-id">{selected.idUsuarioRegistra}</dd>
+            <dt>Fecha de registro</dt>
+            <dd>{formatDateTime(selected.fechaRegistro)}</dd>
+            {selected.idUsuarioValida && (
+              <>
+                <dt>Validador (UUID)</dt>
+                <dd className="pj-mono-id">{selected.idUsuarioValida}</dd>
+              </>
+            )}
+            {selected.fechaValidacion && (
+              <>
+                <dt>Fecha de validación</dt>
+                <dd>{formatDateTime(selected.fechaValidacion)}</dd>
+              </>
+            )}
+            {selected.motivoObservacion && (
+              <>
+                <dt>Motivo de observación / rechazo</dt>
+                <dd>{selected.motivoObservacion}</dd>
+              </>
+            )}
+          </dl>
+
+          {linkedAsociacion && (
+            <div
+              style={{
+                padding: '0.85rem 1rem',
+                border: '1px solid var(--pj-border)',
+                borderRadius: '6px',
+                background: 'var(--pj-ivory)',
+                marginBottom: '1rem',
+                fontSize: '0.86rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                <strong>Estado actual de la Asociación #{linkedAsociacion.idRelacion}</strong>
+                <Badge variant={mapEstadoToBadgeVariant(linkedAsociacion.estadoAsociacion)}>
+                  {linkedAsociacion.estadoAsociacion}
+                </Badge>
+              </div>
+              <div>
+                Beneficiario #{linkedAsociacion.idBeneficiario} · Expediente #{linkedAsociacion.idExpediente} ·{' '}
+                Relación: {linkedAsociacion.relacionExpediente} ·{' '}
+                {linkedAsociacion.autorizado ? 'Autorizado: Sí' : 'Autorizado: No'}
+              </div>
+            </div>
+          )}
+
+          {linkedAsociacionNote && (
+            <p style={{ fontSize: '0.82rem', color: 'var(--pj-slate)', marginBottom: '1rem' }}>
+              {linkedAsociacionNote}
+            </p>
+          )}
+
+          {isSelectedPending ? (
+            <div
+              style={{
+                paddingTop: '0.75rem',
+                borderTop: '1px solid var(--pj-border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '1rem',
+              }}
+            >
+              <div className="pj-field-stack">
+                <label htmlFor={reasonId} className="pj-field-label">
+                  Motivo de observación o rechazo (requerido para Observar / Rechazar)
+                </label>
+                <p id={reasonHintId} className="pj-field-hint">
+                  Máximo 500 caracteres. Obligatorio si decide observar o rechazar la solicitud.
+                </p>
+                <textarea
+                  id={reasonId}
+                  name="decisionMotivo"
+                  className={`pj-textarea ${reasonValidationError ? 'pj-control-invalid' : ''}`}
+                  maxLength={500}
+                  value={decisionMotivo}
+                  aria-invalid={reasonValidationError ? 'true' : 'false'}
+                  aria-describedby={reasonValidationError ? `${reasonHintId} ${reasonErrId}` : reasonHintId}
+                  onChange={(e) => setDecisionMotivo(e.target.value)}
+                  onBlur={() => setReasonTouched(true)}
+                />
+                {reasonValidationError && (
+                  <p id={reasonErrId} className="pj-field-error">
+                    {reasonValidationError}
+                  </p>
+                )}
+              </div>
+
+              <div className="pj-action-row">
+                <Button
+                  type="button"
+                  variant="primary"
+                  aria-label={`Aprobar solicitud #${selected.idSolicitudCambio}`}
+                  onClick={() => requestConfirm('aprobar')}
+                >
+                  Aprobar revocación
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="pj-btn-warning-outline"
+                  aria-label={`Observar solicitud #${selected.idSolicitudCambio}`}
+                  onClick={() => requestConfirm('observar')}
+                >
+                  Observar solicitud
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="pj-btn-danger-solid"
+                  aria-label={`Rechazar solicitud #${selected.idSolicitudCambio}`}
+                  onClick={() => requestConfirm('rechazar')}
+                >
+                  Rechazar solicitud
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Alert variant="info">
+              Esta solicitud se encuentra en estado <strong>{selected.estadoSolicitud}</strong> y no admite
+              nuevas decisiones de aprobación, observación o rechazo.
+            </Alert>
+          )}
+        </section>
+      )}
+
+      {dialogCfg && (
+        <ConfirmActionDialog
+          open={confirmDecision !== null && selected !== null}
+          title={dialogCfg.title}
+          description={dialogCfg.description}
+          consequenceNotice={dialogCfg.consequence}
+          summaryItems={dialogCfg.summaryItems}
+          confirmLabel={dialogCfg.confirmLabel}
+          tone={dialogCfg.tone}
+          loading={submittingDecision}
+          onConfirm={() => void handleExecuteDecision()}
+          onCancel={() => setConfirmDecision(null)}
+        />
+      )}
+    </div>
+  )
+}

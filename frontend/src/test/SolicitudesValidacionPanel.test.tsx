@@ -1,0 +1,329 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { SolicitudesValidacionPanel } from '../components/judicial/SolicitudesValidacionPanel'
+import { AUTH_TOKEN_STORAGE_KEY } from '../services/auth.service'
+import type { AsociacionBeneficiario, SolicitudCambio } from '../types/expediente.types'
+
+function makeJwt(payload: Record<string, unknown>): string {
+  const b64 = (obj: Record<string, unknown>) =>
+    btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}.sig`
+}
+
+const SOLICITANTE_UUID = '11111111-1111-4111-8111-111111111111'
+const VALIDADOR_UUID = '22222222-2222-4222-8222-222222222222'
+
+const pendingRevocacion: SolicitudCambio = {
+  idSolicitudCambio: 91,
+  idDeposito: null,
+  idExpediente: 20,
+  idRelacion: 5,
+  idUsuarioRegistra: SOLICITANTE_UUID,
+  idUsuarioValida: null,
+  tipoCambio: 'REVOCACION_ASOCIACION',
+  datosPropuestos: '{"accion":"REVOCACION_ASOCIACION","estadoAsociacion":"REVOCADO","autorizado":false,"motivo":"Mandato judicial N° 08"}',
+  estadoSolicitud: 'PENDIENTE',
+  fechaRegistro: '2026-11-25T10:30:00Z',
+  fechaValidacion: null,
+  motivoObservacion: null,
+}
+
+const pendingDeposito: SolicitudCambio = {
+  idSolicitudCambio: 92,
+  idDeposito: 101,
+  idExpediente: 20,
+  idRelacion: null,
+  idUsuarioRegistra: SOLICITANTE_UUID,
+  idUsuarioValida: null,
+  tipoCambio: 'MODIFICACION_DEPOSITO',
+  datosPropuestos: '{"motivo":"Actualización de monto"}',
+  estadoSolicitud: 'PENDIENTE',
+  fechaRegistro: '2026-11-25T11:00:00Z',
+  fechaValidacion: null,
+  motivoObservacion: null,
+}
+
+const linkedAsocActivo: AsociacionBeneficiario = {
+  idRelacion: 5,
+  idBeneficiario: 12,
+  idExpediente: 20,
+  relacionExpediente: 'BENEFICIARIO_DIRECTO',
+  fechaInicio: '2026-10-01T10:00:00Z',
+  fechaFin: null,
+  estadoAsociacion: 'ACTIVO',
+  autorizado: true,
+  motivoDesvinculacion: null,
+  creadoEn: '2026-10-01T10:00:00Z',
+  idUsuarioRegistra: SOLICITANTE_UUID,
+  idUsuarioRevoca: null,
+  idSolicitudRevocacion: null,
+}
+
+describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    sessionStorage.clear()
+    sessionStorage.setItem(
+      AUTH_TOKEN_STORAGE_KEY,
+      makeJwt({
+        sub: VALIDADOR_UUID,
+        username: 'validador.pj',
+        roles: ['PERSONAL_VALIDADOR'],
+        authorities: ['ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_VALIDAR'],
+        exp: Math.floor(Date.now() / 1000) + 900,
+      })
+    )
+  })
+
+  it('lista pendientes, filtra revocaciones, carga detalle y aprueba tras confirmación actualizando asociación a REVOCADO', async () => {
+    let approved = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(
+          JSON.stringify(approved ? [] : [pendingRevocacion, pendingDeposito]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/solicitudes-cambio/91') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify(pendingRevocacion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/asociaciones/5')) {
+        return new Response(
+          JSON.stringify(
+            approved
+              ? { ...linkedAsocActivo, estadoAsociacion: 'REVOCADO', autorizado: false, idSolicitudRevocacion: 91 }
+              : linkedAsocActivo
+          ),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/solicitudes-cambio/91/aprobar') && init?.method === 'POST') {
+        approved = true
+        return new Response(
+          JSON.stringify({
+            ...pendingRevocacion,
+            estadoSolicitud: 'APROBADA',
+            idUsuarioValida: VALIDADOR_UUID,
+            fechaValidacion: '2026-11-25T12:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={true}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    expect(screen.getByText(/Cargando solicitudes pendientes/i)).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(screen.getByText('#91')).toBeInTheDocument()
+    })
+
+    // Con el filtro activo por defecto, solo muestra REVOCACION_ASOCIACION (#91) y oculta #92
+    expect(screen.queryByText('#92')).not.toBeInTheDocument()
+
+    // Abrir detalle
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #91/i })).toBeInTheDocument()
+      expect(screen.getByText(/Estado actual de la Asociación #5/i)).toBeInTheDocument()
+    })
+
+    // Aprobar exige diálogo de confirmación
+    fireEvent.click(screen.getByRole('button', { name: /Aprobar solicitud #91/i }))
+    expect(screen.getByRole('heading', { name: /Confirmar aprobación — Solicitud #91/i })).toBeInTheDocument()
+    expect(approved).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Solicitud #91 aprobada y aplicada atómicamente/i)).toBeInTheDocument()
+      expect(screen.getByText('REVOCADO')).toBeInTheDocument()
+    })
+    expect(approved).toBe(true)
+  })
+
+  it('valida motivo obligatorio en Observar/Rechazar y procesa rechazo tras confirmación', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify([pendingRevocacion]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify(pendingRevocacion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91/rechazar') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ...pendingRevocacion,
+            estadoSolicitud: 'RECHAZADA',
+            idUsuarioValida: VALIDADOR_UUID,
+            motivoObservacion: 'Resolución incorrecta',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('#91')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Detalle de Solicitud #91/i })).toBeInTheDocument())
+
+    // Intentar rechazar sin motivo bloquea envío
+    fireEvent.click(screen.getByRole('button', { name: /Rechazar solicitud #91/i }))
+    expect(screen.getByText(/Debe ingresar el motivo de la observación o rechazo/i)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Confirmar rechazo/i })).not.toBeInTheDocument()
+
+    // Llenar motivo y confirmar rechazo
+    fireEvent.change(screen.getByLabelText(/Motivo de observación o rechazo/i), {
+      target: { value: 'Resolución incorrecta' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Rechazar solicitud #91/i }))
+    expect(screen.getByRole('heading', { name: /Confirmar rechazo — Solicitud #91/i })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar rechazo/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/rechazada definitivamente sin revocar la asociación/i)).toBeInTheDocument()
+    })
+
+    // Una vez RECHAZADA desaparecen botones de aprobar/observar/rechazar
+    expect(screen.queryByRole('button', { name: /Aprobar solicitud #91/i })).not.toBeInTheDocument()
+  })
+
+  it('muestra error HTTP 422 cuatro ojos ante intento de autoaprobación y mantiene PENDIENTE', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify([pendingRevocacion]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify(pendingRevocacion), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/91/aprobar') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Unprocessable Entity',
+            status: 422,
+            detail: 'El solicitante no puede validar su propia solicitud (cuatro ojos).',
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={SOLICITANTE_UUID}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText(/Propia \(no autoaprobable\)/i)).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Revisar solicitud #91/i }))
+    await waitFor(() => expect(screen.getByText(/Restricción cuatro ojos/i)).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Aprobar solicitud #91/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/El solicitante no puede validar su propia solicitud \(cuatro ojos\)/i)
+      ).toBeInTheDocument()
+    })
+    // Sigue disponible el estado PENDIENTE y no falsifica éxito
+    expect(screen.queryByText(/aprobada y aplicada/i)).not.toBeInTheDocument()
+  })
+
+  it('consulta solicitud ya resuelta (APROBADA) por ID e impide nuevas acciones', async () => {
+    const resolvedSolicitud: SolicitudCambio = {
+      ...pendingRevocacion,
+      idSolicitudCambio: 77,
+      estadoSolicitud: 'APROBADA',
+      idUsuarioValida: VALIDADOR_UUID,
+      fechaValidacion: '2026-11-20T09:00:00Z',
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/solicitudes-cambio/pendientes')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/solicitudes-cambio/77')) {
+        return new Response(JSON.stringify(resolvedSolicitud), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <SolicitudesValidacionPanel
+        canValidate={true}
+        canConsultAsociaciones={false}
+        currentUserId={VALIDADOR_UUID}
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/No hay solicitudes pendientes/i)).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText(/ID de Solicitud de Cambio/i), {
+      target: { value: '77' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar detalle/i }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Detalle de Solicitud #77/i })).toBeInTheDocument()
+    })
+
+    expect(screen.getByText(/no admite nuevas decisiones/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Aprobar solicitud/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Observar solicitud/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Rechazar solicitud/i })).not.toBeInTheDocument()
+  })
+})
