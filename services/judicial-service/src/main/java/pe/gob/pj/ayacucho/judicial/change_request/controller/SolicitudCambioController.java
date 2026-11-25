@@ -2,6 +2,10 @@ package pe.gob.pj.ayacucho.judicial.change_request.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudActuacionResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
@@ -11,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
@@ -25,6 +30,7 @@ import java.util.stream.Collectors;
  */
 @RestController
 @RequestMapping("/api/v1/solicitudes-cambio")
+@Validated
 public class SolicitudCambioController {
 
     private final SolicitudCambioService solicitudService;
@@ -47,12 +53,24 @@ public class SolicitudCambioController {
     }
 
     /**
-     * GET — Listar solicitudes pendientes filtradas según los permisos de validación del usuario.
+     * GET — Listar solicitudes pendientes paginadas y filtradas según los permisos de validación del usuario.
+     *
+     * <p>Parámetros de paginación:
+     * <ul>
+     *   <li>{@code page} — índice 0-based de página (default: 0, mínimo: 0).</li>
+     *   <li>{@code size} — tamaño de página (default: 20, rango: 1-100).</li>
+     *   <li>{@code tipoCambio} — filtro opcional por tipo; si no se tiene permiso sobre él se rechaza con 403.</li>
+     * </ul>
      */
     @GetMapping("/pendientes")
     @PreAuthorize("hasAnyAuthority('DEPOSITO_VALIDAR', 'ASOCIACION_REVOCAR_VALIDAR')")
-    public ResponseEntity<List<SolicitudCambioResponse>> listarPendientes(Authentication auth) {
-        return ResponseEntity.ok(solicitudService.listarPendientes(extractAuthorities(auth)));
+    public ResponseEntity<PageResponse<SolicitudCambioResponse>> listarPendientes(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            @RequestParam(required = false) TipoCambio tipoCambio,
+            Authentication auth) {
+        return ResponseEntity.ok(solicitudService.listarPendientes(
+            extractAuthorities(auth), page, size, tipoCambio));
     }
 
     /**
