@@ -320,4 +320,42 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
     expect(screen.getByRole('alert')).toHaveTextContent(/EXPEDIENTE_CONSULTAR/i)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
+
+  it('judicialService consume endpoints reales de asociación y flujo cuatro ojos vía Gateway', async () => {
+    const token = makeUnpaddedJwt({
+      sub: '11111111-1111-4111-8111-111111111111',
+      username: 'jperez',
+      roles: ['PERSONAL_JUDICIAL'],
+      authorities: ['ASOCIACION_CONSULTAR', 'ASOCIACION_REVOCAR_SOLICITAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+    sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token)
+
+    const { judicialService } = await import('../services/judicial.service')
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          idSolicitudCambio: 91,
+          idDeposito: null,
+          idExpediente: 20,
+          idRelacion: 5,
+          idUsuarioRegistra: '11111111-1111-4111-8111-111111111111',
+          idUsuarioValida: null,
+          tipoCambio: 'REVOCACION_ASOCIACION',
+          datosPropuestos: '{"motivo":"Resolución 04"}',
+          estadoSolicitud: 'PENDIENTE',
+          fechaRegistro: '2026-11-25T10:30:00Z',
+          fechaValidacion: null,
+          motivoObservacion: null,
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    globalThis.fetch = fetchMock as typeof fetch
+
+    const res = await judicialService.solicitarRevocacionAsociacion(5, { motivo: 'Resolución 04' })
+    expect(res.estadoSolicitud).toBe('PENDIENTE')
+    expect(res.tipoCambio).toBe('REVOCACION_ASOCIACION')
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/asociaciones/5/solicitudes-revocacion')
+  })
 })

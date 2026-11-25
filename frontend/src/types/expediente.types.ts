@@ -86,3 +86,61 @@ export interface CrearExpedienteRequest {
   juez?: string
   secretario?: string
 }
+
+/**
+ * Estado de asociación beneficiario-expediente en judicial-service (EstadoAsociacion.java).
+ */
+export type EstadoAsociacion = 'ACTIVO' | 'INACTIVO' | 'REVOCADO'
+
+/**
+ * Respuesta de asociación beneficiario-expediente (AsociacionResponse.java).
+ */
+export interface AsociacionBeneficiario {
+  idRelacion: number
+  idBeneficiario: number
+  idExpediente: number
+  relacionExpediente: string
+  fechaInicio: string
+  fechaFin?: string | null
+  estadoAsociacion: EstadoAsociacion
+  autorizado: boolean
+  motivoDesvinculacion?: string | null
+  creadoEn: string
+  idUsuarioRegistra?: string | null
+  idUsuarioRevoca?: string | null
+  idSolicitudRevocacion?: number | null
+}
+
+/**
+ * Solicitud para revocar una asociación mediante flujo cuatro ojos (SolicitarRevocacionAsociacionRequest.java).
+ */
+export interface SolicitarRevocacionAsociacionRequest {
+  motivo: string
+  documentoHashSha256?: string | null
+}
+
+/**
+ * Estado y respuesta de una solicitud de cambio cuatro ojos (SolicitudCambioResponse.java).
+ */
+export type EstadoSolicitudCambio = 'PENDIENTE' | 'APROBADA' | 'OBSERVADA' | 'RECHAZADA'
+
+export type TipoCambioSolicitud =
+  | 'ALTA_DEPOSITO'
+  | 'MODIFICACION_DEPOSITO'
+  | 'ANULACION_DEPOSITO'
+  | 'REVOCACION_ASOCIACION'
+
+export interface SolicitudCambio {
+  idSolicitudCambio: number
+  idDeposito?: number | null
+  idExpediente?: number | null
+  idRelacion?: number | null
+  idUsuarioRegistra: string
+  idUsuarioValida?: string | null
+  tipoCambio: TipoCambioSolicitud
+  datosPropuestos: string
+  estadoSolicitud: EstadoSolicitudCambio
+  fechaRegistro: string
+  fechaValidacion?: string | null
+  motivoObservacion?: string | null
+}

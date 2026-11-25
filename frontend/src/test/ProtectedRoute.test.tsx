@@ -161,7 +161,8 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
     )
 
     expect(screen.getByRole('alert')).toHaveTextContent(/Permiso Insuficiente \(HTTP 403 Forbidden\)/i)
-    expect(screen.getByText(/EXPEDIENTE_CONSULTAR o DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR/i)).toBeInTheDocument()
+    expect(screen.getByText(/EXPEDIENTE_CONSULTAR/i)).toBeInTheDocument()
+    expect(screen.getByText(/ASOCIACION_REVOCAR_SOLICITAR/i)).toBeInTheDocument()
     expect(screen.queryByText(/Gestión Jurisdiccional y Depósitos/i)).not.toBeInTheDocument()
   })
 

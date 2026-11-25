@@ -24,7 +24,14 @@ export const AppRoutes: React.FC = () => {
         element={
           <ProtectedRoute
             requiredRole={['PERSONAL_JUDICIAL', 'PERSONAL_VALIDADOR']}
-            requiredAuthority={['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR']}
+            requiredAuthority={[
+              'EXPEDIENTE_CONSULTAR',
+              'DEPOSITO_REGISTRAR',
+              'DEPOSITO_VALIDAR',
+              'ASOCIACION_CONSULTAR',
+              'ASOCIACION_REVOCAR_SOLICITAR',
+              'ASOCIACION_REVOCAR_VALIDAR',
+            ]}
           >
             <JudicialAreaPage />
           </ProtectedRoute>

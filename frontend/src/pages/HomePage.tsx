@@ -11,7 +11,14 @@ export const HomePage: React.FC = () => {
   const isJudicialStaff =
     isAuthenticated &&
     (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')) &&
-    hasAnyAuthority(['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
+    hasAnyAuthority([
+      'EXPEDIENTE_CONSULTAR',
+      'DEPOSITO_REGISTRAR',
+      'DEPOSITO_VALIDAR',
+      'ASOCIACION_CONSULTAR',
+      'ASOCIACION_REVOCAR_SOLICITAR',
+      'ASOCIACION_REVOCAR_VALIDAR',
+    ])
   const isAdmin = isAuthenticated && hasRole('ADMINISTRADOR')
 
   return (

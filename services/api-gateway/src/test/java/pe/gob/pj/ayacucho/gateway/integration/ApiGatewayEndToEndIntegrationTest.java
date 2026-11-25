@@ -155,12 +155,14 @@ public class ApiGatewayEndToEndIntegrationTest {
                         if (JUDICIAL_USERNAME.equals(username) && JUDICIAL_PASSWORD.equals(password)) {
                             String jwt = buildJwt(JUDICIAL_USER_ID, JUDICIAL_USERNAME,
                                     List.of("PERSONAL_JUDICIAL"),
-                                    List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR"));
+                                    List.of("DEPOSITO_REGISTRAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR",
+                                            "ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_SOLICITAR"));
                             return loginSuccessResponse(jwt, JUDICIAL_REFRESH_TOKEN);
                         } else if (VALIDADOR_USERNAME.equals(username) && VALIDADOR_PASSWORD.equals(password)) {
                             String jwt = buildJwt(VALIDADOR_USER_ID, VALIDADOR_USERNAME,
                                     List.of("PERSONAL_VALIDADOR"),
-                                    List.of("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR"));
+                                    List.of("DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR",
+                                            "ASOCIACION_CONSULTAR", "ASOCIACION_REVOCAR_VALIDAR"));
                             return loginSuccessResponse(jwt, VALIDADOR_REFRESH_TOKEN);
                         } else if (ADMIN_USERNAME.equals(username) && ADMIN_PASSWORD.equals(password)) {
                             // ADMINISTRADOR: sin EXPEDIENTE_CONSULTAR ni REPORTE_CONSULTAR
@@ -248,6 +250,9 @@ public class ApiGatewayEndToEndIntegrationTest {
                 boolean canConsultExpediente = perms != null && perms.contains("EXPEDIENTE_CONSULTAR");
                 boolean canRegisterDeposito = perms != null && perms.contains("DEPOSITO_REGISTRAR");
                 boolean canValidateDeposito = perms != null && perms.contains("DEPOSITO_VALIDAR");
+                boolean canConsultAsociacion = perms != null && perms.contains("ASOCIACION_CONSULTAR");
+                boolean canSolicitRevocarAsociacion = perms != null && perms.contains("ASOCIACION_REVOCAR_SOLICITAR");
+                boolean canValidateRevocarAsociacion = perms != null && perms.contains("ASOCIACION_REVOCAR_VALIDAR");
 
                 // GET /api/v1/expedientes/numero/{numero} o /api/v1/expedientes/{id} -> EXPEDIENTE_CONSULTAR
                 if (path.startsWith("/api/v1/expedientes/") && "GET".equalsIgnoreCase(request.getMethod())) {
@@ -279,13 +284,68 @@ public class ApiGatewayEndToEndIntegrationTest {
                             .setBody("{\"id\":120501,\"numero\":\"00123-2024-0-0501-JR-CI-01\",\"estado\":\"EN_TRAMITE\",\"registradoPor\":\"" + claims.getSubject() + "\"}");
                 }
 
-                // GET /api/v1/solicitudes-cambio/pendientes y POST /api/v1/solicitudes-cambio/{id}/aprobar -> DEPOSITO_VALIDAR
-                if (path.equals("/api/v1/solicitudes-cambio/pendientes")
-                        || (path.matches("^/api/v1/solicitudes-cambio/\\d+/aprobar$") && "POST".equalsIgnoreCase(request.getMethod()))) {
-                    if (!canValidateDeposito) {
+                // POST /api/v1/asociaciones/{idRelacion}/solicitudes-revocacion -> ASOCIACION_REVOCAR_SOLICITAR (cuatro ojos)
+                if (path.matches("^/api/v1/asociaciones/\\d+/solicitudes-revocacion$") && "POST".equalsIgnoreCase(request.getMethod())) {
+                    if (!canSolicitRevocarAsociacion) {
                         return new MockResponse().setResponseCode(403)
                                 .setHeader("Content-Type", "application/problem+json")
-                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso DEPOSITO_VALIDAR requerido\"}");
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso ASOCIACION_REVOCAR_SOLICITAR requerido\"}");
+                    }
+                    String idRel = path.replaceAll("^/api/v1/asociaciones/(\\d+)/solicitudes-revocacion$", "$1");
+                    return new MockResponse().setResponseCode(201)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("{\"idSolicitudCambio\":501,\"idRelacion\":" + idRel + ",\"tipoCambio\":\"REVOCACION_ASOCIACION\",\"estadoSolicitud\":\"PENDIENTE\",\"idUsuarioRegistra\":\"" + claims.getSubject() + "\"}");
+                }
+
+                // Endpoint legado retirado POST /api/v1/asociaciones/{idRelacion}/revocar -> 403 sin ASOCIACION_REVOCAR_SOLICITAR, 410 Gone con permiso
+                if (path.matches("^/api/v1/asociaciones/\\d+/revocar$") && "POST".equalsIgnoreCase(request.getMethod())) {
+                    if (!canSolicitRevocarAsociacion) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso ASOCIACION_REVOCAR_SOLICITAR requerido\"}");
+                    }
+                    return new MockResponse().setResponseCode(410)
+                            .setHeader("Content-Type", "application/problem+json")
+                            .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/endpoint-deprecated\",\"title\":\"Endpoint retirado\",\"status\":410,\"detail\":\"Revocación directa deshabilitada\"}");
+                }
+
+                // GET /api/v1/asociaciones/{idRelacion} -> ASOCIACION_CONSULTAR
+                if (path.matches("^/api/v1/asociaciones/\\d+$") && "GET".equalsIgnoreCase(request.getMethod())) {
+                    if (!canConsultAsociacion) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso ASOCIACION_CONSULTAR requerido\"}");
+                    }
+                    String idRel = path.replaceAll("^/api/v1/asociaciones/(\\d+)$", "$1");
+                    return new MockResponse().setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("{\"idRelacion\":" + idRel + ",\"estadoAsociacion\":\"REVOCADO\",\"autorizado\":false}");
+                }
+
+                // GET /api/v1/solicitudes-cambio/pendientes y POST /api/v1/solicitudes-cambio/{id}/aprobar
+                // Nota: solicitud 501 simula REVOCACION_ASOCIACION (ASOCIACION_REVOCAR_VALIDAR + cuatro ojos); otras IDs simulan DEPOSITO_VALIDAR
+                if (path.equals("/api/v1/solicitudes-cambio/pendientes")
+                        || (path.matches("^/api/v1/solicitudes-cambio/\\d+/aprobar$") && "POST".equalsIgnoreCase(request.getMethod()))) {
+                    boolean isRevocacionAsociacion = path.startsWith("/api/v1/solicitudes-cambio/501/");
+                    if (isRevocacionAsociacion) {
+                        if (!canValidateRevocarAsociacion) {
+                            return new MockResponse().setResponseCode(403)
+                                    .setHeader("Content-Type", "application/problem+json")
+                                    .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso ASOCIACION_REVOCAR_VALIDAR requerido\"}");
+                        }
+                        if (JUDICIAL_USER_ID.toString().equals(claims.getSubject())) {
+                            return new MockResponse().setResponseCode(422)
+                                    .setHeader("Content-Type", "application/problem+json")
+                                    .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/business-rule\",\"title\":\"Regla de negocio no cumplida\",\"status\":422,\"detail\":\"Cuatro ojos: solicitante y validador no pueden ser el mismo\"}");
+                        }
+                        return new MockResponse().setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("{\"idSolicitudCambio\":501,\"idRelacion\":15,\"tipoCambio\":\"REVOCACION_ASOCIACION\",\"estadoSolicitud\":\"APROBADA\",\"idUsuarioValida\":\"" + claims.getSubject() + "\"}");
+                    }
+                    if (!canValidateDeposito && !canValidateRevocarAsociacion) {
+                        return new MockResponse().setResponseCode(403)
+                                .setHeader("Content-Type", "application/problem+json")
+                                .setBody("{\"type\":\"https://pj.ayacucho.gob.pe/errors/forbidden\",\"title\":\"Acceso denegado\",\"status\":403,\"detail\":\"Permiso DEPOSITO_VALIDAR o ASOCIACION_REVOCAR_VALIDAR requerido\"}");
                     }
                     String body = path.equals("/api/v1/solicitudes-cambio/pendientes")
                             ? "[]"
@@ -892,7 +952,7 @@ public class ApiGatewayEndToEndIntegrationTest {
 
     @Test
     @Order(23)
-    @DisplayName("23. Login de PERSONAL_VALIDADOR vía API Gateway emite DEPOSITO_VALIDAR, EXPEDIENTE_CONSULTAR y REPORTE_CONSULTAR")
+    @DisplayName("23. Login de PERSONAL_VALIDADOR vía API Gateway emite authorities de validación y consulta")
     void test23_loginPersonalValidadorViaGateway() {
         String body = String.format("{\"username\":\"%s\",\"password\":\"%s\"}",
                 VALIDADOR_USERNAME, VALIDADOR_PASSWORD);
@@ -917,7 +977,11 @@ public class ApiGatewayEndToEndIntegrationTest {
                         @SuppressWarnings("unchecked")
                         List<String> perms = (List<String>) claims.getClaim("authorities");
                         assertThat(perms).containsExactlyInAnyOrder(
-                                "DEPOSITO_VALIDAR", "EXPEDIENTE_CONSULTAR", "REPORTE_CONSULTAR");
+                                "DEPOSITO_VALIDAR",
+                                "EXPEDIENTE_CONSULTAR",
+                                "REPORTE_CONSULTAR",
+                                "ASOCIACION_CONSULTAR",
+                                "ASOCIACION_REVOCAR_VALIDAR");
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
@@ -1063,6 +1127,91 @@ public class ApiGatewayEndToEndIntegrationTest {
                 .bodyValue("{\"refreshToken\":\"" + JUDICIAL_REFRESH_TOKEN + "\"}")
                 .exchange()
                 .expectStatus().isNoContent();
+    }
+
+    @Test
+    @Order(29)
+    @DisplayName("29. Revocación de asociaciones en cuatro ojos vía Gateway: separa solicitar/validar y bloquea a ADMINISTRADOR (TASK-RBAC-04)")
+    void test29_revocacionAsociacionesCuatroOjosYSegregacionGateway() throws Exception {
+        // 1. ADMINISTRADOR recibe 403 tanto en /revocar legado como en /solicitudes-revocacion y /aprobar
+        webTestClient.post()
+                .uri("/api/v1/asociaciones/15/revocar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenAdministrador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"motivo\":\"Intento admin\"}")
+                .exchange()
+                .expectStatus().isForbidden();
+
+        webTestClient.post()
+                .uri("/api/v1/asociaciones/15/solicitudes-revocacion")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenAdministrador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"motivo\":\"Intento admin\"}")
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // 2. PERSONAL_JUDICIAL solicita revocación cuatro ojos -> 201 Created; legado /revocar -> 410 Gone; intentar aprobar -> 403
+        webTestClient.post()
+                .uri("/api/v1/asociaciones/15/solicitudes-revocacion")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalJudicial)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"motivo\":\"Resolución 09-2026\"}")
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody()
+                .jsonPath("$.estadoSolicitud").isEqualTo("PENDIENTE")
+                .jsonPath("$.tipoCambio").isEqualTo("REVOCACION_ASOCIACION")
+                .jsonPath("$.idUsuarioRegistra").isEqualTo(JUDICIAL_USER_ID.toString());
+
+        webTestClient.post()
+                .uri("/api/v1/asociaciones/15/revocar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalJudicial)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"motivo\":\"Bypass\"}")
+                .exchange()
+                .expectStatus().isEqualTo(HttpStatus.GONE);
+
+        webTestClient.post()
+                .uri("/api/v1/solicitudes-cambio/501/aprobar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalJudicial)
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // 3. Token con solo DEPOSITO_VALIDAR (sin ASOCIACION_REVOCAR_VALIDAR) recibe 403 en solicitud 501
+        String soloDepositoVal = buildJwt(VALIDADOR_USER_ID, "solo.dep.val",
+                List.of("PERSONAL_VALIDADOR"), List.of("DEPOSITO_VALIDAR"));
+        webTestClient.post()
+                .uri("/api/v1/solicitudes-cambio/501/aprobar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + soloDepositoVal)
+                .exchange()
+                .expectStatus().isForbidden();
+
+        // 4. PERSONAL_VALIDADOR no puede solicitar revocación (403) pero aprueba la solicitud ajena (200) y consulta estado REVOCADO
+        webTestClient.post()
+                .uri("/api/v1/asociaciones/15/solicitudes-revocacion")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"motivo\":\"Sin permiso solicitud\"}")
+                .exchange()
+                .expectStatus().isForbidden();
+
+        webTestClient.post()
+                .uri("/api/v1/solicitudes-cambio/501/aprobar")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.estadoSolicitud").isEqualTo("APROBADA")
+                .jsonPath("$.idUsuarioValida").isEqualTo(VALIDADOR_USER_ID.toString());
+
+        webTestClient.get()
+                .uri("/api/v1/asociaciones/15")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenPersonalValidador)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.estadoAsociacion").isEqualTo("REVOCADO")
+                .jsonPath("$.autorizado").isEqualTo(false);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

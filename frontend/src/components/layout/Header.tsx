@@ -16,10 +16,17 @@ export const Header: React.FC = () => {
     navigate('/login')
   }
 
-  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend (TASK-RBAC-02)
+  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend (TASK-RBAC-02 / TASK-RBAC-04)
   const isJudicial =
     (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')) &&
-    hasAnyAuthority(['EXPEDIENTE_CONSULTAR', 'DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR'])
+    hasAnyAuthority([
+      'EXPEDIENTE_CONSULTAR',
+      'DEPOSITO_REGISTRAR',
+      'DEPOSITO_VALIDAR',
+      'ASOCIACION_CONSULTAR',
+      'ASOCIACION_REVOCAR_SOLICITAR',
+      'ASOCIACION_REVOCAR_VALIDAR',
+    ])
   const isAdmin = hasRole('ADMINISTRADOR')
   const canViewSeguimientoNav = !isAuthenticated || hasAuthority('REPORTE_CONSULTAR')
 
