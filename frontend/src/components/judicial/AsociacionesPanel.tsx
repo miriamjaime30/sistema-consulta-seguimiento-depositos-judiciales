@@ -299,9 +299,16 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       }
     } catch (err) {
       setSubConfirmOpen(false)
+      if (err instanceof ApiError && err.status === 409 && subTarget?.idRelacion != null) {
+        try {
+          await loadTraceability(subTarget.idRelacion)
+        } catch {
+          // Si falla la consulta secundaria de trazabilidad, se mantiene el mensaje principal de conflicto
+        }
+      }
       setSubError(
         err instanceof ApiError
-          ? err.message
+          ? (err.problemDetails?.detail || err.message)
           : 'No se pudo subsanar la solicitud de revocación en el servicio judicial.'
       )
     } finally {

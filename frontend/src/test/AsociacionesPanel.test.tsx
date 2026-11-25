@@ -691,4 +691,195 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     expect(screen.getAllByText(/Se adjunta resolución firmada/i).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByRole('button', { name: /Subsanar solicitud #110/i })).not.toBeInTheDocument()
   })
+
+  it('TASK-RBAC-07-FIX-02 (H4): maneja error HTTP 403 en subsanar mostrando falta de autorización sin fallo interno ni confirmación falsa', async () => {
+    const SOLICITANTE_ID = '11111111-1111-4111-8111-111111111111'
+    const solObservada: SolicitudCambio = {
+      idSolicitudCambio: 120,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: SOLICITANTE_ID,
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      idUsuarioObserva: '22222222-2222-4222-8222-222222222222',
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Cese de patrocinio"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-25T08:00:00Z',
+      fechaValidacion: '2026-11-25T09:00:00Z',
+      fechaObservacion: '2026-11-25T09:00:00Z',
+      motivoObservacion: 'Falta proveído',
+      rondaRevision: 1,
+      validadoresObservadores: ['22222222-2222-4222-8222-222222222222'],
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        return new Response(JSON.stringify([solObservada]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/asociaciones/5/solicitudes-revocacion/120/subsanar') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            status: 403,
+            title: 'Forbidden',
+            detail: 'Únicamente el usuario que registró originalmente la solicitud puede subsanarla',
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <AsociacionesPanel
+        canConsult={true}
+        canRequestRevocation={true}
+        currentUserId={SOLICITANTE_ID}
+      />
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Subsanar solicitud #120/i })).toBeInTheDocument()
+    })
+
+    // Iniciar subsanación y enviar
+    fireEvent.click(screen.getByRole('button', { name: /Subsanar solicitud #120/i }))
+    fireEvent.change(screen.getByLabelText(/Respuesta a la observación/i), {
+      target: { value: 'Intento de subsanación no autorizado' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
+
+    // Comprobar manejo 403
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Únicamente el usuario que registró originalmente la solicitud puede subsanarla/i)
+      ).toBeInTheDocument()
+    })
+
+    // No se presenta como fallo interno
+    expect(screen.queryByText(/error interno/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/fallo interno/i)).not.toBeInTheDocument()
+
+    // No muestra confirmación falsa de éxito
+    expect(screen.queryByText(/Subsanación enviada — Solicitud #120/i)).not.toBeInTheDocument()
+
+    // No altera el estado local de la solicitud (sigue OBSERVADA)
+    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Subsanar solicitud #120/i })).toBeInTheDocument()
+  })
+
+  it('TASK-RBAC-07-FIX-02 (H4): maneja error HTTP 409 en subsanar conservando detalle RFC 7807, recargando trazabilidad y sin reenvío automático ni confirmación falsa', async () => {
+    const SOLICITANTE_ID = '11111111-1111-4111-8111-111111111111'
+    let traceCallCount = 0
+    let subsanarPostCount = 0
+
+    const solObservada: SolicitudCambio = {
+      idSolicitudCambio: 130,
+      idDeposito: null,
+      idExpediente: 20,
+      idRelacion: 5,
+      idUsuarioRegistra: SOLICITANTE_ID,
+      idUsuarioValida: '22222222-2222-4222-8222-222222222222',
+      idUsuarioObserva: '22222222-2222-4222-8222-222222222222',
+      tipoCambio: 'REVOCACION_ASOCIACION',
+      datosPropuestos: '{"motivo":"Cese de patrocinio"}',
+      estadoSolicitud: 'OBSERVADA',
+      fechaRegistro: '2026-11-25T08:00:00Z',
+      fechaValidacion: '2026-11-25T09:00:00Z',
+      fechaObservacion: '2026-11-25T09:00:00Z',
+      motivoObservacion: 'Falta proveído',
+      rondaRevision: 1,
+      validadoresObservadores: ['22222222-2222-4222-8222-222222222222'],
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/asociaciones/expediente/20')) {
+        return new Response(JSON.stringify([sampleActivo]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/solicitudes-cambio/asociacion/5')) {
+        traceCallCount++
+        return new Response(JSON.stringify([solObservada]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/asociaciones/5/solicitudes-revocacion/130/subsanar') && init?.method === 'POST') {
+        subsanarPostCount++
+        return new Response(
+          JSON.stringify({
+            status: 409,
+            title: 'Conflict',
+            detail: 'Conflicto de concurrencia: la solicitud ya fue modificada por otro usuario.',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    }) as typeof fetch
+
+    render(
+      <AsociacionesPanel
+        canConsult={true}
+        canRequestRevocation={true}
+        currentUserId={SOLICITANTE_ID}
+      />
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: /ID de Expediente/i }), {
+      target: { value: '20' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
+    await waitFor(() => expect(screen.getByText('#5')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Ver trazabilidad cuatro ojos de asociación #5/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Subsanar solicitud #130/i })).toBeInTheDocument()
+    })
+    const traceCountBeforeSubsanar = traceCallCount
+
+    // Iniciar subsanación y confirmar
+    fireEvent.click(screen.getByRole('button', { name: /Subsanar solicitud #130/i }))
+    fireEvent.change(screen.getByLabelText(/Respuesta a la observación/i), {
+      target: { value: 'Subsanación que causará 409' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
+
+    // 1. Conserva y presenta detalle RFC 7807
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Conflicto de concurrencia: la solicitud ya fue modificada por otro usuario\./i)
+      ).toBeInTheDocument()
+    })
+
+    // 2. No duplica el envío automáticamente (exactamente 1 llamada POST)
+    expect(subsanarPostCount).toBe(1)
+
+    // 3. Recarga/actualiza trazabilidad tras 409
+    expect(traceCallCount).toBeGreaterThan(traceCountBeforeSubsanar)
+
+    // 4. No muestra confirmación falsa de subsanación
+    expect(screen.queryByText(/Subsanación enviada — Solicitud #130/i)).not.toBeInTheDocument()
+
+    // 5. La solicitud sigue en OBSERVADA y no se altera a subsanada
+    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+  })
 })
