@@ -258,7 +258,14 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Aprobar por validador diferente al registrador debe aprobar exitosamente (cuatro ojos)")
     void aprobar_validadorDiferente_apruebaExitosamente() {
-        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(solicitudPendiente));
+        SolicitudCambio anulacionPendiente = SolicitudCambio.builder()
+            .idSolicitudCambio(1L)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .datosPropuestos("{\"motivo\":\"Error de registro\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(anulacionPendiente));
         when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SolicitudCambioResponse resp = solicitudService.aprobar(1L, usuarioValidador, "127.0.0.1");
@@ -1725,5 +1732,375 @@ class SolicitudCambioServiceTest {
         verify(versionRepository, never()).save(any());
         verify(historialRepository, never()).save(any());
         verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+    }
+
+    // ── Aprobación transaccional de MODIFICACION_DEPOSITO (TASK-JUD-DEP-05) ──
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-05: Aprobar MODIFICACION_DEPOSITO conserva datos bancarios y DepositoJudicial intacto, aplica tri-estado, historial, 2 auditorías y 2 Outbox")
+    void aprobarModificacionDeposito_valida_materializaVersionAdminYConservaDepositoIntacto() throws Exception {
+        Expediente exp = asociacionActiva.getExpediente();
+        Beneficiario ben = asociacionActiva.getBeneficiario();
+        Instant creadoBase = Instant.parse("2026-11-26T07:00:00Z");
+        Instant actualizadoBase = Instant.parse("2026-11-26T07:30:00Z");
+        DepositoJudicial deposito = DepositoJudicial.builder()
+            .idDeposito(100L)
+            .expediente(exp)
+            .beneficiario(ben)
+            .numeroDeposito("DEP-2026-MOD-001")
+            .depositante("Banco Nación Consignante")
+            .moneda("PEN")
+            .monto(new BigDecimal("2500.00"))
+            .estadoDeposito(EstadoDeposito.OBSERVADO)
+            .fechaEmision(creadoBase)
+            .versionControl(3L)
+            .creadoEn(creadoBase)
+            .actualizadoEn(actualizadoBase)
+            .build();
+
+        UUID uuidPrevio = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        String hashPrevio = "a".repeat(64);
+        DepositoVersion versionV1 = DepositoVersion.builder()
+            .idVersion(50L)
+            .deposito(deposito)
+            .numeroDeposito("DEP-2026-MOD-001")
+            .depositante("Banco Nación Consignante")
+            .moneda("PEN")
+            .monto(new BigDecimal("2500.00"))
+            .organoJurisdiccional("1er Juzgado de Familia")
+            .secretario("Dr. Antiguo")
+            .demandante("Ana Rojas")
+            .demandado("Demandado Inicial")
+            .motivoDeposito("Pensión alimenticia inicial")
+            .proveidoArchivoUuid(uuidPrevio)
+            .proveidoHashSha256(hashPrevio)
+            .esVigente(true)
+            .creadoEn(creadoBase)
+            .build();
+
+        UUID uuidNuevo = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        String propuesta = """
+            {
+              "accion": "MODIFICACION_DEPOSITO",
+              "organoJurisdiccional": "2do Juzgado de Familia",
+              "secretario": "Dr. Nuevo",
+              "demandante": "Ana Rojas Huamán",
+              "demandado": "Demandado Rectificado",
+              "proveidoArchivoUuid": null,
+              "proveidoHashSha256": "%s",
+              "motivoCambio": "Resolución administrativa N° 44"
+            }
+            """.formatted("B".repeat(64));
+
+        // omitido: motivoDeposito (debe conservar V1); null: proveidoArchivoUuid (debe limpiar a null); valor: proveidoHashSha256
+        SolicitudCambio solMod = SolicitudCambio.builder()
+            .idSolicitudCambio(400L)
+            .deposito(deposito)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":50}")
+            .datosPropuestos(propuesta)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(400L)).thenReturn(Optional.of(solMod));
+        when(solicitudRepository.findIdDepositoByIdSolicitudCambio(400L)).thenReturn(Optional.of(100L));
+        when(depositoRepository.findByIdWithLock(100L)).thenReturn(Optional.of(deposito));
+        when(versionRepository.findVersionVigente(100L)).thenReturn(Optional.of(versionV1));
+        when(versionRepository.saveAndFlush(any(DepositoVersion.class))).thenAnswer(inv -> {
+            DepositoVersion v = inv.getArgument(0);
+            if (v.getIdVersion() == null) {
+                v.setIdVersion(51L);
+            }
+            return v;
+        });
+        when(historialRepository.save(any(HistorialDeposito.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse resp = solicitudService.aprobar(
+            400L, usuarioValidador, "10.20.30.40", Set.of("DEPOSITO_VALIDAR"));
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(resp.idUsuarioValida()).isEqualTo(usuarioValidador);
+
+        // DepositoJudicial completamente intacto (incluidos versionControl y actualizadoEn)
+        assertThat(deposito.getNumeroDeposito()).isEqualTo("DEP-2026-MOD-001");
+        assertThat(deposito.getDepositante()).isEqualTo("Banco Nación Consignante");
+        assertThat(deposito.getMoneda()).isEqualTo("PEN");
+        assertThat(deposito.getMonto()).isEqualByComparingTo("2500.00");
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.OBSERVADO);
+        assertThat(deposito.getVersionControl()).isEqualTo(3L);
+        assertThat(deposito.getActualizadoEn()).isEqualTo(actualizadoBase);
+        verify(depositoRepository, never()).save(any());
+        verify(depositoRepository, never()).saveAndFlush(any());
+
+        ArgumentCaptor<DepositoVersion> verCaptor = ArgumentCaptor.forClass(DepositoVersion.class);
+        verify(versionRepository, times(2)).saveAndFlush(verCaptor.capture());
+        DepositoVersion vDesactivada = verCaptor.getAllValues().get(0);
+        DepositoVersion vNueva = verCaptor.getAllValues().get(1);
+
+        assertThat(vDesactivada.getIdVersion()).isEqualTo(50L);
+        assertThat(vDesactivada.isEsVigente()).isFalse();
+
+        assertThat(vNueva.getIdVersion()).isEqualTo(51L);
+        assertThat(vNueva.isEsVigente()).isTrue();
+        // Datos financieros copiados intactos de V1
+        assertThat(vNueva.getNumeroDeposito()).isEqualTo("DEP-2026-MOD-001");
+        assertThat(vNueva.getDepositante()).isEqualTo("Banco Nación Consignante");
+        assertThat(vNueva.getMoneda()).isEqualTo("PEN");
+        assertThat(vNueva.getMonto()).isEqualByComparingTo("2500.00");
+        // Datos administrativos y tri-estado aplicados
+        assertThat(vNueva.getOrganoJurisdiccional()).isEqualTo("2do Juzgado de Familia");
+        assertThat(vNueva.getSecretario()).isEqualTo("Dr. Nuevo");
+        assertThat(vNueva.getDemandante()).isEqualTo("Ana Rojas Huamán");
+        assertThat(vNueva.getDemandado()).isEqualTo("Demandado Rectificado");
+        assertThat(vNueva.getMotivoDeposito()).isEqualTo("Pensión alimenticia inicial"); // omitido -> conserva
+        assertThat(vNueva.getProveidoArchivoUuid()).isNull(); // null explícito -> limpia
+        assertThat(vNueva.getProveidoHashSha256()).isEqualTo("b".repeat(64)); // valor -> sustituye normalizado
+
+        ArgumentCaptor<HistorialDeposito> histCaptor = ArgumentCaptor.forClass(HistorialDeposito.class);
+        verify(historialRepository).save(histCaptor.capture());
+        HistorialDeposito hist = histCaptor.getValue();
+        assertThat(hist.getIdSolicitudCambio()).isEqualTo(400L);
+        assertThat(hist.getEstadoAnterior()).isEqualTo("OBSERVADO");
+        assertThat(hist.getEstadoNuevo()).isEqualTo("OBSERVADO");
+        assertThat(hist.getObservacion()).contains("400").contains("Resolución administrativa N° 44");
+
+        InOrder locks = inOrder(solicitudRepository, depositoRepository, versionRepository, historialRepository);
+        locks.verify(solicitudRepository).findByIdWithLock(400L);
+        locks.verify(solicitudRepository).findIdDepositoByIdSolicitudCambio(400L);
+        locks.verify(depositoRepository).findByIdWithLock(100L);
+        locks.verify(versionRepository).findVersionVigente(100L);
+        locks.verify(versionRepository).saveAndFlush(vDesactivada);
+        locks.verify(versionRepository).saveAndFlush(vNueva);
+        locks.verify(historialRepository).save(any(HistorialDeposito.class));
+        locks.verify(solicitudRepository).saveAndFlush(solMod);
+
+        ArgumentCaptor<String> audVerDet = ArgumentCaptor.forClass(String.class);
+        verify(auditoria).registrar(eq(usuarioValidador), eq("DEPOSITO_VERSIONADO"), eq("deposito_judicial"), eq("100"), audVerDet.capture(), eq("10.20.30.40"));
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("400"), anyString(), eq("10.20.30.40"));
+        JsonNode audJson = objectMapper.readTree(audVerDet.getValue());
+        assertThat(audJson.get("idVersion").asLong()).isEqualTo(51L);
+        assertThat(audJson.get("idVersionAnterior").asLong()).isEqualTo(50L);
+        assertThat(audJson.has("dni")).isFalse();
+
+        ArgumentCaptor<String> outboxVer = ArgumentCaptor.forClass(String.class);
+        verify(outboxService).registrarEvento(eq("DEPOSITO_VERSIONADO"), eq("deposito_judicial"), eq("100"), outboxVer.capture());
+        verify(outboxService).registrarEvento(eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("400"), anyString());
+        JsonNode outboxJson = objectMapper.readTree(outboxVer.getValue());
+        assertThat(outboxJson.get("idVersion").asLong()).isEqualTo(51L);
+        assertThat(outboxJson.get("idVersionAnterior").asLong()).isEqualTo(50L);
+        assertThat(outboxJson.get("idDeposito").asLong()).isEqualTo(100L);
+        assertThat(outboxJson.get("idSolicitudCambio").asLong()).isEqualTo(400L);
+        assertThat(outboxJson.get("numeroDeposito").asText()).isEqualTo("DEP-2026-MOD-001");
+        assertThat(outboxJson.get("monto").decimalValue()).isEqualByComparingTo("2500.00");
+        assertThat(outboxJson.get("moneda").asText()).isEqualTo("PEN");
+        assertThat(outboxJson.get("estadoDeposito").asText()).isEqualTo("OBSERVADO");
+        assertThat(outboxJson.get("motivoCambio").asText()).isEqualTo("Resolución administrativa N° 44");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-05: Aprobar MODIFICACION_DEPOSITO rechaza versión base obsoleta/ausente, depósito terminal e inconsistencia financiera antes de desactivar V1")
+    void aprobarModificacionDeposito_rechazaVersionBaseObsoletaTerminalEInconsistenciaFinanciera() {
+        Expediente exp = asociacionActiva.getExpediente();
+        DepositoJudicial deposito = DepositoJudicial.builder()
+            .idDeposito(101L)
+            .expediente(exp)
+            .numeroDeposito("DEP-2026-CONS-001")
+            .depositante("Consignante Base")
+            .moneda("PEN")
+            .monto(new BigDecimal("1800.00"))
+            .estadoDeposito(EstadoDeposito.DISPONIBLE_COBRO)
+            .build();
+        DepositoVersion versionActual = DepositoVersion.builder()
+            .idVersion(61L)
+            .deposito(deposito)
+            .numeroDeposito("DEP-2026-CONS-001")
+            .depositante("Consignante Base")
+            .moneda("PEN")
+            .monto(new BigDecimal("1800.00"))
+            .organoJurisdiccional("1er Juzgado")
+            .secretario("Dr. A")
+            .demandante("Ana")
+            .demandado("Beto")
+            .esVigente(true)
+            .build();
+
+        String propuestaValida = """
+            {
+              "organoJurisdiccional": "2do Juzgado",
+              "secretario": "Dr. B",
+              "demandante": "Ana",
+              "demandado": "Beto",
+              "motivoCambio": "Actualización válida"
+            }
+            """;
+
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(401L)
+            .deposito(deposito)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":60}")
+            .datosPropuestos(propuestaValida)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(401L)).thenReturn(Optional.of(sol));
+        when(solicitudRepository.findIdDepositoByIdSolicitudCambio(401L)).thenReturn(Optional.of(101L));
+        when(depositoRepository.findByIdWithLock(101L)).thenReturn(Optional.of(deposito));
+        when(versionRepository.findVersionVigente(101L)).thenReturn(Optional.of(versionActual));
+
+        // 1. Discrepancia de idVersionVigente (base=60 vs actual=61)
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("versión vigente");
+
+        // 2. Snapshot sin idVersionVigente
+        sol.setDatosAnteriores("{\"estadoDeposito\":\"DISPONIBLE_COBRO\"}");
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+
+        // 3. Inconsistencia financiera entre DepositoJudicial y DepositoVersion (monto, moneda, depositante, numero)
+        sol.setDatosAnteriores("{\"idVersionVigente\":61}");
+        versionActual.setMonto(new BigDecimal("1900.00"));
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("Inconsistencia financiera");
+
+        versionActual.setMonto(new BigDecimal("1800.00"));
+        versionActual.setMoneda("USD");
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("Inconsistencia financiera");
+
+        versionActual.setMoneda("PEN");
+        versionActual.setDepositante("Otro Depositante");
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("Inconsistencia financiera");
+
+        versionActual.setDepositante("Consignante Base");
+        versionActual.setNumeroDeposito("DEP-OTRO");
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("Inconsistencia financiera");
+
+        // 4. Depósito terminal COBRADO_TOTAL
+        versionActual.setNumeroDeposito("DEP-2026-CONS-001");
+        deposito.setEstadoDeposito(EstadoDeposito.COBRADO_TOTAL);
+        assertThatThrownBy(() -> solicitudService.aprobar(401L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("terminal");
+
+        assertThat(versionActual.isEsVigente()).isTrue();
+        assertThat(sol.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        verify(versionRepository, never()).saveAndFlush(any());
+        verify(historialRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-05: Aprobar MODIFICACION_DEPOSITO valida cuatro ojos, idempotencia, payload con financieros y propagación de fallos")
+    void aprobarModificacionDeposito_cuatroOjosIdempotenciaYRollback() {
+        Expediente exp = asociacionActiva.getExpediente();
+        DepositoJudicial deposito = DepositoJudicial.builder()
+            .idDeposito(102L)
+            .expediente(exp)
+            .numeroDeposito("DEP-2026-IDEM-001")
+            .depositante("Consignante")
+            .moneda("PEN")
+            .monto(new BigDecimal("900.00"))
+            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+            .build();
+        DepositoVersion versionVigente = DepositoVersion.builder()
+            .idVersion(70L)
+            .deposito(deposito)
+            .numeroDeposito("DEP-2026-IDEM-001")
+            .depositante("Consignante")
+            .moneda("PEN")
+            .monto(new BigDecimal("900.00"))
+            .organoJurisdiccional("Juzgado")
+            .secretario("Sec")
+            .demandante("Dem")
+            .demandado("Ddo")
+            .esVigente(true)
+            .build();
+
+        UUID observador = UUID.randomUUID();
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(402L)
+            .deposito(deposito)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":70}")
+            .datosPropuestos("{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"monto\":999,\"motivoCambio\":\"Ilegal\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(402L)).thenReturn(Optional.of(sol));
+        when(solicitudRepository.findIdDepositoByIdSolicitudCambio(402L)).thenReturn(Optional.of(102L));
+        when(depositoRepository.findByIdWithLock(102L)).thenReturn(Optional.of(deposito));
+
+        // 1. Payload legado con monto en BD -> rechaza con IllegalArgumentException antes de consultar versión ni desactivar
+        assertThatThrownBy(() -> solicitudService.aprobar(402L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("monto");
+
+        // 2. Separación de observador y subsanador
+        SolicitudCambio solValida = SolicitudCambio.builder()
+            .idSolicitudCambio(403L)
+            .deposito(deposito)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .idUsuarioObserva(observador)
+            .idUsuarioSubsana(usuarioRegistrador)
+            .validadoresObservadores("[\"" + observador + "\"]")
+            .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":70}")
+            .datosPropuestos("{\"organoJurisdiccional\":\"J2\",\"secretario\":\"S2\",\"demandante\":\"D2\",\"demandado\":\"Dd2\",\"motivoCambio\":\"Válido\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(403L)).thenReturn(Optional.of(solValida));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(403L, observador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AutoaprobacionException.class);
+        assertThatThrownBy(() -> solicitudService.aprobar(403L, usuarioRegistrador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AutoaprobacionException.class);
+
+        // 3. Fallo en Outbox propaga excepción para rollback transaccional completo
+        when(solicitudRepository.findIdDepositoByIdSolicitudCambio(403L)).thenReturn(Optional.of(102L));
+        when(versionRepository.findVersionVigente(102L)).thenReturn(Optional.of(versionVigente));
+        when(versionRepository.saveAndFlush(any(DepositoVersion.class))).thenAnswer(inv -> {
+            DepositoVersion v = inv.getArgument(0);
+            if (v.getIdVersion() == null) {
+                v.setIdVersion(71L);
+            }
+            return v;
+        });
+        when(historialRepository.save(any(HistorialDeposito.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(outboxService.registrarEvento(eq("DEPOSITO_VERSIONADO"), any(), any(), any()))
+            .thenThrow(new IllegalStateException("Fallo simulado Outbox MODIFICACION_DEPOSITO"));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(403L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Outbox");
+
+        // 4. Idempotencia tras APROBADA: mismo validador -> 200 sin efectos; otro validador -> 422
+        org.mockito.Mockito.reset(versionRepository, historialRepository, outboxService, auditoria);
+        solValida.setEstadoSolicitud(EstadoSolicitud.APROBADA);
+        solValida.setIdUsuarioValida(usuarioValidador);
+
+        SolicitudCambioResponse retry = solicitudService.aprobar(403L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR"));
+        assertThat(retry.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        verifyNoInteractions(versionRepository, historialRepository, outboxService);
+
+        UUID otroValidador = UUID.randomUUID();
+        assertThatThrownBy(() -> solicitudService.aprobar(403L, otroValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
     }
 }

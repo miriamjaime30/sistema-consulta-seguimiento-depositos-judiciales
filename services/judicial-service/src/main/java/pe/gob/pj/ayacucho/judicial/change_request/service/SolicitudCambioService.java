@@ -706,6 +706,11 @@ public class SolicitudCambioService {
                     solicitud, idUsuarioValida, direccionIp, estadoAnterior, rondaActual);
         }
 
+        if (solicitud.getTipoCambio() == TipoCambio.MODIFICACION_DEPOSITO) {
+            return ejecutarAprobacionModificacionDeposito(
+                    solicitud, idUsuarioValida, direccionIp, estadoAnterior, rondaActual);
+        }
+
         BeneficiarioExpediente asociacionBloqueada = null;
         String motivoRevocacion = null;
 
@@ -932,6 +937,183 @@ public class SolicitudCambioService {
                 toJson(detalleSolicitud));
 
         return SolicitudCambioResponse.from(guardada);
+    }
+
+    private SolicitudCambioResponse ejecutarAprobacionModificacionDeposito(SolicitudCambio solicitud,
+            UUID idUsuarioValida,
+            String direccionIp,
+            String estadoAnterior,
+            Integer rondaActual) {
+        Long idDeposito = solicitudRepository
+                .findIdDepositoByIdSolicitudCambio(solicitud.getIdSolicitudCambio())
+                .orElseThrow(() -> new IllegalStateException(
+                        "La solicitud MODIFICACION_DEPOSITO id=" + solicitud.getIdSolicitudCambio()
+                                + " no referencia un depósito válido"));
+
+        // Orden global estricto de bloqueo: SolicitudCambio (ya bloqueada) -> DepositoJudicial
+        // Se usa idDeposito escalar previo para evitar hidratar DepositoJudicial en caché L1 antes de FOR UPDATE.
+        DepositoJudicial deposito = depositoRepository.findByIdWithLock(idDeposito)
+                .orElseThrow(() -> new DepositoNotFoundException(idDeposito));
+
+        EstadoDeposito estadoActual = deposito.getEstadoDeposito();
+        if (estadoActual != null && estadoActual.isTerminal()) {
+            throw new EstadoInvalidoException(
+                    "No se puede aprobar MODIFICACION_DEPOSITO sobre un depósito en estado terminal: " + estadoActual);
+        }
+
+        DepositoSolicitudPayloadValidator.ModificacionDepositoData modData = depositoPayloadValidator
+                .parseModificacion(solicitud.getDatosPropuestos());
+
+        if (versionRepository == null || historialRepository == null) {
+            throw new IllegalStateException(
+                    "DepositoVersionRepository / HistorialDepositoRepository no configurados");
+        }
+
+        DepositoVersion versionVigenteActual = versionRepository.findVersionVigente(idDeposito)
+                .orElseThrow(() -> new EstadoInvalidoException(
+                        "No existe versión vigente actual para el depósito id=" + idDeposito));
+
+        Long idVersionBaseSnapshot = extraerIdVersionVigenteSnapshot(solicitud.getDatosAnteriores());
+        if (idVersionBaseSnapshot == null
+                || !Objects.equals(idVersionBaseSnapshot, versionVigenteActual.getIdVersion())) {
+            throw new EstadoInvalidoException(
+                    "La versión vigente del depósito cambió desde que se registró la solicitud (base="
+                            + idVersionBaseSnapshot + ", actual=" + versionVigenteActual.getIdVersion() + ")");
+        }
+
+        validarConsistenciaFinanciera(deposito, versionVigenteActual);
+
+        versionVigenteActual.desactivarVigencia();
+        versionRepository.saveAndFlush(versionVigenteActual);
+
+        DepositoVersion nuevaVersion = DepositoVersion.builder()
+                .deposito(deposito)
+                .numeroDeposito(versionVigenteActual.getNumeroDeposito())
+                .depositante(versionVigenteActual.getDepositante())
+                .moneda(versionVigenteActual.getMoneda())
+                .monto(versionVigenteActual.getMonto())
+                .organoJurisdiccional(modData.organoJurisdiccional())
+                .secretario(modData.secretario())
+                .demandante(modData.demandante())
+                .demandado(modData.demandado())
+                .motivoDeposito(modData.motivoDeposito().resolveAgainst(versionVigenteActual.getMotivoDeposito()))
+                .proveidoArchivoUuid(
+                        modData.proveidoArchivoUuid().resolveAgainst(versionVigenteActual.getProveidoArchivoUuid()))
+                .proveidoHashSha256(
+                        modData.proveidoHashSha256().resolveAgainst(versionVigenteActual.getProveidoHashSha256()))
+                .esVigente(true)
+                .build();
+        DepositoVersion versionGuardada = versionRepository.saveAndFlush(nuevaVersion);
+
+        String estadoNombre = estadoActual != null ? estadoActual.name() : null;
+        HistorialDeposito historialCambio = HistorialDeposito.builder()
+                .deposito(deposito)
+                .idUsuario(idUsuarioValida)
+                .idSolicitudCambio(solicitud.getIdSolicitudCambio())
+                .estadoAnterior(estadoNombre)
+                .estadoNuevo(estadoNombre)
+                .observacion("Modificación administrativa aprobada mediante solicitud #"
+                        + solicitud.getIdSolicitudCambio() + ": " + modData.motivoCambio())
+                .build();
+        historialRepository.save(historialCambio);
+
+        solicitud.resolver(EstadoSolicitud.APROBADA, idUsuarioValida, null);
+        SolicitudCambio guardada = solicitudRepository.saveAndFlush(solicitud);
+
+        Map<String, Object> detalleVersionAuditoria = new LinkedHashMap<>();
+        detalleVersionAuditoria.put("idDeposito", deposito.getIdDeposito());
+        detalleVersionAuditoria.put("idVersion", versionGuardada.getIdVersion());
+        detalleVersionAuditoria.put("idVersionAnterior", versionVigenteActual.getIdVersion());
+        detalleVersionAuditoria.put("idSolicitudCambio", guardada.getIdSolicitudCambio());
+        detalleVersionAuditoria.put("numeroDeposito", versionGuardada.getNumeroDeposito());
+        if (estadoNombre != null) {
+            detalleVersionAuditoria.put("estadoDeposito", estadoNombre);
+        }
+        detalleVersionAuditoria.put("motivoCambio", modData.motivoCambio());
+        if (guardada.getIdUsuarioRegistra() != null) {
+            detalleVersionAuditoria.put("idUsuarioSolicita", guardada.getIdUsuarioRegistra().toString());
+        }
+        if (idUsuarioValida != null) {
+            detalleVersionAuditoria.put("idUsuarioValida", idUsuarioValida.toString());
+        }
+
+        auditoria.registrar(
+                idUsuarioValida,
+                "DEPOSITO_VERSIONADO",
+                "deposito_judicial",
+                String.valueOf(deposito.getIdDeposito()),
+                toJson(detalleVersionAuditoria),
+                direccionIp);
+
+        Map<String, Object> detalleSolicitud = construirDetalleAprobacionSolicitud(
+                guardada, estadoAnterior, rondaActual, idUsuarioValida, null, deposito.getIdDeposito());
+
+        auditoria.registrar(
+                idUsuarioValida,
+                "SOLICITUD_APROBADA",
+                "solicitud_cambio",
+                String.valueOf(guardada.getIdSolicitudCambio()),
+                toJson(detalleSolicitud),
+                direccionIp);
+
+        Map<String, Object> payloadVersionOutbox = new LinkedHashMap<>();
+        payloadVersionOutbox.put("idVersion", versionGuardada.getIdVersion());
+        payloadVersionOutbox.put("idVersionAnterior", versionVigenteActual.getIdVersion());
+        payloadVersionOutbox.put("idDeposito", deposito.getIdDeposito());
+        payloadVersionOutbox.put("idSolicitudCambio", guardada.getIdSolicitudCambio());
+        payloadVersionOutbox.put("numeroDeposito", versionGuardada.getNumeroDeposito());
+        payloadVersionOutbox.put("monto", versionGuardada.getMonto());
+        payloadVersionOutbox.put("moneda", versionGuardada.getMoneda());
+        payloadVersionOutbox.put("estadoDeposito", estadoNombre);
+        payloadVersionOutbox.put("motivoCambio", modData.motivoCambio());
+
+        outboxService.registrarEvento(
+                "DEPOSITO_VERSIONADO",
+                "deposito_judicial",
+                String.valueOf(deposito.getIdDeposito()),
+                toJson(payloadVersionOutbox));
+
+        outboxService.registrarEvento(
+                "SOLICITUD_APROBADA",
+                "solicitud_cambio",
+                String.valueOf(guardada.getIdSolicitudCambio()),
+                toJson(detalleSolicitud));
+
+        return SolicitudCambioResponse.from(guardada);
+    }
+
+    private Long extraerIdVersionVigenteSnapshot(String datosAnteriores) {
+        if (datosAnteriores == null || datosAnteriores.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(datosAnteriores);
+            JsonNode idNode = node != null ? node.get("idVersionVigente") : null;
+            if (idNode == null || idNode.isNull() || !idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
+                return null;
+            }
+            long id = idNode.longValue();
+            return id > 0 ? id : null;
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private void validarConsistenciaFinanciera(DepositoJudicial deposito, DepositoVersion versionVigente) {
+        boolean numeroIgual = deposito.getNumeroDeposito() != null
+                && Objects.equals(deposito.getNumeroDeposito(), versionVigente.getNumeroDeposito());
+        boolean depositanteIgual = deposito.getDepositante() != null
+                && Objects.equals(deposito.getDepositante(), versionVigente.getDepositante());
+        boolean monedaIgual = deposito.getMoneda() != null
+                && Objects.equals(deposito.getMoneda(), versionVigente.getMoneda());
+        boolean montoIgual = deposito.getMonto() != null
+                && versionVigente.getMonto() != null
+                && deposito.getMonto().compareTo(versionVigente.getMonto()) == 0;
+        if (!numeroIgual || !depositanteIgual || !monedaIgual || !montoIgual) {
+            throw new EstadoInvalidoException(
+                    "Inconsistencia financiera detectada entre deposito_judicial y la versión vigente actual para el depósito id="
+                            + deposito.getIdDeposito());
+        }
     }
 
     private DepositoJudicial guardarDepositoConMapeoDuplicado(DepositoJudicial nuevoDeposito, String numeroDeposito) {

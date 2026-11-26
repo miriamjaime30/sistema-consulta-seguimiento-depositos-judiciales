@@ -23,6 +23,9 @@ public interface SolicitudCambioRepository extends JpaRepository<SolicitudCambio
     @Query("SELECT s FROM SolicitudCambio s WHERE s.idSolicitudCambio = :idSolicitudCambio")
     Optional<SolicitudCambio> findByIdWithLock(@Param("idSolicitudCambio") Long idSolicitudCambio);
 
+    @Query("SELECT s.deposito.idDeposito FROM SolicitudCambio s WHERE s.idSolicitudCambio = :idSolicitudCambio")
+    Optional<Long> findIdDepositoByIdSolicitudCambio(@Param("idSolicitudCambio") Long idSolicitudCambio);
+
     List<SolicitudCambio> findByEstadoSolicitud(EstadoSolicitud estadoSolicitud);
 
     List<SolicitudCambio> findByEstadoSolicitudAndTipoCambioInOrderByFechaRegistroAsc(
