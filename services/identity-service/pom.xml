@@ -27,7 +27,7 @@
         <mapstruct.version>1.6.3</mapstruct.version>
         <nimbus-jose-jwt.version>9.47</nimbus-jose-jwt.version>
         <bouncycastle.version>1.79</bouncycastle.version>
-        <testcontainers.version>1.20.4</testcontainers.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>

@@ -19,15 +19,14 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Prueba de integración con Testcontainers para verificar las migraciones Flyway
- * (V1__init_identity_schema.sql y V2__seed_roles_and_permissions.sql) contra PostgreSQL real
- * (TASK-ID-03 y TASK-ID-04).
+ * Prueba de integración con Testcontainers para verificar la cadena completa de migraciones Flyway
+ * ({@code V1} a {@code V5}) contra PostgreSQL 16 real (TASK-ID-03, TASK-ID-04, TASK-ID-15, TASK-RBAC-02, TASK-RBAC-04).
  * <p>
  * Se ejecuta automáticamente si Docker está disponible en el entorno;
  * si Docker no está activo, la prueba se omite de forma segura.
  */
 @Testcontainers(disabledWithoutDocker = true)
-@DisplayName("Pruebas de Integración Flyway: V1 y V2 (Testcontainers)")
+@DisplayName("Pruebas de Integración Flyway: V1–V5 en PostgreSQL 16 (Testcontainers)")
 class FlywaySchemaMigrationIntegrationTest {
 
     @Container
@@ -37,7 +36,7 @@ class FlywaySchemaMigrationIntegrationTest {
             .withPassword("admin_test_pass");
 
     @Test
-    @DisplayName("Debe ejecutar las migraciones V1 y V2 en PostgreSQL y verificar esquema y datos semilla")
+    @DisplayName("Debe ejecutar las migraciones V1–V5 en orden y verificar esquema, índices V3 y datos semilla")
     void flywayMigrationCreatesSchemaAndSeedsRolesAndPermissions() throws Exception {
         // 1. Configurar y ejecutar Flyway contra el contenedor PostgreSQL
         Flyway flyway = Flyway.configure()
@@ -47,13 +46,19 @@ class FlywaySchemaMigrationIntegrationTest {
                 .load();
 
         int appliedMigrations = flyway.migrate().migrationsExecuted;
-        assertThat(appliedMigrations).isGreaterThanOrEqualTo(2);
+        assertThat(appliedMigrations).isEqualTo(5);
 
-        // 2. Verificar historial de Flyway
+        // 2. Verificar historial completo de Flyway en orden V1 -> V5
+        MigrationInfo[] applied = flyway.info().applied();
+        assertThat(applied).hasSize(5);
+        assertThat(applied)
+                .extracting(info -> info.getVersion().getVersion())
+                .containsExactly("1", "2", "3", "4", "5");
+
         MigrationInfo current = flyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("2");
-        assertThat(current.getDescription()).isEqualTo("seed roles and permissions");
+        assertThat(current.getVersion().getVersion()).isEqualTo("5");
+        assertThat(current.getDescription()).isEqualTo("add association revocation permissions");
         assertThat(current.getState().isApplied()).isTrue();
 
         // 3. Inspeccionar metadatos de la base de datos
@@ -113,7 +118,7 @@ class FlywaySchemaMigrationIntegrationTest {
                     );
                 }
 
-                // 6. Verificar datos semilla de V2: 5 permisos (CA-05.2)
+                // 6. Verificar datos semilla acumulados V2 + V4 + V5: 9 permisos
                 try (ResultSet rs = stmt.executeQuery("SELECT codigo_permiso FROM permiso")) {
                     Set<String> permisos = new HashSet<>();
                     while (rs.next()) {
@@ -124,29 +129,58 @@ class FlywaySchemaMigrationIntegrationTest {
                             "USUARIO_MODIFICAR",
                             "DEPOSITO_REGISTRAR",
                             "DEPOSITO_VALIDAR",
-                            "REPORTE_CONSULTAR"
+                            "REPORTE_CONSULTAR",
+                            "EXPEDIENTE_CONSULTAR",
+                            "ASOCIACION_CONSULTAR",
+                            "ASOCIACION_REVOCAR_SOLICITAR",
+                            "ASOCIACION_REVOCAR_VALIDAR"
                     );
                 }
 
-                // 7. Verificar asignaciones rol_permiso: exactamente 6 asociaciones
+                // 7. Verificar asignaciones rol_permiso acumuladas V2 + V4 + V5: exactamente 12 asociaciones
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM rol_permiso")) {
                     assertThat(rs.next()).isTrue();
-                    assertThat(rs.getInt(1)).isEqualTo(6);
+                    assertThat(rs.getInt(1)).isEqualTo(12);
                 }
 
-                // 8. Verificar que la tabla usuario esté vacía (no se crean usuarios semilla)
+                // 8. Verificar presencia de los índices únicos funcionales creados por V3
+                try (ResultSet rs = stmt.executeQuery(
+                        "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'usuario'")) {
+                    Set<String> indexes = new HashSet<>();
+                    while (rs.next()) {
+                        indexes.add(rs.getString("indexname").toLowerCase());
+                    }
+                    assertThat(indexes).contains(
+                            "uq_usuario_username_lower",
+                            "uq_usuario_correo_lower"
+                    );
+                }
+
+                // 9. Verificar que la tabla usuario esté vacía inicialmente (no se crean usuarios semilla)
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM usuario")) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getInt(1)).isZero();
                 }
 
-                // 9. Verificar inserción y lectura en auditoria_identity
+                // 10. Verificar inserción y lectura en auditoria_identity
                 stmt.execute("INSERT INTO auditoria_identity (operacion, entidad, detalles) " +
                         "VALUES ('TEST_INIT', 'usuario', '{\"test\": true}'::jsonb)");
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM auditoria_identity")) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getInt(1)).isEqualTo(1);
                 }
+
+                // 11. Verificar en PostgreSQL 16 que V3 impide duplicados case-insensitive en username y correo
+                stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
+                        "VALUES ('Ana', 'Rojas', 'arojas', 'arojas@pj.gob.pe', '$argon2id$test')");
+                org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
+                                "VALUES ('Ana', 'Rojas', 'ARojas', 'otro@pj.gob.pe', '$argon2id$test')")
+                ).isInstanceOf(java.sql.SQLException.class);
+                org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
+                                "VALUES ('Ana', 'Rojas', 'otro_user', 'AROJAS@PJ.GOB.PE', '$argon2id$test')")
+                ).isInstanceOf(java.sql.SQLException.class);
             }
         }
     }
