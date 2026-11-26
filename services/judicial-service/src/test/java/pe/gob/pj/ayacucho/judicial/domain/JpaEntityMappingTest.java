@@ -144,7 +144,7 @@ class JpaEntityMappingTest {
 
         // 6. SolicitudCambio
         SolicitudCambio sol = SolicitudCambio.builder()
-            .deposito(dep)
+            .expediente(exp)
             .idUsuarioRegistra(UUID.randomUUID())
             .tipoCambio(TipoCambio.ALTA_DEPOSITO)
             .datosPropuestos("{\"monto\": 1500.50, \"moneda\": \"PEN\"}")

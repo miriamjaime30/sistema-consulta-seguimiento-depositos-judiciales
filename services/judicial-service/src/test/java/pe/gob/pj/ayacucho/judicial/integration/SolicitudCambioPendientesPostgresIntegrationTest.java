@@ -213,10 +213,24 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
                 .build());
 
         // 1. Grupo A: 6 solicitudes PENDIENTE de depósito con exactamente la misma fechaRegistro = T0
+        // (Cada MODIFICACION_DEPOSITO apunta a su propio depósito conforme a V9 uq_solicitud_deposito_abierta;
+        //  ALTA_DEPOSITO apunta al expediente con idDeposito = null conforme a V9 chk_solicitud_objetivo)
         for (int i = 0; i < 6; i++) {
             TipoCambio tipo = (i % 2 == 0) ? TipoCambio.ALTA_DEPOSITO : TipoCambio.MODIFICACION_DEPOSITO;
+            DepositoJudicial depObjetivo = (tipo == TipoCambio.ALTA_DEPOSITO)
+                    ? null
+                    : depositoRepository.save(DepositoJudicial.builder()
+                            .expediente(expediente)
+                            .beneficiario(benefDeposito)
+                            .numeroDeposito("DEP-2026-FIX04-A-" + i)
+                            .depositante("Consignante Sintético")
+                            .moneda("PEN")
+                            .monto(new BigDecimal("2500.00"))
+                            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+                            .fechaEmision(T0.minusSeconds(3600))
+                            .build());
             SolicitudCambio saved = solicitudRepository.save(SolicitudCambio.builder()
-                    .deposito(deposito)
+                    .deposito(depObjetivo)
                     .expediente(expediente)
                     .idUsuarioRegistra(registrador)
                     .tipoCambio(tipo)
@@ -230,8 +244,18 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
         // 2. Grupo B-depósito: 8 solicitudes PENDIENTE adicionales (total depósito = 14)
         for (int i = 0; i < 8; i++) {
             TipoCambio tipo = (i % 2 == 0) ? TipoCambio.MODIFICACION_DEPOSITO : TipoCambio.ANULACION_DEPOSITO;
+            DepositoJudicial depGrupoB = depositoRepository.save(DepositoJudicial.builder()
+                    .expediente(expediente)
+                    .beneficiario(benefDeposito)
+                    .numeroDeposito("DEP-2026-FIX04-B-" + i)
+                    .depositante("Consignante Sintético")
+                    .moneda("PEN")
+                    .monto(new BigDecimal("2500.00"))
+                    .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+                    .fechaEmision(T0.minusSeconds(3600))
+                    .build());
             solicitudRepository.save(SolicitudCambio.builder()
-                    .deposito(deposito)
+                    .deposito(depGrupoB)
                     .expediente(expediente)
                     .idUsuarioRegistra(registrador)
                     .tipoCambio(tipo)
@@ -302,7 +326,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
 
         // 4. Grupo C: 4 solicitudes no-PENDIENTE (OBSERVADA, APROBADA, RECHAZADA) excluidas de /pendientes
         SolicitudCambio obsDep = solicitudRepository.save(SolicitudCambio.builder()
-                .deposito(deposito).expediente(expediente).idUsuarioRegistra(registrador)
+                .deposito(null).expediente(expediente).idUsuarioRegistra(registrador)
                 .tipoCambio(TipoCambio.ALTA_DEPOSITO).datosPropuestos("{\"grupo\":\"OBS\"}")
                 .estadoSolicitud(EstadoSolicitud.PENDIENTE).fechaRegistro(T0.minusSeconds(300)).build());
         obsDep.resolver(EstadoSolicitud.OBSERVADA, validadorExterno, "Falta sello");

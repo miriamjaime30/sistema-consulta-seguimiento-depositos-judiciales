@@ -996,5 +996,70 @@ class JudicialControllersRbacSecurityTest {
 
             verifyNoInteractions(solicitudCambioService);
         }
+
+        @Test
+        @DisplayName("TASK-JUD-DEP-03: POST /api/v1/solicitudes-cambio retorna 400, 409 y 422 RFC 7807 sin filtrar SQL ni ampliar permisos")
+        void registrarSolicitudDeposito_validacionConflictoYRfc7807() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+            stubAdministrador();
+            org.mockito.Mockito.reset(solicitudCambioService);
+
+            // 1. 400 Bean Validation (datosPropuestos en blanco)
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"idDeposito\":10,\"tipoCambio\":\"ANULACION_DEPOSITO\",\"datosPropuestos\":\"   \"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.errores").isArray());
+
+            // 2. 422 Regla de negocio / esquema inválido en datosPropuestos
+            when(solicitudCambioService.registrar(any(), any(), any(), any()))
+                    .thenThrow(new IllegalArgumentException("Propiedad no permitida en datosPropuestos para MODIFICACION_DEPOSITO: campoExtra"));
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(422))
+                    .andExpect(jsonPath("$.detail").value("Propiedad no permitida en datosPropuestos para MODIFICACION_DEPOSITO: campoExtra"));
+
+            // 3. 409 Conflict por solicitud abierta duplicada (sin filtrar SQL interno)
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.registrar(any(), any(), any(), any()))
+                    .thenThrow(new org.springframework.dao.DataIntegrityViolationException(
+                            "could not execute statement",
+                            new RuntimeException("ERROR: duplicate key value violates unique constraint \"uq_solicitud_deposito_abierta\"")));
+            MvcResult conflictRes = mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isConflict())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(409))
+                    .andExpect(jsonPath("$.title").value("Conflicto de integridad"))
+                    .andReturn();
+
+            String conflictBody = conflictRes.getResponse().getContentAsString();
+            assertThat(conflictBody)
+                    .doesNotContain("could not execute statement")
+                    .doesNotContain("uq_solicitud_deposito_abierta")
+                    .doesNotContain("SELECT ");
+
+            // 4. ADMINISTRADOR y PERSONAL_VALIDADOR siguen bloqueados con 403
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validSolicitudJson()))
+                    .andExpect(status().isForbidden());
+        }
     }
 }
