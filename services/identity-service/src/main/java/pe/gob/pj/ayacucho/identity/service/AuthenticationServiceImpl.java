@@ -269,20 +269,8 @@ public class AuthenticationServiceImpl implements AuthenticationService {
             throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
         }
 
-        // Paso 9: Emisión de tokens delegada íntegramente en TokenService y auditoría de sesión
+        // Paso 9: Emisión atómica de tokens y auditoría LOGIN_EXITOSO en una única transacción en TokenService
         TokenResponse tokenResponse = tokenService.generateTokens(usuario, ipAddress, userAgent);
-        int rolesCount = usuario.getRoles() != null ? usuario.getRoles().size() : 0;
-        if (auditoriaIdentityService != null) {
-            auditoriaIdentityService.registrarEvento(
-                    usuario.getIdUsuario(),
-                    usuario.getUsername(),
-                    "LOGIN_EXITOSO",
-                    "sesion",
-                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
-                    Map.of("metodo", "password", "rolesCount", rolesCount),
-                    ipAddress
-            );
-        }
         return buildLoginResponse(usuario, tokenResponse);
     }
 

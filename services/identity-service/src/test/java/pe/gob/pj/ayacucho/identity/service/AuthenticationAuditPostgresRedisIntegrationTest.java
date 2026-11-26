@@ -3,8 +3,10 @@ package pe.gob.pj.ayacucho.identity.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,6 +30,7 @@ import pe.gob.pj.ayacucho.identity.exception.AccountLockedException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidCredentialsException;
 import pe.gob.pj.ayacucho.identity.exception.TokenCompromisedException;
 import pe.gob.pj.ayacucho.identity.repository.AuditoriaIdentityRepository;
+import pe.gob.pj.ayacucho.identity.repository.RefreshTokenRepository;
 import pe.gob.pj.ayacucho.identity.repository.RolRepository;
 import pe.gob.pj.ayacucho.identity.repository.UsuarioRepository;
 import pe.gob.pj.ayacucho.identity.security.TokenService;
@@ -77,8 +80,11 @@ class AuthenticationAuditPostgresRedisIntegrationTest {
     @Autowired
     private TokenService tokenService;
 
-    @Autowired
+    @SpyBean
     private AuditoriaIdentityService auditoriaIdentityService;
+
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
 
     @Autowired
     private AuditoriaIdentityRepository auditoriaRepository;
@@ -103,6 +109,7 @@ class AuthenticationAuditPostgresRedisIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        Mockito.reset(auditoriaIdentityService);
         if (redisTemplate.getConnectionFactory() != null) {
             try (var conn = redisTemplate.getConnectionFactory().getConnection()) {
                 conn.serverCommands().flushDb();
@@ -233,5 +240,43 @@ class AuthenticationAuditPostgresRedisIntegrationTest {
                         .doesNotContain(secondLogin.refreshToken());
             }
         }
+    }
+
+    @Test
+    @DisplayName("AUD-F1: Fallo al registrar auditoría LOGIN_EXITOSO revierte atómicamente el refresh_token en PostgreSQL 16")
+    void auditFailureOnLoginExitosoRollsBackRefreshToken() {
+        Usuario rollbackUser = new TransactionTemplate(transactionManager).execute(status -> {
+            Rol rolJudicial = rolRepository.findByNombreRol("PERSONAL_JUDICIAL").orElseThrow();
+            String unique = "rb.login." + UUID.randomUUID().toString().substring(0, 8);
+            Usuario u = new Usuario("Rollback", "Login", unique, unique + "@pj.gob.pe",
+                    passwordEncoder.encode("LoginRollback#2026"));
+            u.addRol(rolJudicial);
+            return usuarioRepository.saveAndFlush(u);
+        });
+
+        Mockito.doThrow(new IllegalStateException("Fallo simulado de auditoría LOGIN_EXITOSO"))
+                .when(auditoriaIdentityService)
+                .registrarEvento(
+                        Mockito.eq(rollbackUser.getIdUsuario()),
+                        Mockito.any(),
+                        Mockito.eq("LOGIN_EXITOSO"),
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.any()
+                );
+
+        try {
+            assertThatThrownBy(() -> authenticationService.login(
+                    new LoginRequest(rollbackUser.getUsername(), "LoginRollback#2026"),
+                    "10.55.1.1", "JUnit-Rollback"))
+                    .isInstanceOf(IllegalStateException.class);
+        } finally {
+            Mockito.reset(auditoriaIdentityService);
+        }
+
+        assertThat(refreshTokenRepository.findByUsuario_IdUsuario(rollbackUser.getIdUsuario())).isEmpty();
+        assertThat(auditoriaRepository.findByEntidadAndIdEntidad("sesion", rollbackUser.getIdUsuario().toString()))
+                .noneMatch(a -> "LOGIN_EXITOSO".equals(a.getOperacion()));
     }
 }

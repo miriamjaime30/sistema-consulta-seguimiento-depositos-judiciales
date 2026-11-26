@@ -163,7 +163,24 @@ public class TokenServiceImpl implements TokenService {
         Instant expiraEn = now.plus(jwtProperties.getRefreshTokenExpirationDays(), ChronoUnit.DAYS);
 
         RefreshToken refreshToken = new RefreshToken(usuario, tokenHash, expiraEn, ipAddress, userAgent);
-        refreshTokenRepository.save(refreshToken);
+        RefreshToken savedRefreshToken = refreshTokenRepository.save(refreshToken);
+
+        int rolesCount = usuario.getRoles() != null ? usuario.getRoles().size() : 0;
+        auditRequired(
+                usuario.getIdUsuario(),
+                usuario.getUsername(),
+                "LOGIN_EXITOSO",
+                "sesion",
+                usuario.getIdUsuario().toString(),
+                Map.of(
+                        "metodo", "password",
+                        "rolesCount", rolesCount,
+                        "tokenId", savedRefreshToken != null && savedRefreshToken.getIdRefreshToken() != null
+                                ? savedRefreshToken.getIdRefreshToken().toString()
+                                : "N/A"
+                ),
+                ipAddress
+        );
 
         return new TokenResponse(accessToken, rawRefreshToken, TOKEN_TYPE, ACCESS_TOKEN_EXPIRATION_SECONDS);
     }
