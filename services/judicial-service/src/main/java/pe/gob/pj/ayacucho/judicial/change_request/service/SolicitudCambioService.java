@@ -765,7 +765,9 @@ public class SolicitudCambioService {
             beneficiario = beneficiarioRepository.findById(altaData.idBeneficiario())
                 .orElseThrow(() -> new BeneficiarioNotFoundException(altaData.idBeneficiario()));
 
-            BeneficiarioExpediente asociacionVigente = asociacionRepository.findAsociacionVigenteParaConsulta(
+            // Resolver solo ID escalar antes del bloqueo para que findByIdWithLock hidrate siempre
+            // desde PostgreSQL el estado comiteado más reciente y no reutilice entidad en caché L1.
+            Long idRelacionVigente = asociacionRepository.findIdAsociacionVigenteParaConsulta(
                     expediente.getIdExpediente(),
                     altaData.idBeneficiario(),
                     EstadoAsociacion.ACTIVO,
@@ -775,8 +777,8 @@ public class SolicitudCambioService {
 
             // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) -> BeneficiarioExpediente
             BeneficiarioExpediente asociacionBloqueada = asociacionRepository
-                .findByIdWithLock(asociacionVigente.getIdRelacion())
-                .orElseThrow(() -> new AsociacionNotFoundException(asociacionVigente.getIdRelacion()));
+                .findByIdWithLock(idRelacionVigente)
+                .orElseThrow(() -> new AsociacionNotFoundException(idRelacionVigente));
 
             if (!asociacionBloqueada.isVigenteParaConsulta(Instant.now())) {
                 throw new AsociacionNoActivaException(

@@ -1118,9 +1118,9 @@ class SolicitudCambioServiceTest {
         when(solicitudRepository.findByIdWithLock(300L)).thenReturn(Optional.of(altaPendiente));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(benef));
-        when(asociacionRepository.findAsociacionVigenteParaConsulta(
+        when(asociacionRepository.findIdAsociacionVigenteParaConsulta(
             eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
-            .thenReturn(Optional.of(asociacionActiva));
+            .thenReturn(Optional.of(50L));
         when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
         when(depositoRepository.findByNumeroDeposito("DEP-2026-ALTA-100")).thenReturn(Optional.empty());
         when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
@@ -1275,7 +1275,7 @@ class SolicitudCambioServiceTest {
         // 5. Beneficiario sin asociación activa vigente -> AsociacionNoActivaException
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(asociacionActiva.getBeneficiario()));
-        when(asociacionRepository.findAsociacionVigenteParaConsulta(
+        when(asociacionRepository.findIdAsociacionVigenteParaConsulta(
             eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
             .thenReturn(Optional.empty());
         assertThatThrownBy(() -> solicitudService.aprobar(301L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
@@ -1575,5 +1575,63 @@ class SolicitudCambioServiceTest {
         verify(outboxService).registrarEvento(eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), eq("705"), anyString());
         verify(outboxService).registrarEvento(eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("305"), anyString());
         verifyNoInteractions(beneficiarioRepository, asociacionRepository);
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04-HARDEN-01 (H3): Si asociación pasa a no vigente entre lectura inicial y findByIdWithLock rechaza sin materializar")
+    void aprobarAltaDeposito_asociacionRevocadaEntreLecturaInicialYLock_rechazaSinMaterializar() {
+        Expediente exp = asociacionActiva.getExpediente();
+        Beneficiario ben = asociacionActiva.getBeneficiario();
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(306L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos("""
+                {
+                  "idBeneficiario": 10,
+                  "numeroDeposito": "DEP-2026-RACE-REV-UNIT",
+                  "depositante": "Consignante Race",
+                  "monto": 800.00,
+                  "fechaEmision": "2026-11-26T09:45:00Z",
+                  "organoJurisdiccional": "Juzgado",
+                  "secretario": "Sec",
+                  "demandante": "Dem",
+                  "demandado": "Ddo"
+                }
+                """)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        BeneficiarioExpediente yaRevocadaAlBloquear = BeneficiarioExpediente.builder()
+            .idRelacion(50L)
+            .beneficiario(ben)
+            .expediente(exp)
+            .relacionExpediente("DEMANDANTE")
+            .estadoAsociacion(EstadoAsociacion.REVOCADO)
+            .autorizado(false)
+            .fechaInicio(Instant.now().minusSeconds(3600))
+            .fechaFin(Instant.now().minusSeconds(5))
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(306L)).thenReturn(Optional.of(sol));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(ben));
+        when(asociacionRepository.findIdAsociacionVigenteParaConsulta(
+            eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
+            .thenReturn(Optional.of(50L));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(yaRevocadaAlBloquear));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(306L, usuarioValidador, "10.0.0.9", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AsociacionNoActivaException.class);
+
+        InOrder ordenLocks = inOrder(solicitudRepository, asociacionRepository);
+        ordenLocks.verify(solicitudRepository).findByIdWithLock(306L);
+        ordenLocks.verify(asociacionRepository).findByIdWithLock(50L);
+
+        verify(depositoRepository, never()).saveAndFlush(any());
+        verify(versionRepository, never()).save(any());
+        verify(historialRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
     }
 }

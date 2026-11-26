@@ -9,11 +9,16 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.mockito.Mockito;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,14 +62,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -88,9 +97,45 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 @AutoConfigureMockMvc
 @ActiveProfiles("postgres")
+@Import(SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest.PreLockHookConfig.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @DisplayName("Integración PostgreSQL 16: Aprobación Transaccional de ALTA_DEPOSITO (TASK-JUD-DEP-04)")
 class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
+
+    private static final AtomicReference<java.util.function.Consumer<Long>> PRE_LOCK_HOOK = new AtomicReference<>();
+
+    @TestConfiguration
+    static class PreLockHookConfig {
+        @Bean
+        BeanPostProcessor asociacionPreLockHookPostProcessor() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+                    if (bean instanceof BeneficiarioExpedienteRepository target) {
+                        return java.lang.reflect.Proxy.newProxyInstance(
+                                BeneficiarioExpedienteRepository.class.getClassLoader(),
+                                new Class<?>[]{BeneficiarioExpedienteRepository.class},
+                                (proxy, method, args) -> {
+                                    if ("findByIdWithLock".equals(method.getName())
+                                            && args != null && args.length == 1
+                                            && args[0] instanceof Long idRelacion) {
+                                        var hook = PRE_LOCK_HOOK.get();
+                                        if (hook != null) {
+                                            hook.accept(idRelacion);
+                                        }
+                                    }
+                                    try {
+                                        return method.invoke(target, args);
+                                    } catch (java.lang.reflect.InvocationTargetException ex) {
+                                        throw ex.getTargetException();
+                                    }
+                                });
+                    }
+                    return bean;
+                }
+            };
+        }
+    }
 
     @Container
     private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
@@ -689,6 +734,142 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
                 .andExpect(jsonPath("$.idDeposito").value(idDeposito))
                 .andExpect(jsonPath("$.idBeneficiario").doesNotExist())
                 .andExpect(jsonPath("$.estadoDeposito").value("PENDIENTE_PROVEIDO"));
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("08. Carrera determinista en PG16: revocación comiteada entre lectura inicial y findByIdWithLock rechaza ALTA_DEPOSITO sin materializar")
+    void carreraDeterministaRevocacionEntreLecturaYLock_rechazaAltaSinMaterializarEnPostgres16() throws Exception {
+        Expediente expRace = expedienteRepository.save(Expediente.builder()
+                .numeroExpediente("00950-2026-0-AYAC-JR-FA-01")
+                .anio(2026)
+                .codigoDistritoJudicial("AYAC")
+                .tipoOrgano("JR")
+                .especialidad("FA")
+                .numeroJuzgado("01")
+                .estado("EN_TRAMITE")
+                .materia("ALIMENTOS")
+                .build());
+        Beneficiario benRace = beneficiarioRepository.save(Beneficiario.builder()
+                .dni("45009988")
+                .nombres("Carlos")
+                .apellidos("Palomino")
+                .build());
+        Instant inicio = Instant.now().minusSeconds(600);
+        BeneficiarioExpediente asocRace = asociacionRepository.save(BeneficiarioExpediente.builder()
+                .beneficiario(benRace)
+                .expediente(expRace)
+                .relacionExpediente("DEMANDANTE")
+                .fechaAsociacion(inicio)
+                .fechaInicio(inicio)
+                .estadoAsociacion(EstadoAsociacion.ACTIVO)
+                .autorizado(true)
+                .idUsuarioRegistra(REGISTRADOR_ID)
+                .build());
+        Long idRelacionRace = asocRace.getIdRelacion();
+
+        String altaRaceJson = """
+            {
+              "idExpediente": %d,
+              "idBeneficiario": %d,
+              "numeroDeposito": "DEP-2026-RACE-REVOC",
+              "depositante": "Consignante Carrera S.A.",
+              "monto": 2200.00,
+              "fechaEmision": "2026-11-26T11:00:00Z",
+              "organoJurisdiccional": "1er Juzgado de Familia",
+              "secretario": "Dr. Mendoza",
+              "demandante": "Carlos Palomino",
+              "demandado": "Consignante Carrera S.A."
+            }
+            """.formatted(expRace.getIdExpediente(), benRace.getIdBeneficiario());
+
+        long altaSolId = solicitudService.registrar(
+                new RegistrarSolicitudCambioRequest(
+                        null, expRace.getIdExpediente(), TipoCambio.ALTA_DEPOSITO, null, altaRaceJson, null),
+                REGISTRADOR_ID, "10.0.0.50", Set.of("DEPOSITO_REGISTRAR"))
+                .idSolicitudCambio();
+
+        long revSolId = solicitudService.solicitarRevocacionAsociacion(
+                idRelacionRace,
+                new pe.gob.pj.ayacucho.judicial.beneficiary.dto.SolicitarRevocacionAsociacionRequest(
+                        "Revocación concurrente determinista de mandato"),
+                REGISTRADOR_ID, "10.0.0.51")
+                .idSolicitudCambio();
+
+        CountDownLatch altaEnPausaAntesDeLock = new CountDownLatch(1);
+        CountDownLatch revocacionComiteada = new CountDownLatch(1);
+        AtomicReference<Thread> altaThreadRef = new AtomicReference<>();
+        AtomicBoolean soloPrimeraVez = new AtomicBoolean(true);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            PRE_LOCK_HOOK.set(lockedId -> {
+                if (idRelacionRace.equals(lockedId)
+                        && Thread.currentThread() == altaThreadRef.get()
+                        && soloPrimeraVez.compareAndSet(true, false)) {
+                    altaEnPausaAntesDeLock.countDown();
+                    try {
+                        boolean signaled = revocacionComiteada.await(10, TimeUnit.SECONDS);
+                        if (!signaled) {
+                            throw new IllegalStateException("Timeout esperando commit de revocación concurrente");
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupción esperando revocación", e);
+                    }
+                }
+            });
+
+            Future<Throwable> altaOutcome = pool.submit(() -> {
+                altaThreadRef.set(Thread.currentThread());
+                try {
+                    solicitudService.aprobar(altaSolId, VALIDADOR_1_ID, "10.0.0.60", Set.of("DEPOSITO_VALIDAR"));
+                    return null;
+                } catch (Throwable t) {
+                    return t;
+                }
+            });
+
+            Future<SolicitudCambioResponse> revOutcome = pool.submit(() -> {
+                boolean ready = altaEnPausaAntesDeLock.await(10, TimeUnit.SECONDS);
+                if (!ready) {
+                    throw new IllegalStateException("Timeout esperando lectura inicial de ALTA_DEPOSITO");
+                }
+                try {
+                    return solicitudService.aprobar(
+                            revSolId, VALIDADOR_2_ID, "10.0.0.61", Set.of("ASOCIACION_REVOCAR_VALIDAR"));
+                } finally {
+                    revocacionComiteada.countDown();
+                }
+            });
+
+            SolicitudCambioResponse revResp = revOutcome.get(15, TimeUnit.SECONDS);
+            assertThat(revResp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+
+            Throwable altaEx = altaOutcome.get(15, TimeUnit.SECONDS);
+            assertThat(altaEx)
+                    .isNotNull()
+                    .isInstanceOf(pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException.class);
+        } finally {
+            PRE_LOCK_HOOK.set(null);
+            pool.shutdown();
+        }
+
+        // Confirmar en PostgreSQL 16 que no se materializó depósito alguno ni se alteró la solicitud ALTA
+        SolicitudCambio altaEnBd = solicitudRepository.findById(altaSolId).orElseThrow();
+        assertThat(altaEnBd.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(altaEnBd.getDeposito()).isNull();
+
+        BeneficiarioExpediente asocEnBd = asociacionRepository.findById(idRelacionRace).orElseThrow();
+        assertThat(asocEnBd.getEstadoAsociacion()).isEqualTo(EstadoAsociacion.REVOCADO);
+        assertThat(asocEnBd.isAutorizado()).isFalse();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_judicial WHERE numero_deposito = 'DEP-2026-RACE-REVOC'",
+                Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'solicitud_cambio' AND agregado_id = ?",
+                Integer.class, String.valueOf(altaSolId))).isZero();
     }
 
     private long registrarAltaHttp(String numeroDeposito) throws Exception {

@@ -56,4 +56,24 @@ public interface BeneficiarioExpedienteRepository extends JpaRepository<Benefici
         @Param("estado") EstadoAsociacion estado,
         @Param("ahora") Instant ahora
     );
+
+    /**
+     * Proyección escalar del ID de asociación vigente para evitar poblar la caché L1 de Hibernate
+     * antes de adquirir el bloqueo pesimista con {@link #findByIdWithLock(Long)}.
+     */
+    @Query("""
+        SELECT be.idRelacion FROM BeneficiarioExpediente be
+        WHERE be.expediente.idExpediente = :idExpediente
+          AND be.beneficiario.idBeneficiario = :idBeneficiario
+          AND be.autorizado = true
+          AND be.estadoAsociacion = :estado
+          AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
+          AND (be.fechaInicio <= :ahora)
+    """)
+    Optional<Long> findIdAsociacionVigenteParaConsulta(
+        @Param("idExpediente") Long idExpediente,
+        @Param("idBeneficiario") Long idBeneficiario,
+        @Param("estado") EstadoAsociacion estado,
+        @Param("ahora") Instant ahora
+    );
 }
