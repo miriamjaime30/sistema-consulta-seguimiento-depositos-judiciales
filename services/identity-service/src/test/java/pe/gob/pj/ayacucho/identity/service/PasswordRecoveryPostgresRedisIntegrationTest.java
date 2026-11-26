@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -106,6 +107,7 @@ class PasswordRecoveryPostgresRedisIntegrationTest {
     @TestConfiguration
     static class TestRecoveryDeliveryConfiguration {
         @Bean
+        @Primary
         RecordingDeliveryAdapter testRecoveryDeliveryPort() {
             return new RecordingDeliveryAdapter();
         }

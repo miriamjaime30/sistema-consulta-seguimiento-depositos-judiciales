@@ -2,7 +2,6 @@ package pe.gob.pj.ayacucho.identity.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -16,7 +15,6 @@ import java.util.UUID;
  * de recuperación ni el correo electrónico completo en logs.
  */
 @Component
-@ConditionalOnMissingBean(PasswordRecoveryDeliveryPort.class)
 public class NoOpPasswordRecoveryDeliveryAdapter implements PasswordRecoveryDeliveryPort {
 
     private static final Logger log = LoggerFactory.getLogger(NoOpPasswordRecoveryDeliveryAdapter.class);
