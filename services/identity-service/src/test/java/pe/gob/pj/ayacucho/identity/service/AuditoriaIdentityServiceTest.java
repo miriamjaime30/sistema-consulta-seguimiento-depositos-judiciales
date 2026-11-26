@@ -121,4 +121,60 @@ class AuditoriaIdentityServiceTest {
                 .doesNotContain("newPassword")
                 .doesNotContain("resetToken");
     }
+
+    @Test
+    @DisplayName("AUD-F4: Redacta claves compuestas, Bearer y JWT en valores anidados sin falsos positivos en tokenId")
+    void sanitizerHardeningRedactsCompoundKeysBearerAndJwtWithoutFalsePositives() {
+        String fakeJwt = "TASK62K_REMOVED_TEST_FIXTURE";
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("tokenId", "uuid-session-111");
+        payload.put("tokenAnteriorId", "uuid-session-100");
+        payload.put("tokenNuevoId", "uuid-session-222");
+        payload.put("authTokenValue", "raw-token-999");
+        payload.put("client_secret_value", "cli-sec-888");
+        payload.put("mensaje", "Error enviando Bearer " + fakeJwt);
+        payload.put("trazas", java.util.List.of(
+                "Encabezado Bearer abcdef123456",
+                Map.of("jwtHeader", fakeJwt, "operacion", "TOKEN_RENOVADO")
+        ));
+
+        auditoriaService.registrarEvento(
+                UUID.randomUUID(),
+                "admin",
+                "TOKEN_RENOVADO",
+                "sesion",
+                "uuid-session-222",
+                payload,
+                "10.0.0.1"
+        );
+
+        ArgumentCaptor<AuditoriaIdentity> captor = ArgumentCaptor.forClass(AuditoriaIdentity.class);
+        verify(auditoriaRepository).save(captor.capture());
+        String persisted = captor.getValue().getDetalles();
+
+        assertThat(persisted)
+                .contains("\"tokenId\":\"uuid-session-111\"")
+                .contains("\"tokenAnteriorId\":\"uuid-session-100\"")
+                .contains("\"tokenNuevoId\":\"uuid-session-222\"")
+                .contains("\"operacion\":\"TOKEN_RENOVADO\"")
+                .contains("Bearer [REDACTED]")
+                .doesNotContain("raw-token-999")
+                .doesNotContain("cli-sec-888")
+                .doesNotContain("abcdef123456")
+                .doesNotContain(fakeJwt)
+                .doesNotContain("authTokenValue")
+                .doesNotContain("client_secret_value")
+                .doesNotContain("jwtHeader");
+
+        // Verificar sanitización equivalente al preparar respuesta desde BD (parseAndSanitize)
+        ObjectMapper mapper = new ObjectMapper();
+        String dirtyRawFromDb = "{\"tokenId\":\"uuid-1\",\"authTokenValue\":\"leak\",\"mensaje\":\"JWT " + fakeJwt + "\"}";
+        String responseJson = AuditJsonSanitizer.parseAndSanitize(mapper, dirtyRawFromDb).toString();
+        assertThat(responseJson)
+                .contains("\"tokenId\":\"uuid-1\"")
+                .contains("[REDACTED_JWT]")
+                .doesNotContain("leak")
+                .doesNotContain(fakeJwt)
+                .doesNotContain("authTokenValue");
+    }
 }

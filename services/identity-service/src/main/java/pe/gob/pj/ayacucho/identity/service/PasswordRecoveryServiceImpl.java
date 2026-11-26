@@ -54,6 +54,8 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
 
     private static final int TOKEN_BYTE_LENGTH = 32;
     private static final int MAX_IP_LENGTH = 45;
+    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MAX_PASSWORD_LENGTH = 128;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UsuarioRepository usuarioRepository;
@@ -149,9 +151,7 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
         if (request == null || request.token() == null || request.token().trim().isEmpty()) {
             throw new IllegalArgumentException("El token de recuperación es obligatorio.");
         }
-        if (request.newPassword() == null || request.newPassword().isBlank()) {
-            throw new IllegalArgumentException("La nueva contraseña es obligatoria.");
-        }
+        validateNewPasswordPolicy(request.newPassword());
 
         String boundedIp = boundIp(clientIp);
         rateLimitService.checkAndRecordConfirm(boundedIp);
@@ -159,47 +159,61 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
         String tokenHash = sha256Hex(request.token().trim());
         String encodedNewPassword = passwordEncoder.encode(request.newPassword());
 
-        Usuario affectedUser = transactionTemplate.execute(status -> {
-            PasswordResetToken resetToken = passwordResetTokenRepository.findByTokenHashWithLock(tokenHash)
-                    .orElseThrow(() -> new InvalidRecoveryTokenException(
-                            "El token de recuperación es inválido, ya fue utilizado o ha expirado."));
+        Usuario affectedUser;
+        try {
+            affectedUser = transactionTemplate.execute(status -> {
+                PasswordResetToken resetToken = passwordResetTokenRepository.findByTokenHashWithLock(tokenHash)
+                        .orElseThrow(() -> new InvalidRecoveryTokenException(
+                                "El token de recuperación es inválido, ya fue utilizado o ha expirado."));
 
-            Instant now = Instant.now();
-            if (resetToken.isUsado()
-                    || resetToken.isRevocado()
-                    || !resetToken.getExpiraEn().isAfter(now)) {
-                throw new InvalidRecoveryTokenException(
-                        "El token de recuperación es inválido, ya fue utilizado o ha expirado.");
-            }
+                Instant now = Instant.now();
+                if (resetToken.isUsado()
+                        || resetToken.isRevocado()
+                        || !resetToken.getExpiraEn().isAfter(now)) {
+                    throw new InvalidRecoveryTokenException(
+                            "El token de recuperación es inválido, ya fue utilizado o ha expirado.");
+                }
 
-            Usuario usuario = resetToken.getUsuario();
-            if (!usuario.isEstado()) {
-                throw new InvalidRecoveryTokenException(
-                        "La cuenta asociada no se encuentra habilitada para restablecer credenciales.");
-            }
+                Usuario usuario = resetToken.getUsuario();
+                if (!usuario.isEstado()) {
+                    throw new InvalidRecoveryTokenException(
+                            "La cuenta asociada no se encuentra habilitada para restablecer credenciales.");
+                }
 
-            usuario.setPasswordHash(encodedNewPassword);
-            usuarioRepository.save(usuario);
+                usuario.setPasswordHash(encodedNewPassword);
+                usuarioRepository.save(usuario);
 
-            resetToken.setUsado(true);
-            resetToken.setUsadoEn(now);
-            passwordResetTokenRepository.save(resetToken);
-            passwordResetTokenRepository.revokeAllActiveByUsuarioId(usuario.getIdUsuario());
+                resetToken.setUsado(true);
+                resetToken.setUsadoEn(now);
+                passwordResetTokenRepository.save(resetToken);
+                passwordResetTokenRepository.revokeAllActiveByUsuarioId(usuario.getIdUsuario());
 
-            int revokedSessions = refreshTokenRepository.revokeAllActiveTokensByUsuarioId(usuario.getIdUsuario());
+                int revokedSessions = refreshTokenRepository.revokeAllActiveTokensByUsuarioId(usuario.getIdUsuario());
 
-            auditoriaIdentityService.registrarEvento(
-                    usuario.getIdUsuario(),
-                    usuario.getUsername(),
-                    "CREDENCIALES_RESTABLECIDAS",
-                    "USUARIO",
-                    usuario.getIdUsuario().toString(),
-                    Map.of("motivo", "RECUPERACION_TOKEN", "sesionesRevocadas", revokedSessions),
+                auditoriaIdentityService.registrarEvento(
+                        usuario.getIdUsuario(),
+                        usuario.getUsername(),
+                        "CREDENCIALES_RESTABLECIDAS",
+                        "USUARIO",
+                        usuario.getIdUsuario().toString(),
+                        Map.of("motivo", "RECUPERACION_TOKEN", "sesionesRevocadas", revokedSessions),
+                        boundedIp
+                );
+
+                return usuario;
+            });
+        } catch (InvalidRecoveryTokenException ex) {
+            auditoriaIdentityService.registrarEventoIndependiente(
+                    null,
+                    null,
+                    "RECUPERACION_RECHAZADA",
+                    "RECUPERACION",
+                    null,
+                    Map.of("resultado", "RECHAZADA"),
                     boundedIp
             );
-
-            return usuario;
-        });
+            throw ex;
+        }
 
         if (affectedUser != null) {
             resetAttemptsPostCommit(affectedUser);
@@ -224,6 +238,10 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
         if (request == null) {
             throw new IllegalArgumentException("La solicitud de cambio de contraseña es obligatoria.");
         }
+        if (request.currentPassword() == null || request.currentPassword().isBlank()) {
+            throw new IllegalArgumentException("La contraseña actual es obligatoria.");
+        }
+        validateNewPasswordPolicy(request.newPassword());
         String boundedIp = boundIp(clientIp);
 
         Usuario snapshot = usuarioRepository.findById(authenticatedUserId)
@@ -277,6 +295,16 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
             return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("Algoritmo SHA-256 no disponible en la JVM", e);
+        }
+    }
+
+    private void validateNewPasswordPolicy(String newPassword) {
+        if (newPassword == null || newPassword.isBlank()) {
+            throw new IllegalArgumentException("La nueva contraseña es obligatoria.");
+        }
+        if (newPassword.length() < MIN_PASSWORD_LENGTH || newPassword.length() > MAX_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException(
+                    "La nueva contraseña debe tener entre " + MIN_PASSWORD_LENGTH + " y " + MAX_PASSWORD_LENGTH + " caracteres.");
         }
     }
 

@@ -12,6 +12,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
 import pe.gob.pj.ayacucho.identity.security.PasswordRecoveryRateLimitServiceImpl;
+
+import static org.mockito.Mockito.times;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -207,6 +209,43 @@ class PasswordRecoveryServiceTest {
         active.setEstado(false);
         assertThatThrownBy(() -> service.changePassword(userId, new ChangePasswordRequest("Curr#2026!", "Other#2026!"), "10.2.2.2"))
                 .isInstanceOf(AccountDisabledException.class);
+    }
+
+    @Test
+    @DisplayName("AUD-F5: Capa de servicio valida longitud [8..128] en confirmRecovery y changePassword y audita rechazos")
+    void serviceValidatesPasswordBoundsAndAuditsRejectedConfirmations() {
+        String raw = "token_raw_12345678901234567890";
+
+        assertThatThrownBy(() -> service.confirmRecovery(
+                new PasswordRecoveryConfirmRequest(raw, "Corta1!"), "10.3.3.3"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.confirmRecovery(
+                new PasswordRecoveryConfirmRequest(raw, "A".repeat(129)), "10.3.3.3"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        UUID userId = UUID.randomUUID();
+        assertThatThrownBy(() -> service.changePassword(
+                userId, new ChangePasswordRequest("Curr#2026!", "Corta1!"), "10.3.3.3"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.changePassword(
+                userId, new ChangePasswordRequest("Curr#2026!", "B".repeat(129)), "10.3.3.3"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(usuarioRepository, passwordResetTokenRepository);
+
+        when(passwordResetTokenRepository.findByTokenHashWithLock(PasswordRecoveryServiceImpl.sha256Hex(raw)))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.confirmRecovery(
+                new PasswordRecoveryConfirmRequest(raw, "ValidaLong#2026"), "10.3.3.4"))
+                .isInstanceOf(InvalidRecoveryTokenException.class);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> detailsCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(auditoriaIdentityService, times(1)).registrarEventoIndependiente(
+                isNull(), isNull(), eq("RECUPERACION_RECHAZADA"), eq("RECUPERACION"),
+                isNull(), detailsCaptor.capture(), eq("10.3.3.4"));
+        assertThat(detailsCaptor.getValue().toString())
+                .doesNotContain(raw)
+                .doesNotContain("ValidaLong#2026");
     }
 
     @Test

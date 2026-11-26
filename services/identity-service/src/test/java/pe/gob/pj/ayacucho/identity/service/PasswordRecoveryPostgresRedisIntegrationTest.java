@@ -448,6 +448,16 @@ class PasswordRecoveryPostgresRedisIntegrationTest {
                                 new PasswordRecoveryConfirmRequest(expiredRaw, "ExpiredFail#2026!"))))
                 .andExpect(status().isBadRequest());
 
+        // AUD-F5: El intento rechazado quedó auditado de forma independiente sin exponer token, usuario ni contraseña
+        List<AuditoriaIdentity> rejectedAudits = auditoriaRepository.findAll().stream()
+                .filter(a -> "RECUPERACION_RECHAZADA".equals(a.getOperacion()))
+                .toList();
+        assertThat(rejectedAudits).isNotEmpty();
+        assertThat(rejectedAudits).allSatisfy(a -> {
+            assertThat(a.getIdUsuarioOperacion()).isNull();
+            assertThat(a.getDetalles()).doesNotContain(expiredRaw).doesNotContain("ExpiredFail#2026!");
+        });
+
         // Login con nueva contraseña
         LoginResponse afterChange = authenticationService.login(
                 new LoginRequest(beneficiary.getUsername(), "BenNext#2026!"), "10.40.1.2", "JUnit");
