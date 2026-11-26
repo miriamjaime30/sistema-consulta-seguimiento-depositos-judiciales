@@ -1,0 +1,390 @@
+package pe.gob.pj.ayacucho.judicial.change_request.service;
+
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+/**
+ * Validador estricto y normalizador de payloads JSON {@code datosPropuestos}
+ * para solicitudes de cambio de depósitos judiciales ({@code ALTA_DEPOSITO},
+ * {@code MODIFICACION_DEPOSITO}, {@code ANULACION_DEPOSITO}).
+ *
+ * <p>Rechaza propiedades desconocidas, claves duplicadas, conversiones silenciosas
+ * de tipos y pérdida de precisión decimal en importes {@code NUMERIC(12,2)}.
+ */
+final class DepositoSolicitudPayloadValidator {
+
+    private static final BigDecimal MONTO_MIN = new BigDecimal("0.01");
+    private static final BigDecimal MONTO_MAX = new BigDecimal("9999999999.99");
+    private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
+
+    private static final Set<String> CAMPOS_ALTA = Set.of(
+        "accion", "idExpediente", "idBeneficiario", "numeroDeposito",
+        "depositante", "moneda", "monto", "fechaEmision",
+        "organoJurisdiccional", "secretario", "demandante", "demandado",
+        "motivoDeposito", "proveidoArchivoUuid", "proveidoHashSha256"
+    );
+
+    private static final Set<String> CAMPOS_MODIFICACION = Set.of(
+        "accion", "organoJurisdiccional", "secretario", "demandante", "demandado",
+        "depositante", "monto", "moneda", "motivoDeposito", "motivoCambio",
+        "proveidoArchivoUuid", "proveidoHashSha256"
+    );
+
+    private static final Set<String> CAMPOS_ANULACION = Set.of(
+        "accion", "estadoDeposito", "motivo"
+    );
+
+    private final ObjectMapper strictMapper;
+
+    DepositoSolicitudPayloadValidator(ObjectMapper baseMapper) {
+        ObjectMapper copy = (baseMapper != null ? baseMapper : new ObjectMapper()).copy();
+        copy.setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
+        copy.configure(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, true);
+        copy.configure(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, true);
+        copy.configure(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN, true);
+        this.strictMapper = copy;
+    }
+
+    ValidatedDepositoPayload validateAndNormalize(TipoCambio tipoCambio,
+                                                  String rawJson,
+                                                  Long expectedIdExpediente) {
+        if (rawJson == null || rawJson.isBlank()) {
+            throw new IllegalArgumentException(
+                "Los datos propuestos son obligatorios para " + tipoCambio.name());
+        }
+
+        JsonNode root;
+        try {
+            root = strictMapper.readTree(rawJson);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException(
+                "Formato JSON inválido en datosPropuestos para " + tipoCambio.name(), ex);
+        }
+
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException(
+                "datosPropuestos debe ser un objeto JSON válido para " + tipoCambio.name());
+        }
+
+        return switch (tipoCambio) {
+            case ALTA_DEPOSITO -> validarAlta(root, expectedIdExpediente);
+            case MODIFICACION_DEPOSITO -> validarModificacion(root);
+            case ANULACION_DEPOSITO -> validarAnulacion(root);
+            case REVOCACION_ASOCIACION -> throw new IllegalArgumentException(
+                "Tipo de cambio no aplicable a validación de depósitos");
+        };
+    }
+
+    private ValidatedDepositoPayload validarAlta(JsonNode root, Long expectedIdExpediente) {
+        rechazarPropiedadesDesconocidas(root, CAMPOS_ALTA, TipoCambio.ALTA_DEPOSITO);
+        validarAccionSiPresente(root, TipoCambio.ALTA_DEPOSITO);
+
+        Long idExpedientePayload = optionalPositiveLong(root, "idExpediente");
+        if (idExpedientePayload != null && !Objects.equals(idExpedientePayload, expectedIdExpediente)) {
+            throw new IllegalArgumentException(
+                "El campo idExpediente de datosPropuestos no coincide con el expediente de la solicitud");
+        }
+
+        Long idBeneficiario = optionalPositiveLong(root, "idBeneficiario");
+        String numeroDeposito = requireText(root, "numeroDeposito", 50,
+            "El número de depósito es obligatorio en datosPropuestos");
+        String depositante = requireText(root, "depositante", 150,
+            "El depositante es obligatorio en datosPropuestos");
+        String monedaRaw = optionalText(root, "moneda", 10);
+        String moneda = (monedaRaw == null || monedaRaw.isBlank()) ? "PEN" : monedaRaw;
+        BigDecimal monto = requireMonto(root, "monto");
+        Instant fechaEmision = requireInstant(root, "fechaEmision");
+        String organo = requireText(root, "organoJurisdiccional", 150,
+            "El órgano jurisdiccional es obligatorio en datosPropuestos");
+        String secretario = requireText(root, "secretario", 100,
+            "El secretario es obligatorio en datosPropuestos");
+        String demandante = requireText(root, "demandante", 150,
+            "El demandante es obligatorio en datosPropuestos");
+        String demandado = requireText(root, "demandado", 150,
+            "El demandado es obligatorio en datosPropuestos");
+        String motivoDeposito = optionalText(root, "motivoDeposito", 200);
+        UUID proveidoUuid = optionalUuid(root, "proveidoArchivoUuid");
+        String proveidoHash = optionalSha256(root, "proveidoHashSha256");
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("accion", TipoCambio.ALTA_DEPOSITO.name());
+        canonical.put("idExpediente", expectedIdExpediente);
+        if (idBeneficiario != null) {
+            canonical.put("idBeneficiario", idBeneficiario);
+        }
+        canonical.put("numeroDeposito", numeroDeposito);
+        canonical.put("depositante", depositante);
+        canonical.put("moneda", moneda);
+        canonical.put("monto", monto);
+        canonical.put("fechaEmision", fechaEmision.toString());
+        canonical.put("organoJurisdiccional", organo);
+        canonical.put("secretario", secretario);
+        canonical.put("demandante", demandante);
+        canonical.put("demandado", demandado);
+        if (motivoDeposito != null) {
+            canonical.put("motivoDeposito", motivoDeposito);
+        }
+        if (proveidoUuid != null) {
+            canonical.put("proveidoArchivoUuid", proveidoUuid.toString());
+        }
+        if (proveidoHash != null) {
+            canonical.put("proveidoHashSha256", proveidoHash);
+        }
+
+        return new ValidatedDepositoPayload(serializar(canonical), numeroDeposito, idBeneficiario);
+    }
+
+    private ValidatedDepositoPayload validarModificacion(JsonNode root) {
+        rechazarPropiedadesDesconocidas(root, CAMPOS_MODIFICACION, TipoCambio.MODIFICACION_DEPOSITO);
+        validarAccionSiPresente(root, TipoCambio.MODIFICACION_DEPOSITO);
+
+        String organo = requireText(root, "organoJurisdiccional", 150,
+            "El órgano jurisdiccional es obligatorio en datosPropuestos");
+        String secretario = requireText(root, "secretario", 100,
+            "El secretario es obligatorio en datosPropuestos");
+        String demandante = requireText(root, "demandante", 150,
+            "El demandante es obligatorio en datosPropuestos");
+        String demandado = requireText(root, "demandado", 150,
+            "El demandado es obligatorio en datosPropuestos");
+        String depositante = requireText(root, "depositante", 150,
+            "El depositante es obligatorio en datosPropuestos");
+        BigDecimal monto = requireMonto(root, "monto");
+        String moneda = requireText(root, "moneda", 10,
+            "La moneda es obligatoria en datosPropuestos");
+        String motivoDeposito = optionalText(root, "motivoDeposito", 200);
+        String motivoCambio = requireText(root, "motivoCambio", 500,
+            "El motivo de modificación (motivoCambio) es obligatorio en datosPropuestos");
+        UUID proveidoUuid = optionalUuid(root, "proveidoArchivoUuid");
+        String proveidoHash = optionalSha256(root, "proveidoHashSha256");
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("accion", TipoCambio.MODIFICACION_DEPOSITO.name());
+        canonical.put("organoJurisdiccional", organo);
+        canonical.put("secretario", secretario);
+        canonical.put("demandante", demandante);
+        canonical.put("demandado", demandado);
+        canonical.put("depositante", depositante);
+        canonical.put("monto", monto);
+        canonical.put("moneda", moneda);
+        if (motivoDeposito != null) {
+            canonical.put("motivoDeposito", motivoDeposito);
+        }
+        canonical.put("motivoCambio", motivoCambio);
+        if (proveidoUuid != null) {
+            canonical.put("proveidoArchivoUuid", proveidoUuid.toString());
+        }
+        if (proveidoHash != null) {
+            canonical.put("proveidoHashSha256", proveidoHash);
+        }
+
+        return new ValidatedDepositoPayload(serializar(canonical), null, null);
+    }
+
+    private ValidatedDepositoPayload validarAnulacion(JsonNode root) {
+        rechazarPropiedadesDesconocidas(root, CAMPOS_ANULACION, TipoCambio.ANULACION_DEPOSITO);
+        validarAccionSiPresente(root, TipoCambio.ANULACION_DEPOSITO);
+
+        String estadoDeposito = optionalText(root, "estadoDeposito", 40);
+        if (estadoDeposito != null && !"ANULADO".equals(estadoDeposito)) {
+            throw new IllegalArgumentException(
+                "El campo estadoDeposito en ANULACION_DEPOSITO solo admite el valor 'ANULADO'");
+        }
+        String motivo = requireText(root, "motivo", 500,
+            "El motivo de anulación es obligatorio en datosPropuestos");
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("accion", TipoCambio.ANULACION_DEPOSITO.name());
+        canonical.put("estadoDeposito", "ANULADO");
+        canonical.put("motivo", motivo);
+
+        return new ValidatedDepositoPayload(serializar(canonical), null, null);
+    }
+
+    private void rechazarPropiedadesDesconocidas(JsonNode root, Set<String> permitidos, TipoCambio tipo) {
+        Iterator<String> fields = root.fieldNames();
+        while (fields.hasNext()) {
+            String field = fields.next();
+            if (!permitidos.contains(field)) {
+                throw new IllegalArgumentException(
+                    "Propiedad no permitida en datosPropuestos para " + tipo.name() + ": " + field);
+            }
+        }
+    }
+
+    private void validarAccionSiPresente(JsonNode root, TipoCambio esperada) {
+        String accion = optionalText(root, "accion", 50);
+        if (accion != null && !esperada.name().equals(accion)) {
+            throw new IllegalArgumentException(
+                "El campo accion en datosPropuestos debe corresponder a " + esperada.name());
+        }
+    }
+
+    private String requireText(JsonNode root, String field, int maxLength, String missingMsg) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            throw new IllegalArgumentException(missingMsg);
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser una cadena de texto sin conversiones implícitas");
+        }
+        String trimmed = node.textValue().trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException(missingMsg);
+        }
+        if (trimmed.length() > maxLength) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' no puede exceder los " + maxLength + " caracteres");
+        }
+        return trimmed;
+    }
+
+    private String optionalText(JsonNode root, String field, int maxLength) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser una cadena de texto sin conversiones implícitas");
+        }
+        String trimmed = node.textValue().trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > maxLength) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' no puede exceder los " + maxLength + " caracteres");
+        }
+        return trimmed;
+    }
+
+    private BigDecimal requireMonto(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            throw new IllegalArgumentException("El monto es obligatorio en datosPropuestos");
+        }
+        if (!node.isNumber() || node.isBoolean()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser un valor numérico decimal exacto");
+        }
+        BigDecimal raw = node.decimalValue();
+        BigDecimal stripped = raw.stripTrailingZeros();
+        if (stripped.scale() > 2) {
+            throw new IllegalArgumentException(
+                "El monto no puede tener más de 2 decimales (escala máxima NUMERIC(12,2))");
+        }
+        if (raw.compareTo(MONTO_MIN) < 0) {
+            throw new IllegalArgumentException("El monto debe ser mayor o igual a 0.01");
+        }
+        if (raw.compareTo(MONTO_MAX) > 0) {
+            throw new IllegalArgumentException("El monto excede el límite máximo permitido (NUMERIC(12,2))");
+        }
+        return raw.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private Instant requireInstant(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            throw new IllegalArgumentException("La fecha de emisión (fechaEmision) es obligatoria en datosPropuestos");
+        }
+        if (!node.isTextual() || node.textValue().isBlank()) {
+            throw new IllegalArgumentException(
+                "El campo 'fechaEmision' debe ser una cadena ISO-8601 UTC válida");
+        }
+        try {
+            return Instant.parse(node.textValue().trim());
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(
+                "El campo 'fechaEmision' debe tener formato ISO-8601 válido (ej. 2026-11-26T10:00:00Z)");
+        }
+    }
+
+    private Long optionalPositiveLong(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isIntegralNumber() || !node.canConvertToLong()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser un número entero válido");
+        }
+        long value = node.longValue();
+        if (value <= 0) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser un identificador positivo");
+        }
+        return value;
+    }
+
+    private UUID optionalUuid(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException("El campo '" + field + "' debe ser una cadena UUID válida");
+        }
+        String trimmed = node.textValue().trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("El campo '" + field + "' no tiene un formato UUID válido");
+        }
+    }
+
+    private String optionalSha256(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe ser una cadena hexadecimal SHA-256 de 64 caracteres");
+        }
+        String trimmed = node.textValue().trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (!SHA256_HEX_PATTERN.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(
+                "El campo '" + field + "' debe tener exactamente 64 caracteres hexadecimales");
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    private String serializar(Map<String, Object> canonical) {
+        try {
+            return strictMapper.writeValueAsString(canonical);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("No se pudo serializar datosPropuestos validados", ex);
+        }
+    }
+
+    record ValidatedDepositoPayload(
+        String canonicalJson,
+        String numeroDeposito,
+        Long idBeneficiario
+    ) {}
+}
