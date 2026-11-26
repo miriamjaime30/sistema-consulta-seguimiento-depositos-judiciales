@@ -66,6 +66,23 @@ final class DepositoSolicitudPayloadValidator {
     ValidatedDepositoPayload validateAndNormalize(TipoCambio tipoCambio,
                                                   String rawJson,
                                                   Long expectedIdExpediente) {
+        JsonNode root = parseStrictObject(tipoCambio, rawJson);
+
+        return switch (tipoCambio) {
+            case ALTA_DEPOSITO -> validarAlta(root, expectedIdExpediente);
+            case MODIFICACION_DEPOSITO -> validarModificacion(root);
+            case ANULACION_DEPOSITO -> validarAnulacion(root);
+            case REVOCACION_ASOCIACION -> throw new IllegalArgumentException(
+                "Tipo de cambio no aplicable a validación de depósitos");
+        };
+    }
+
+    AltaDepositoData parseAlta(String rawJson, Long expectedIdExpediente) {
+        JsonNode root = parseStrictObject(TipoCambio.ALTA_DEPOSITO, rawJson);
+        return extractAltaData(root, expectedIdExpediente);
+    }
+
+    private JsonNode parseStrictObject(TipoCambio tipoCambio, String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             throw new IllegalArgumentException(
                 "Los datos propuestos son obligatorios para " + tipoCambio.name());
@@ -83,17 +100,45 @@ final class DepositoSolicitudPayloadValidator {
             throw new IllegalArgumentException(
                 "datosPropuestos debe ser un objeto JSON válido para " + tipoCambio.name());
         }
-
-        return switch (tipoCambio) {
-            case ALTA_DEPOSITO -> validarAlta(root, expectedIdExpediente);
-            case MODIFICACION_DEPOSITO -> validarModificacion(root);
-            case ANULACION_DEPOSITO -> validarAnulacion(root);
-            case REVOCACION_ASOCIACION -> throw new IllegalArgumentException(
-                "Tipo de cambio no aplicable a validación de depósitos");
-        };
+        return root;
     }
 
     private ValidatedDepositoPayload validarAlta(JsonNode root, Long expectedIdExpediente) {
+        AltaDepositoData data = extractAltaData(root, expectedIdExpediente);
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("accion", TipoCambio.ALTA_DEPOSITO.name());
+        canonical.put("idExpediente", data.idExpediente());
+        if (data.idBeneficiario() != null) {
+            canonical.put("idBeneficiario", data.idBeneficiario());
+        }
+        canonical.put("numeroDeposito", data.numeroDeposito());
+        canonical.put("depositante", data.depositante());
+        canonical.put("moneda", data.moneda());
+        canonical.put("monto", data.monto());
+        canonical.put("fechaEmision", data.fechaEmision().toString());
+        canonical.put("organoJurisdiccional", data.organoJurisdiccional());
+        canonical.put("secretario", data.secretario());
+        canonical.put("demandante", data.demandante());
+        canonical.put("demandado", data.demandado());
+        if (data.motivoDeposito() != null) {
+            canonical.put("motivoDeposito", data.motivoDeposito());
+        }
+        if (data.proveidoArchivoUuid() != null) {
+            canonical.put("proveidoArchivoUuid", data.proveidoArchivoUuid().toString());
+        }
+        if (data.proveidoHashSha256() != null) {
+            canonical.put("proveidoHashSha256", data.proveidoHashSha256());
+        }
+
+        return new ValidatedDepositoPayload(serializar(canonical), data.numeroDeposito(), data.idBeneficiario());
+    }
+
+    private AltaDepositoData extractAltaData(JsonNode root, Long expectedIdExpediente) {
+        if (expectedIdExpediente == null || expectedIdExpediente <= 0) {
+            throw new IllegalArgumentException(
+                "El identificador del expediente (idExpediente) es obligatorio para ALTA_DEPOSITO");
+        }
         rechazarPropiedadesDesconocidas(root, CAMPOS_ALTA, TipoCambio.ALTA_DEPOSITO);
         validarAccionSiPresente(root, TipoCambio.ALTA_DEPOSITO);
 
@@ -124,32 +169,22 @@ final class DepositoSolicitudPayloadValidator {
         UUID proveidoUuid = optionalUuid(root, "proveidoArchivoUuid");
         String proveidoHash = optionalSha256(root, "proveidoHashSha256");
 
-        Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("accion", TipoCambio.ALTA_DEPOSITO.name());
-        canonical.put("idExpediente", expectedIdExpediente);
-        if (idBeneficiario != null) {
-            canonical.put("idBeneficiario", idBeneficiario);
-        }
-        canonical.put("numeroDeposito", numeroDeposito);
-        canonical.put("depositante", depositante);
-        canonical.put("moneda", moneda);
-        canonical.put("monto", monto);
-        canonical.put("fechaEmision", fechaEmision.toString());
-        canonical.put("organoJurisdiccional", organo);
-        canonical.put("secretario", secretario);
-        canonical.put("demandante", demandante);
-        canonical.put("demandado", demandado);
-        if (motivoDeposito != null) {
-            canonical.put("motivoDeposito", motivoDeposito);
-        }
-        if (proveidoUuid != null) {
-            canonical.put("proveidoArchivoUuid", proveidoUuid.toString());
-        }
-        if (proveidoHash != null) {
-            canonical.put("proveidoHashSha256", proveidoHash);
-        }
-
-        return new ValidatedDepositoPayload(serializar(canonical), numeroDeposito, idBeneficiario);
+        return new AltaDepositoData(
+            expectedIdExpediente,
+            idBeneficiario,
+            numeroDeposito,
+            depositante,
+            moneda,
+            monto,
+            fechaEmision,
+            organo,
+            secretario,
+            demandante,
+            demandado,
+            motivoDeposito,
+            proveidoUuid,
+            proveidoHash
+        );
     }
 
     private ValidatedDepositoPayload validarModificacion(JsonNode root) {
@@ -386,5 +421,22 @@ final class DepositoSolicitudPayloadValidator {
         String canonicalJson,
         String numeroDeposito,
         Long idBeneficiario
+    ) {}
+
+    record AltaDepositoData(
+        Long idExpediente,
+        Long idBeneficiario,
+        String numeroDeposito,
+        String depositante,
+        String moneda,
+        BigDecimal monto,
+        Instant fechaEmision,
+        String organoJurisdiccional,
+        String secretario,
+        String demandante,
+        String demandado,
+        String motivoDeposito,
+        UUID proveidoArchivoUuid,
+        String proveidoHashSha256
     ) {}
 }

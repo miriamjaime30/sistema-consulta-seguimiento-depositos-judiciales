@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -123,6 +124,29 @@ class GlobalExceptionHandlerTest {
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(resp.getBody()).isNotNull();
         assertThat(resp.getBody().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("DataIntegrityViolationException por numero_deposito produce HTTP 409 RFC 7807 sin filtrar SQL ni constraints internos")
+    void handleConflict_numeroDepositoDuplicado_retorna409SinFugaSql() {
+        DataIntegrityViolationException ex = new DataIntegrityViolationException(
+            "could not execute statement [ERROR: duplicate key value violates unique constraint \"deposito_judicial_numero_deposito_key\"]",
+            new RuntimeException("ERROR: duplicate key value violates unique constraint \"deposito_judicial_numero_deposito_key\" Detail: Key (numero_deposito)=(DEP-2026-0001) already exists.")
+        );
+
+        ResponseEntity<ProblemDetail> resp = handler.handleConflict(ex, request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(resp.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        ProblemDetail body = resp.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.getStatus()).isEqualTo(409);
+        assertThat(body.getDetail())
+            .isEqualTo("Ya existe un depósito registrado con el número indicado.")
+            .doesNotContain("deposito_judicial_numero_deposito_key")
+            .doesNotContain("ERROR:")
+            .doesNotContain("DEP-2026-0001")
+            .doesNotContain("SELECT");
     }
 
     private static final class SampleEndpoint {
