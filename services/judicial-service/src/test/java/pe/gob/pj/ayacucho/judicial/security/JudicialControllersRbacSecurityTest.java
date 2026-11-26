@@ -27,6 +27,7 @@ import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import pe.gob.pj.ayacucho.judicial.config.WebSecurityConfig;
 import pe.gob.pj.ayacucho.judicial.deposit.controller.DepositoController;
+import pe.gob.pj.ayacucho.judicial.deposit.dto.DepositoVersionResponse;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.NuevaVersionDepositoRequest;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
 import pe.gob.pj.ayacucho.judicial.deposit.service.DepositoService;
@@ -34,6 +35,7 @@ import pe.gob.pj.ayacucho.judicial.expediente.controller.ExpedienteController;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.ActualizarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.dto.RegistrarExpedienteRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.service.ExpedienteService;
+import pe.gob.pj.ayacucho.judicial.shared.exception.DepositoNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.GlobalExceptionHandler;
 
 import java.math.BigDecimal;
@@ -440,6 +442,77 @@ class JudicialControllersRbacSecurityTest {
                 mockMvc.perform(get("/api/v1/depositos/1/versiones").header("Authorization", "Bearer " + token))
                         .andExpect(status().isOk());
             }
+        }
+
+        @Test
+        @DisplayName("GET /api/v1/depositos/{id}/versiones responde 404 RFC 7807 cuando el depósito no existe")
+        void consultarVersiones_idInexistente_retorna404Rfc7807() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+            when(depositoService.consultarTodasVersiones(999L))
+                    .thenThrow(new DepositoNotFoundException(999L));
+
+            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
+                mockMvc.perform(get("/api/v1/depositos/999/versiones")
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isNotFound())
+                        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                        .andExpect(jsonPath("$.status").value(404))
+                        .andExpect(jsonPath("$.title").value("Recurso no encontrado"))
+                        .andExpect(jsonPath("$.type").value("https://pj.ayacucho.gob.pe/errors/not-found"))
+                        .andExpect(jsonPath("$.detail").value("Depósito judicial no encontrado con id: 999"))
+                        .andExpect(jsonPath("$.mensaje").value("Depósito judicial no encontrado con id: 999"))
+                        .andExpect(jsonPath("$.instance").value("/api/v1/depositos/999/versiones"));
+            }
+        }
+
+        @Test
+        @DisplayName("GET /api/v1/depositos/{id}/versiones responde 200 con lista ordenada para DEPOSITO_REGISTRAR y DEPOSITO_VALIDAR, y 403 sin permiso")
+        void consultarVersiones_idValido_retornaListaYConservaRbac() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+            stubAdministrador();
+            stubToken(
+                    "token.sin.permiso.deposito",
+                    "solo_exp",
+                    List.of("PERSONAL_JUDICIAL"),
+                    List.of("EXPEDIENTE_CONSULTAR")
+            );
+
+            Instant t0 = Instant.parse("2026-11-26T08:00:00Z");
+            List<DepositoVersionResponse> versiones = List.of(
+                    new DepositoVersionResponse(
+                            20L, 1L, "DEP-2026-0001", "Juan Depositante SAC", "PEN",
+                            new BigDecimal("1800.00"), "Juzgado de Paz", "Sec. Quispe",
+                            "Ana Demandante", "Luis Demandado", "Pensión", null, true, t0
+                    ),
+                    new DepositoVersionResponse(
+                            10L, 1L, "DEP-2026-0001", "Juan Depositante", "PEN",
+                            new BigDecimal("1500.00"), "Juzgado de Paz", "Sec. Quispe",
+                            "Ana Demandante", "Luis Demandado", "Pensión", null, false, t0
+                    )
+            );
+            when(depositoService.consultarTodasVersiones(1L)).thenReturn(versiones);
+
+            for (String token : List.of(TOKEN_JUDICIAL, TOKEN_VALIDADOR)) {
+                mockMvc.perform(get("/api/v1/depositos/1/versiones")
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk())
+                        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                        .andExpect(jsonPath("$.length()").value(2))
+                        .andExpect(jsonPath("$[0].idVersion").value(20))
+                        .andExpect(jsonPath("$[0].esVigente").value(true))
+                        .andExpect(jsonPath("$[1].idVersion").value(10))
+                        .andExpect(jsonPath("$[1].esVigente").value(false));
+            }
+
+            mockMvc.perform(get("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(get("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer token.sin.permiso.deposito"))
+                    .andExpect(status().isForbidden());
         }
     }
 

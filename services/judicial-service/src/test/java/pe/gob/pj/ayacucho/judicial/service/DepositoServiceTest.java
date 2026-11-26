@@ -21,6 +21,7 @@ import pe.gob.pj.ayacucho.judicial.deposit.service.DepositoService;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.DepositoNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
 import org.junit.jupiter.api.BeforeEach;
@@ -244,13 +245,79 @@ class DepositoServiceTest {
     }
 
     @Test
-    @DisplayName("consultarTodasVersiones debe retornar lista histórica")
-    void consultarTodasVersiones_retornaLista() {
-        when(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDesc(100L))
-            .thenReturn(List.of(versionVigente));
+    @DisplayName("consultarTodasVersiones debe lanzar DepositoNotFoundException si el depósito no existe")
+    void consultarTodasVersiones_depositoInexistente_lanzaExcepcion() {
+        when(depositoRepository.existsById(999L)).thenReturn(false);
+
+        assertThatThrownBy(() -> depositoService.consultarTodasVersiones(999L))
+            .isInstanceOf(DepositoNotFoundException.class)
+            .hasMessageContaining("999");
+
+        verify(depositoRepository).existsById(999L);
+        verify(versionRepository, never()).findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(any());
+    }
+
+    @Test
+    @DisplayName("consultarTodasVersiones debe retornar lista vacía cuando el depósito existe pero no tiene versiones")
+    void consultarTodasVersiones_depositoExistenteSinVersiones_retornaListaVacia() {
+        when(depositoRepository.existsById(100L)).thenReturn(true);
+        when(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(100L))
+            .thenReturn(List.of());
 
         List<DepositoVersionResponse> lista = depositoService.consultarTodasVersiones(100L);
 
-        assertThat(lista).hasSize(1);
+        assertThat(lista).isEmpty();
+        verify(depositoRepository).existsById(100L);
+        verify(versionRepository).findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(100L);
+    }
+
+    @Test
+    @DisplayName("consultarTodasVersiones debe retornar lista histórica sin alterar contenido ni orden del repositorio")
+    void consultarTodasVersiones_retornaLista() {
+        Instant t0 = Instant.parse("2026-11-26T08:00:00Z");
+        DepositoVersion versionHistorica = DepositoVersion.builder()
+            .idVersion(50L)
+            .deposito(deposito)
+            .numeroDeposito("DEP-2024-0001")
+            .depositante("Empresa ABC")
+            .moneda("PEN")
+            .monto(new BigDecimal("1500.00"))
+            .organoJurisdiccional("1er Juzgado de Familia")
+            .secretario("Dr. Sánchez")
+            .demandante("Juan Pérez")
+            .demandado("Empresa ABC")
+            .esVigente(false)
+            .creadoEn(t0)
+            .build();
+        DepositoVersion versionActual = DepositoVersion.builder()
+            .idVersion(51L)
+            .deposito(deposito)
+            .numeroDeposito("DEP-2024-0001")
+            .depositante("Empresa ABC SAC")
+            .moneda("PEN")
+            .monto(new BigDecimal("1800.00"))
+            .organoJurisdiccional("1er Juzgado de Familia")
+            .secretario("Dr. Sánchez")
+            .demandante("Juan Pérez")
+            .demandado("Empresa ABC")
+            .esVigente(true)
+            .creadoEn(t0)
+            .build();
+
+        when(depositoRepository.existsById(100L)).thenReturn(true);
+        when(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(100L))
+            .thenReturn(List.of(versionActual, versionHistorica));
+
+        List<DepositoVersionResponse> lista = depositoService.consultarTodasVersiones(100L);
+
+        assertThat(lista).hasSize(2);
+        assertThat(lista)
+            .extracting(DepositoVersionResponse::idVersion, DepositoVersionResponse::monto, DepositoVersionResponse::esVigente)
+            .containsExactly(
+                tuple(51L, new BigDecimal("1800.00"), true),
+                tuple(50L, new BigDecimal("1500.00"), false)
+            );
+        verify(depositoRepository).existsById(100L);
+        verify(versionRepository).findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(100L);
     }
 }
