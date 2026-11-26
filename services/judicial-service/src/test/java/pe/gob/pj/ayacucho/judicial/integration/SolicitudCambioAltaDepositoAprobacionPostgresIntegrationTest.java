@@ -631,6 +631,66 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
                 .isZero();
     }
 
+    @Test
+    @Order(7)
+    @DisplayName("07. Aprobación exitosa de ALTA_DEPOSITO con beneficiario opcional null deja id_beneficiario IS NULL en PostgreSQL 16")
+    void aprobarAltaDepositoSinBeneficiario_materializaConIdBeneficiarioNullEnPostgres16() throws Exception {
+        stubTokens();
+
+        String altaSinBeneficiarioJson = """
+            {
+              "idExpediente": %d,
+              "numeroDeposito": "DEP-2026-SIN-BEN-PG16",
+              "depositante": "Consignante Opcional S.A.",
+              "monto": 1750.25,
+              "fechaEmision": "2026-11-26T10:30:00Z",
+              "organoJurisdiccional": "1er Juzgado de Familia de Huamanga",
+              "secretario": "Dr. Mendoza",
+              "demandante": "Elena Quispe",
+              "demandado": "Consignante Opcional S.A."
+            }
+            """.formatted(expedienteId);
+
+        MvcResult regRes = mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                null, expedienteId, TipoCambio.ALTA_DEPOSITO, null, altaSinBeneficiarioJson, null))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.estadoSolicitud").value("PENDIENTE"))
+                .andReturn();
+
+        long idSolicitud = objectMapper.readTree(regRes.getResponse().getContentAsString())
+                .get("idSolicitudCambio").asLong();
+
+        MvcResult aprRes = mockMvc.perform(post("/api/v1/solicitudes-cambio/" + idSolicitud + "/aprobar")
+                        .header("Authorization", "Bearer " + TOKEN_VALIDADOR_1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estadoSolicitud").value("APROBADA"))
+                .andExpect(jsonPath("$.idDeposito").isNumber())
+                .andReturn();
+
+        long idDeposito = objectMapper.readTree(aprRes.getResponse().getContentAsString())
+                .get("idDeposito").asLong();
+
+        Long idBeneficiarioDb = jdbcTemplate.queryForObject(
+                "SELECT id_beneficiario FROM deposito_judicial WHERE id_deposito = ?",
+                Long.class, idDeposito);
+        assertThat(idBeneficiarioDb).isNull();
+
+        DepositoJudicial depositoDb = depositoRepository.findById(idDeposito).orElseThrow();
+        assertThat(depositoDb.getEstadoDeposito()).isEqualTo(EstadoDeposito.PENDIENTE_PROVEIDO);
+        assertThat(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(idDeposito)).hasSize(1);
+        assertThat(historialRepository.findByDeposito_IdDepositoOrderByFechaCambioAsc(idDeposito)).hasSize(1);
+
+        mockMvc.perform(get("/api/v1/depositos/" + idDeposito)
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idDeposito").value(idDeposito))
+                .andExpect(jsonPath("$.idBeneficiario").doesNotExist())
+                .andExpect(jsonPath("$.estadoDeposito").value("PENDIENTE_PROVEIDO"));
+    }
+
     private long registrarAltaHttp(String numeroDeposito) throws Exception {
         stubTokens();
         String altaJson = """

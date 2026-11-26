@@ -1521,4 +1521,59 @@ class SolicitudCambioServiceTest {
             .isSameAs(checkEx)
             .isNotInstanceOf(SolicitudDuplicadaException.class);
     }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04-HARDEN-01 (H3): Aprobar ALTA_DEPOSITO con beneficiario opcional null materializa sin consultar asociación")
+    void aprobarAltaDeposito_beneficiarioOpcionalNull_materializaSinConsultarAsociacion() {
+        Expediente exp = asociacionActiva.getExpediente();
+        SolicitudCambio solSinBen = SolicitudCambio.builder()
+            .idSolicitudCambio(305L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos("""
+                {
+                  "numeroDeposito": "DEP-2026-SIN-BEN",
+                  "depositante": "Consignante Sin Ben",
+                  "moneda": "PEN",
+                  "monto": 1250.00,
+                  "fechaEmision": "2026-11-26T09:30:00Z",
+                  "organoJurisdiccional": "Juzgado Civil",
+                  "secretario": "Sec. Torres",
+                  "demandante": "Parte A",
+                  "demandado": "Consignante Sin Ben"
+                }
+                """)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(305L)).thenReturn(Optional.of(solSinBen));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-SIN-BEN")).thenReturn(Optional.empty());
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
+            DepositoJudicial d = inv.getArgument(0);
+            d.setIdDeposito(705L);
+            return d;
+        });
+        when(versionRepository.save(any(DepositoVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(historialRepository.save(any(HistorialDeposito.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse resp = solicitudService.aprobar(
+            305L, usuarioValidador, "10.0.0.5", Set.of("DEPOSITO_VALIDAR"));
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(resp.idDeposito()).isEqualTo(705L);
+
+        ArgumentCaptor<DepositoJudicial> depCaptor = ArgumentCaptor.forClass(DepositoJudicial.class);
+        verify(depositoRepository).saveAndFlush(depCaptor.capture());
+        assertThat(depCaptor.getValue().getBeneficiario()).isNull();
+        verify(versionRepository).save(any(DepositoVersion.class));
+        verify(historialRepository).save(any(HistorialDeposito.class));
+        verify(auditoria).registrar(eq(usuarioValidador), eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), eq("705"), anyString(), eq("10.0.0.5"));
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("305"), anyString(), eq("10.0.0.5"));
+        verify(outboxService).registrarEvento(eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), eq("705"), anyString());
+        verify(outboxService).registrarEvento(eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("305"), anyString());
+        verifyNoInteractions(beneficiarioRepository, asociacionRepository);
+    }
 }
