@@ -27,8 +27,10 @@ import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoVersion;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.EstadoDeposito;
+import pe.gob.pj.ayacucho.judicial.deposit.domain.HistorialDeposito;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
@@ -76,6 +78,9 @@ class SolicitudCambioServiceTest {
     private DepositoVersionRepository versionRepository;
 
     @Mock
+    private HistorialDepositoRepository historialRepository;
+
+    @Mock
     private ExpedienteRepository expedienteRepository;
 
     @Mock
@@ -104,9 +109,9 @@ class SolicitudCambioServiceTest {
     @BeforeEach
     void setUp() {
         solicitudService = new SolicitudCambioService(
-            solicitudRepository, depositoRepository, versionRepository, expedienteRepository,
-            beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository,
-            outboxService, objectMapper);
+            solicitudRepository, depositoRepository, versionRepository, historialRepository,
+            expedienteRepository, beneficiarioRepository, asociacionRepository, auditoria,
+            auditoriaRepository, outboxService, objectMapper);
         usuarioRegistrador = UUID.randomUUID();
         usuarioValidador = UUID.randomUUID();
         solicitudPendiente = SolicitudCambio.builder()
@@ -1068,5 +1073,309 @@ class SolicitudCambioServiceTest {
             usuarioRegistrador, "127.0.0.1");
         assertThat(revResp.idSolicitudCambio()).isEqualTo(202L);
         assertThat(revResp.tipoCambio()).isEqualTo(TipoCambio.REVOCACION_ASOCIACION);
+    }
+
+    // ── Aprobación transaccional de ALTA_DEPOSITO (TASK-JUD-DEP-04) ──────────
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04: Aprobar ALTA_DEPOSITO materializa depósito, versión vigente, historial, vínculo, 2 auditorías y 2 Outbox")
+    void aprobarAltaDeposito_valida_materializaDepositoVersionHistorialAuditoriaYOutbox() throws Exception {
+        Expediente exp = asociacionActiva.getExpediente();
+        Beneficiario benef = asociacionActiva.getBeneficiario();
+        UUID proveidoUuid = UUID.fromString("12345678-1234-4123-8123-1234567890ab");
+        String proveidoHash = "F1E2D3C4B5A60987".repeat(4);
+        String datosCanonicos = """
+            {
+              "accion": "ALTA_DEPOSITO",
+              "idExpediente": 20,
+              "idBeneficiario": 10,
+              "numeroDeposito": "DEP-2026-ALTA-100",
+              "depositante": "Consignante Perú S.A.",
+              "moneda": "PEN",
+              "monto": 3450.75,
+              "fechaEmision": "2026-11-26T08:30:00Z",
+              "organoJurisdiccional": "1er Juzgado de Familia",
+              "secretario": "Dr. Mendoza",
+              "demandante": "Ana Rojas",
+              "demandado": "Consignante Perú S.A.",
+              "motivoDeposito": "Pensión alimenticia mensual",
+              "proveidoArchivoUuid": "%s",
+              "proveidoHashSha256": "%s"
+            }
+            """.formatted(proveidoUuid, proveidoHash);
+
+        SolicitudCambio altaPendiente = SolicitudCambio.builder()
+            .idSolicitudCambio(300L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos(datosCanonicos)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(300L)).thenReturn(Optional.of(altaPendiente));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(benef));
+        when(asociacionRepository.findAsociacionVigenteParaConsulta(
+            eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
+            .thenReturn(Optional.of(asociacionActiva));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-ALTA-100")).thenReturn(Optional.empty());
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
+            DepositoJudicial d = inv.getArgument(0);
+            d.setIdDeposito(700L);
+            return d;
+        });
+        when(versionRepository.save(any(DepositoVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(historialRepository.save(any(HistorialDeposito.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse resp = solicitudService.aprobar(
+            300L, usuarioValidador, "10.10.0.5", Set.of("DEPOSITO_VALIDAR"));
+
+        assertThat(resp.idSolicitudCambio()).isEqualTo(300L);
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(resp.idUsuarioValida()).isEqualTo(usuarioValidador);
+        assertThat(resp.idDeposito()).isEqualTo(700L);
+        assertThat(altaPendiente.getDeposito()).isNotNull();
+        assertThat(altaPendiente.getDeposito().getIdDeposito()).isEqualTo(700L);
+
+        ArgumentCaptor<DepositoJudicial> depCaptor = ArgumentCaptor.forClass(DepositoJudicial.class);
+        verify(depositoRepository).saveAndFlush(depCaptor.capture());
+        DepositoJudicial dep = depCaptor.getValue();
+        assertThat(dep.getExpediente()).isEqualTo(exp);
+        assertThat(dep.getBeneficiario()).isEqualTo(benef);
+        assertThat(dep.getNumeroDeposito()).isEqualTo("DEP-2026-ALTA-100");
+        assertThat(dep.getDepositante()).isEqualTo("Consignante Perú S.A.");
+        assertThat(dep.getMoneda()).isEqualTo("PEN");
+        assertThat(dep.getMonto()).isEqualByComparingTo("3450.75");
+        assertThat(dep.getEstadoDeposito()).isEqualTo(EstadoDeposito.PENDIENTE_PROVEIDO);
+        assertThat(dep.getFechaEmision()).isEqualTo(Instant.parse("2026-11-26T08:30:00Z"));
+
+        ArgumentCaptor<DepositoVersion> verCaptor = ArgumentCaptor.forClass(DepositoVersion.class);
+        verify(versionRepository).save(verCaptor.capture());
+        DepositoVersion ver = verCaptor.getValue();
+        assertThat(ver.isEsVigente()).isTrue();
+        assertThat(ver.getDeposito()).isEqualTo(dep);
+        assertThat(ver.getNumeroDeposito()).isEqualTo("DEP-2026-ALTA-100");
+        assertThat(ver.getDepositante()).isEqualTo("Consignante Perú S.A.");
+        assertThat(ver.getMoneda()).isEqualTo("PEN");
+        assertThat(ver.getMonto()).isEqualByComparingTo("3450.75");
+        assertThat(ver.getOrganoJurisdiccional()).isEqualTo("1er Juzgado de Familia");
+        assertThat(ver.getSecretario()).isEqualTo("Dr. Mendoza");
+        assertThat(ver.getDemandante()).isEqualTo("Ana Rojas");
+        assertThat(ver.getDemandado()).isEqualTo("Consignante Perú S.A.");
+        assertThat(ver.getMotivoDeposito()).isEqualTo("Pensión alimenticia mensual");
+        assertThat(ver.getProveidoArchivoUuid()).isEqualTo(proveidoUuid);
+        assertThat(ver.getProveidoHashSha256()).isEqualTo(proveidoHash.toLowerCase());
+
+        ArgumentCaptor<HistorialDeposito> histCaptor = ArgumentCaptor.forClass(HistorialDeposito.class);
+        verify(historialRepository).save(histCaptor.capture());
+        HistorialDeposito hist = histCaptor.getValue();
+        assertThat(hist.getDeposito()).isEqualTo(dep);
+        assertThat(hist.getIdUsuario()).isEqualTo(usuarioValidador);
+        assertThat(hist.getIdSolicitudCambio()).isEqualTo(300L);
+        assertThat(hist.getEstadoAnterior()).isNull();
+        assertThat(hist.getEstadoNuevo()).isEqualTo("PENDIENTE_PROVEIDO");
+        assertThat(hist.getObservacion()).contains("300");
+
+        InOrder locks = inOrder(solicitudRepository, asociacionRepository, depositoRepository, versionRepository, historialRepository);
+        locks.verify(solicitudRepository).findByIdWithLock(300L);
+        locks.verify(asociacionRepository).findByIdWithLock(50L);
+        locks.verify(depositoRepository).saveAndFlush(any(DepositoJudicial.class));
+        locks.verify(versionRepository).save(any(DepositoVersion.class));
+        locks.verify(historialRepository).save(any(HistorialDeposito.class));
+        locks.verify(solicitudRepository).saveAndFlush(altaPendiente);
+
+        ArgumentCaptor<String> auditDetDep = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> auditDetSol = ArgumentCaptor.forClass(String.class);
+        verify(auditoria).registrar(eq(usuarioValidador), eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), eq("700"), auditDetDep.capture(), eq("10.10.0.5"));
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("300"), auditDetSol.capture(), eq("10.10.0.5"));
+
+        JsonNode depAuditJson = objectMapper.readTree(auditDetDep.getValue());
+        assertThat(depAuditJson.get("idDeposito").asLong()).isEqualTo(700L);
+        assertThat(depAuditJson.get("estado").asText()).isEqualTo("PENDIENTE_PROVEIDO");
+        assertThat(depAuditJson.get("idSolicitudCambio").asLong()).isEqualTo(300L);
+        assertThat(depAuditJson.has("dni")).isFalse();
+
+        ArgumentCaptor<String> outboxDepPayload = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> outboxSolPayload = ArgumentCaptor.forClass(String.class);
+        verify(outboxService).registrarEvento(eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), eq("700"), outboxDepPayload.capture());
+        verify(outboxService).registrarEvento(eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"), eq("300"), outboxSolPayload.capture());
+
+        JsonNode depOutbox = objectMapper.readTree(outboxDepPayload.getValue());
+        assertThat(depOutbox.get("idDeposito").asLong()).isEqualTo(700L);
+        assertThat(depOutbox.get("numero").asText()).isEqualTo("DEP-2026-ALTA-100");
+        assertThat(depOutbox.get("monto").decimalValue()).isEqualByComparingTo("3450.75");
+        assertThat(depOutbox.get("moneda").asText()).isEqualTo("PEN");
+        assertThat(depOutbox.get("estado").asText()).isEqualTo("PENDIENTE_PROVEIDO");
+
+        JsonNode solOutbox = objectMapper.readTree(outboxSolPayload.getValue());
+        assertThat(solOutbox.get("idSolicitud").asLong()).isEqualTo(300L);
+        assertThat(solOutbox.get("idDeposito").asLong()).isEqualTo(700L);
+        assertThat(solOutbox.get("tipo").asText()).isEqualTo("ALTA_DEPOSITO");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04: ALTA_DEPOSITO valida cuatro ojos, estados no PENDIENTE, asociación inactiva e idempotencia")
+    void aprobarAltaDeposito_cuatroOjosEstadosAsociacionEIdempotencia() {
+        Expediente exp = asociacionActiva.getExpediente();
+        UUID validadorObservador = UUID.randomUUID();
+        String datosCanonicos = """
+            {
+              "idBeneficiario": 10,
+              "numeroDeposito": "DEP-2026-ALTA-101",
+              "depositante": "Consignante",
+              "monto": 900.00,
+              "fechaEmision": "2026-11-26T09:00:00Z",
+              "organoJurisdiccional": "Juzgado",
+              "secretario": "Sec",
+              "demandante": "Dem",
+              "demandado": "Ddo"
+            }
+            """;
+
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(301L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos(datosCanonicos)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(301L)).thenReturn(Optional.of(sol));
+
+        // 1. Solicitante intenta aprobar -> AutoaprobacionException
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, usuarioRegistrador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AutoaprobacionException.class);
+
+        // 2. Estado OBSERVADA -> EstadoInvalidoException sin crear depósito
+        sol.setEstadoSolicitud(EstadoSolicitud.OBSERVADA);
+        sol.setIdUsuarioObserva(validadorObservador);
+        sol.registrarValidadorObservador(validadorObservador);
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+
+        // 3. Estado RECHAZADA -> IllegalStateException sin crear depósito
+        sol.setEstadoSolicitud(EstadoSolicitud.RECHAZADA);
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalStateException.class);
+
+        // 4. Validador que observó previamente o subsanador -> AutoaprobacionException
+        sol.setEstadoSolicitud(EstadoSolicitud.PENDIENTE);
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, validadorObservador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AutoaprobacionException.class);
+
+        sol.setIdUsuarioSubsana(validadorObservador);
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, validadorObservador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AutoaprobacionException.class);
+
+        // 5. Beneficiario sin asociación activa vigente -> AsociacionNoActivaException
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(asociacionActiva.getBeneficiario()));
+        when(asociacionRepository.findAsociacionVigenteParaConsulta(
+            eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
+            .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(AsociacionNoActivaException.class);
+
+        verify(depositoRepository, never()).saveAndFlush(any());
+        verify(versionRepository, never()).save(any());
+        verify(historialRepository, never()).save(any());
+
+        // 6. Idempotencia: ya APROBADA por usuarioValidador retorna DTO con idDeposito sin efectos repetidos
+        DepositoJudicial depCreado = DepositoJudicial.builder().idDeposito(701L).numeroDeposito("DEP-2026-ALTA-101").build();
+        sol.setEstadoSolicitud(EstadoSolicitud.APROBADA);
+        sol.setIdUsuarioValida(usuarioValidador);
+        sol.setDeposito(depCreado);
+
+        SolicitudCambioResponse retry = solicitudService.aprobar(301L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR"));
+        assertThat(retry.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(retry.idDeposito()).isEqualTo(701L);
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+
+        UUID otroValidador = UUID.randomUUID();
+        assertThatThrownBy(() -> solicitudService.aprobar(301L, otroValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(EstadoInvalidoException.class);
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04: Duplicidad por prevalidación o UNIQUE en saveAndFlush lanza SolicitudDuplicadaException y propaga fallos de historial/Outbox")
+    void aprobarAltaDeposito_duplicidadYFallosRollback() {
+        Expediente exp = asociacionActiva.getExpediente();
+        String datosCanonicos = """
+            {
+              "numeroDeposito": "DEP-2026-RACE",
+              "depositante": "Consignante",
+              "monto": 1000.00,
+              "fechaEmision": "2026-11-26T09:00:00Z",
+              "organoJurisdiccional": "Juzgado",
+              "secretario": "Sec",
+              "demandante": "Dem",
+              "demandado": "Ddo"
+            }
+            """;
+
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(302L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos(datosCanonicos)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(302L)).thenReturn(Optional.of(sol));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+
+        // 1. Pre-check positivo -> SolicitudDuplicadaException sin saveAndFlush
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE"))
+            .thenReturn(Optional.of(DepositoJudicial.builder().idDeposito(1L).build()));
+        assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(SolicitudDuplicadaException.class);
+        verify(depositoRepository, never()).saveAndFlush(any());
+
+        // 2. Carrera concurrente en saveAndFlush (violación UNIQUE deposito_judicial_numero_deposito_key)
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE")).thenReturn(Optional.empty());
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class)))
+            .thenThrow(new DataIntegrityViolationException(
+                "could not execute statement",
+                new RuntimeException("ERROR: duplicate key value violates unique constraint \"deposito_judicial_numero_deposito_key\"")));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(SolicitudDuplicadaException.class)
+            .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain("deposito_judicial_numero_deposito_key"));
+        verify(versionRepository, never()).save(any());
+        verify(historialRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+
+        // 3. Fallo en historial propaga excepción antes de auditoría/Outbox
+        org.mockito.Mockito.reset(depositoRepository, versionRepository, historialRepository, outboxService, auditoria);
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE")).thenReturn(Optional.empty());
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
+            DepositoJudicial d = inv.getArgument(0);
+            d.setIdDeposito(702L);
+            return d;
+        });
+        when(versionRepository.save(any(DepositoVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(historialRepository.save(any(HistorialDeposito.class)))
+            .thenThrow(new IllegalStateException("Fallo simulado en historial"));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("historial");
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
+
+        // 4. Fallo en Outbox propaga excepción para rollback transaccional completo
+        org.mockito.Mockito.reset(historialRepository, solicitudRepository, auditoria, outboxService);
+        sol.setEstadoSolicitud(EstadoSolicitud.PENDIENTE);
+        sol.setDeposito(null);
+        when(solicitudRepository.findByIdWithLock(302L)).thenReturn(Optional.of(sol));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(outboxService.registrarEvento(eq("DEPOSITO_REGISTRADO"), any(), any(), any()))
+            .thenThrow(new IllegalStateException("Fallo simulado en outbox"));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("outbox");
     }
 }
