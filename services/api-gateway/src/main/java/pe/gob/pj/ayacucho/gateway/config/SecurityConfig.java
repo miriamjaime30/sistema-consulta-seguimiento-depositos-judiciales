@@ -45,8 +45,12 @@ public class SecurityConfig {
                 .authorizeExchange(exchanges -> exchanges
                         // Endpoints públicos de diagnóstico
                         .pathMatchers("/actuator/health/**", "/actuator/info").permitAll()
-                        // Endpoints públicos de identidad
-                        .pathMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh").permitAll()
+                        // Endpoints públicos de identidad y recuperación (únicamente POST explícitos)
+                        .pathMatchers(HttpMethod.POST,
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/refresh",
+                                "/api/v1/auth/password-recovery/request",
+                                "/api/v1/auth/password-recovery/confirm").permitAll()
                         .pathMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
                         // Preflight OPTIONS de CORS
                         .pathMatchers(HttpMethod.OPTIONS).permitAll()
