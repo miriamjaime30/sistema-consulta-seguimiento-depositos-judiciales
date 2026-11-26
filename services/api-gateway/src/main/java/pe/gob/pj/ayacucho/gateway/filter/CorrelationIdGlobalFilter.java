@@ -13,6 +13,7 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -55,40 +56,40 @@ public class CorrelationIdGlobalFilter implements WebFilter, GlobalFilter, Order
         String correlationId = exchange.getAttribute(CORRELATION_ID_ATTR);
 
         if (correlationId == null) {
-            String incomingId = exchange.getRequest().getHeaders().getFirst(CORRELATION_ID_HEADER);
-            if (isValidCorrelationId(incomingId)) {
-                correlationId = incomingId.trim();
+            List<String> incomingHeaders = exchange.getRequest().getHeaders().get(CORRELATION_ID_HEADER);
+            if (incomingHeaders != null && incomingHeaders.size() == 1 && isValidCorrelationId(incomingHeaders.get(0))) {
+                correlationId = incomingHeaders.get(0).trim();
                 log.debug("Correlation ID recibido y validado: {}", correlationId);
             } else {
                 correlationId = UUID.randomUUID().toString();
-                log.debug("Correlation ID generado: {}", correlationId);
+                if (incomingHeaders != null && !incomingHeaders.isEmpty()) {
+                    log.debug("Correlation ID entrante inválido o duplicado ({} valores); generado nuevo UUID: {}",
+                            incomingHeaders.size(), correlationId);
+                } else {
+                    log.debug("Correlation ID generado: {}", correlationId);
+                }
             }
             exchange.getAttributes().put(CORRELATION_ID_ATTR, correlationId);
         }
 
         final String finalCorrelationId = correlationId;
 
-        // Mutar la solicitud hacia los servicios downstream
+        // Sustituir de forma idempotente para evitar duplicación de X-Correlation-Id aguas abajo
         ServerHttpRequest mutatedRequest = exchange.getRequest().mutate()
-                .header(CORRELATION_ID_HEADER, finalCorrelationId)
+                .headers(headers -> headers.set(CORRELATION_ID_HEADER, finalCorrelationId))
                 .build();
 
         ServerWebExchange mutatedExchange = exchange.mutate()
                 .request(mutatedRequest)
                 .build();
 
-        // Inyectar en encabezados de respuesta
+        // Garantizar un único encabezado X-Correlation-Id en la respuesta HTTP retornada al cliente
         mutatedExchange.getResponse().beforeCommit(() -> {
-            if (!mutatedExchange.getResponse().getHeaders().containsKey(CORRELATION_ID_HEADER)) {
-                mutatedExchange.getResponse().getHeaders().set(CORRELATION_ID_HEADER, finalCorrelationId);
-            }
+            mutatedExchange.getResponse().getHeaders().set(CORRELATION_ID_HEADER, finalCorrelationId);
             return Mono.empty();
         });
 
-        // Asegurar que esté presente de inmediato en la respuesta por si se compromete temprano
-        if (!mutatedExchange.getResponse().getHeaders().containsKey(CORRELATION_ID_HEADER)) {
-            mutatedExchange.getResponse().getHeaders().set(CORRELATION_ID_HEADER, finalCorrelationId);
-        }
+        mutatedExchange.getResponse().getHeaders().set(CORRELATION_ID_HEADER, finalCorrelationId);
 
         return next.apply(mutatedExchange);
     }
