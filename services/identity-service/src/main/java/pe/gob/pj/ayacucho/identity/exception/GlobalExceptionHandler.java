@@ -13,6 +13,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.net.URI;
 import java.util.HashMap;
@@ -117,6 +118,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleMalformedJson(HttpMessageNotReadableException ex, HttpServletRequest request) {
         return buildProblemResponse(HttpStatus.BAD_REQUEST, "invalid-request", "Solicitud inválida",
                 "El cuerpo de la solicitud tiene un formato JSON inválido o ilegible.", request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request) {
+        String paramName = ex.getName();
+        return buildProblemResponse(HttpStatus.BAD_REQUEST, "invalid-parameter", "Parámetro inválido",
+                "Formato inválido para el parámetro '" + paramName + "'.", request);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
