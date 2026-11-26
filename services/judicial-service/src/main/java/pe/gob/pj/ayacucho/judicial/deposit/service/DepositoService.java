@@ -12,6 +12,7 @@ import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.DepositoNotFoundException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.ExpedienteNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -150,70 +151,17 @@ public class DepositoService {
     // ── CU-05: Nueva Versión ─────────────────────────────────────────────────
 
     /**
-     * Crea una nueva versión inmutable del depósito en una sola transacción:
-     * 1. Desactiva versión anterior (TRUE → FALSE, trigger lo valida)
-     * 2. Inserta nueva versión con es_vigente = TRUE
-     * 3. Registra historial y auditoría
-     * 4. Registra evento en outbox
+     * Operación legada de versionamiento directo deshabilitada definitivamente (TASK-JUD-DEP-05).
+     * Rechaza cualquier invocación programática sin interactuar con repositorios ni mutar el depósito.
+     *
+     * @deprecated Utilizar el flujo de cuatro ojos {@code MODIFICACION_DEPOSITO} en {@code SolicitudCambioService}.
      */
-    @Transactional
+    @Deprecated(forRemoval = false)
     public DepositoVersionResponse crearNuevaVersion(Long idDeposito,
                                                      NuevaVersionDepositoRequest req,
                                                      UUID idUsuario, String direccionIp) {
-        DepositoJudicial deposito = depositoRepository.findById(idDeposito)
-            .orElseThrow(() -> new DepositoNotFoundException(idDeposito));
-
-        if (deposito.getEstadoDeposito().isTerminal()) {
-            throw new pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException(
-                "No se puede versionar un depósito en estado terminal: " + deposito.getEstadoDeposito());
-        }
-
-        // 1. Desactivar versión vigente anterior (UPDATE SET es_vigente=FALSE)
-        int desactivadas = versionRepository.desactivarVersionesVigentesPrevias(idDeposito);
-        if (desactivadas == 0) {
-            throw new pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException(
-                "No existe versión vigente previa para el depósito id=" + idDeposito);
-        }
-
-        // 2. Insertar nueva versión (es_vigente = TRUE)
-        DepositoVersion nuevaVersion = DepositoVersion.builder()
-            .deposito(deposito)
-            .numeroDeposito(deposito.getNumeroDeposito())
-            .depositante(req.depositante())
-            .moneda(req.moneda())
-            .monto(req.monto())
-            .organoJurisdiccional(req.organoJurisdiccional())
-            .secretario(req.secretario())
-            .demandante(req.demandante())
-            .demandado(req.demandado())
-            .motivoDeposito(req.motivoDeposito())
-            .esVigente(true)
-            .build();
-        DepositoVersion versionGuardada = versionRepository.save(nuevaVersion);
-
-        // 3. Historial de versión
-        HistorialDeposito historial = HistorialDeposito.builder()
-            .deposito(deposito)
-            .idUsuario(idUsuario)
-            .estadoAnterior(deposito.getEstadoDeposito().name())
-            .estadoNuevo(deposito.getEstadoDeposito().name())
-            .observacion("Nueva versión registrada: " + req.motivoCambio())
-            .build();
-        historialRepository.save(historial);
-
-        // 4. Auditoría
-        auditoria.registrar(idUsuario, "DEPOSITO_VERSIONADO", "deposito_version",
-            String.valueOf(versionGuardada.getIdVersion()),
-            "{\"idDeposito\":" + idDeposito + ",\"motivo\":\"" + req.motivoCambio() + "\"}",
-            direccionIp);
-
-        // 5. Outbox
-        outboxService.registrarEvento(
-            "DEPOSITO_VERSIONADO", "deposito_version",
-            String.valueOf(versionGuardada.getIdVersion()),
-            "{\"idDeposito\":" + idDeposito + "}");
-
-        return DepositoVersionResponse.from(versionGuardada);
+        throw new EstadoInvalidoException(
+            "El versionamiento directo de depósitos fue retirado. Utilice el flujo cuatro ojos MODIFICACION_DEPOSITO en /api/v1/solicitudes-cambio.");
     }
 
     // ── Consultas ─────────────────────────────────────────────────────────────

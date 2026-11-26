@@ -182,54 +182,19 @@ class DepositoServiceTest {
     }
 
     @Test
-    @DisplayName("Crear nueva versión debe desactivar la versión anterior e insertar la nueva versión")
-    void crearNuevaVersion_valida_desactivaAnteriorYInsertaNueva() {
+    @DisplayName("crearNuevaVersion legado está inhabilitado y falla sin interactuar con repositorios ni eventos")
+    @SuppressWarnings("deprecation")
+    void crearNuevaVersion_deshabilitado_lanzaEstadoInvalidoSinInteracciones() {
         NuevaVersionDepositoRequest req = new NuevaVersionDepositoRequest(
             "1er Juzgado de Familia Actualizado", "Dr. Sánchez", "Juan Pérez", "Empresa ABC",
             "Empresa ABC SAC", new BigDecimal("1800.00"), "PEN", "Ajuste de monto", "Resolución N° 12"
         );
 
-        DepositoVersion nuevaVersion = DepositoVersion.builder()
-            .idVersion(51L)
-            .deposito(deposito)
-            .numeroDeposito("DEP-2024-0001")
-            .organoJurisdiccional("1er Juzgado de Familia Actualizado")
-            .monto(new BigDecimal("1800.00"))
-            .esVigente(true)
-            .build();
-
-        when(depositoRepository.findById(100L)).thenReturn(Optional.of(deposito));
-        when(versionRepository.desactivarVersionesVigentesPrevias(100L)).thenReturn(1);
-        when(versionRepository.save(any(DepositoVersion.class))).thenReturn(nuevaVersion);
-
-        DepositoVersionResponse resp = depositoService.crearNuevaVersion(100L, req, idUsuario, "127.0.0.1");
-
-        assertThat(resp).isNotNull();
-        assertThat(resp.idVersion()).isEqualTo(51L);
-        assertThat(resp.esVigente()).isTrue();
-
-        verify(versionRepository).desactivarVersionesVigentesPrevias(100L);
-        verify(versionRepository).save(any(DepositoVersion.class));
-        verify(historialRepository).save(any(HistorialDeposito.class));
-        verify(auditoria).registrar(eq(idUsuario), eq("DEPOSITO_VERSIONADO"), eq("deposito_version"), anyString(), anyString(), anyString());
-        verify(outboxService).registrarEvento(eq("DEPOSITO_VERSIONADO"), eq("deposito_version"), anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("Crear nueva versión sobre depósito terminal (COBRADO_TOTAL) debe lanzar EstadoInvalidoException")
-    void crearNuevaVersion_depositoTerminal_lanzaExcepcion() {
-        deposito.setEstadoDeposito(EstadoDeposito.COBRADO_TOTAL);
-        when(depositoRepository.findById(100L)).thenReturn(Optional.of(deposito));
-
-        NuevaVersionDepositoRequest req = new NuevaVersionDepositoRequest(
-            "Juzgado", "Sec", "Dem", "Ddo", "Dep", BigDecimal.TEN, "PEN", null, "Cambio"
-        );
-
         assertThatThrownBy(() -> depositoService.crearNuevaVersion(100L, req, idUsuario, "127.0.0.1"))
             .isInstanceOf(EstadoInvalidoException.class)
-            .hasMessageContaining("terminal");
+            .hasMessageContaining("retirado");
 
-        verify(versionRepository, never()).save(any());
+        verifyNoInteractions(depositoRepository, versionRepository, historialRepository, auditoria, outboxService);
     }
 
     @Test

@@ -405,7 +405,7 @@ class JudicialControllersRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("PERSONAL_JUDICIAL accede a alta, versionado y lecturas; PERSONAL_VALIDADOR solo a lecturas")
+        @DisplayName("PERSONAL_JUDICIAL accede a alta (201) y lecturas (200); POST /versiones legado responde 410 Gone (con o sin body) sin ejecutar servicio")
         void registrarVsValidadorMatrix() throws Exception {
             stubPersonalJudicial();
             stubPersonalValidador();
@@ -416,11 +416,24 @@ class JudicialControllersRbacSecurityTest {
                             .content(validDepositoJson()))
                     .andExpect(status().isCreated());
 
+            // POST /api/v1/depositos/{id}/versiones retirado -> 410 Gone con body y sin body
             mockMvc.perform(post("/api/v1/depositos/1/versiones")
                             .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(validNuevaVersionJson()))
-                    .andExpect(status().isCreated());
+                    .andExpect(status().isGone())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(410))
+                    .andExpect(jsonPath("$.title").value("Endpoint retirado"))
+                    .andExpect(jsonPath("$.type").value("https://pj.ayacucho.gob.pe/errors/endpoint-deprecated"));
+
+            mockMvc.perform(post("/api/v1/depositos/1/versiones")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isGone())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(410));
+
+            verify(depositoService, org.mockito.Mockito.never()).crearNuevaVersion(any(), any(), any(), any());
 
             mockMvc.perform(post("/api/v1/depositos")
                             .header("Authorization", "Bearer " + TOKEN_VALIDADOR)

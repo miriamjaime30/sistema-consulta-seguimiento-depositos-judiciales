@@ -203,27 +203,27 @@ class JudicialIdentityAttributionIntegrationTest {
         }
 
         @Test
-        @DisplayName("POST /api/v1/depositos/{id}/versiones no falla con 500 y pasa el UUID exacto")
-        void nuevaVersionDeposito_noColapsaYAtribuyeUuid() throws Exception {
+        @DisplayName("POST /api/v1/depositos/{id}/versiones legado responde 410 Gone (con o sin body) sin invocar servicio")
+        void nuevaVersionDeposito_legadoRetiradoRetorna410GoneSinInvocarServicio() throws Exception {
             NuevaVersionDepositoRequest req = new NuevaVersionDepositoRequest(
                     "1° Juzgado", "Sec. Flores", "Demandante", "Demandado", "Depositante SAC",
                     new BigDecimal("2000.00"), "PEN", "Motivo", "Actualización por resolución"
             );
-            DepositoVersionResponse resp = new DepositoVersionResponse(
-                    50L, 100L, "DEP-2026-0001", "Depositante SAC", "PEN", new BigDecimal("2000.00"),
-                    "1° Juzgado", "Sec. Flores", "Demandante", "Demandado", "Motivo", UUID.randomUUID(), true, Instant.now()
-            );
-
-            when(depositoService.crearNuevaVersion(eq(100L), any(), eq(userUuid), any())).thenReturn(resp);
 
             mockMvcDeposito.perform(post("/api/v1/depositos/100/versiones")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(req))
                             .principal(authenticatedToken))
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.idVersion").value(50L));
+                    .andExpect(status().isGone())
+                    .andExpect(jsonPath("$.status").value(410))
+                    .andExpect(jsonPath("$.title").value("Endpoint retirado"));
 
-            verify(depositoService).crearNuevaVersion(eq(100L), any(), eq(userUuid), any());
+            mockMvcDeposito.perform(post("/api/v1/depositos/100/versiones")
+                            .principal(authenticatedToken))
+                    .andExpect(status().isGone())
+                    .andExpect(jsonPath("$.status").value(410));
+
+            verifyNoInteractions(depositoService);
         }
     }
 

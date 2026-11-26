@@ -5,12 +5,16 @@ import jakarta.validation.Valid;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.*;
 import pe.gob.pj.ayacucho.judicial.deposit.service.DepositoService;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
+import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -68,16 +72,28 @@ public class DepositoController {
     }
 
     /**
-     * POST /api/v1/depositos/{id}/versiones — Crear nueva versión (CU-05).
+     * POST /api/v1/depositos/{id}/versiones — Endpoint legado retirado definitivamente (TASK-JUD-DEP-05).
+     * Impide modificaciones unilaterales sin flujo cuatro ojos o sobre datos financieros inmutables.
      */
     @PostMapping("/{id}/versiones")
     @PreAuthorize("hasAuthority('DEPOSITO_REGISTRAR')")
-    public ResponseEntity<DepositoVersionResponse> nuevaVersion(
+    public ResponseEntity<ProblemDetail> nuevaVersionDeshabilitada(
             @PathVariable Long id,
-            @Valid @RequestBody NuevaVersionDepositoRequest request,
-            Authentication auth, HttpServletRequest httpReq) {
-        UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
-        return ResponseEntity.status(HttpStatus.CREATED)
-            .body(depositoService.crearNuevaVersion(id, request, idUsuario, httpReq.getRemoteAddr()));
+            HttpServletRequest httpReq) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+            HttpStatus.GONE,
+            "El versionamiento directo de depósitos ha sido deshabilitado definitivamente. "
+                + "Solicite la modificación administrativa mediante el flujo cuatro ojos en "
+                + "/api/v1/solicitudes-cambio (tipoCambio=MODIFICACION_DEPOSITO, depósito id=" + id + ").");
+        problem.setTitle("Endpoint retirado");
+        problem.setType(URI.create("https://pj.ayacucho.gob.pe/errors/endpoint-deprecated"));
+        if (httpReq != null && httpReq.getRequestURI() != null && !httpReq.getRequestURI().isBlank()) {
+            problem.setInstance(URI.create(httpReq.getRequestURI()));
+        }
+        problem.setProperty("timestamp", Instant.now().toString());
+        problem.setProperty("mensaje", problem.getDetail());
+        return ResponseEntity.status(HttpStatus.GONE)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(problem);
     }
 }
