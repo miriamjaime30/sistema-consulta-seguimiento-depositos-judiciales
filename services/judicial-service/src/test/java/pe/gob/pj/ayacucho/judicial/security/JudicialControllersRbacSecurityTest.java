@@ -1061,5 +1061,85 @@ class JudicialControllersRbacSecurityTest {
                             .content(validSolicitudJson()))
                     .andExpect(status().isForbidden());
         }
+
+        @Test
+        @DisplayName("TASK-JUD-DEP-04: POST /api/v1/solicitudes-cambio/{id}/aprobar valida RBAC, cuatro ojos, 200 con idDeposito y 409 sin fuga SQL")
+        void aprobarAltaDeposito_rbacCuatroOjosYConflicto409Rfc7807() throws Exception {
+            stubPersonalJudicial();
+            stubPersonalValidador();
+            stubAdministrador();
+            stubToken("token.solo.rev.val", "val_rev",
+                    List.of("PERSONAL_VALIDADOR"), List.of("ASOCIACION_REVOCAR_VALIDAR"));
+            org.mockito.Mockito.reset(solicitudCambioService);
+
+            // 1. Sin autenticación -> 401
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            // 2. Usuario autorizado con DEPOSITO_VALIDAR -> 200 con idDeposito
+            SolicitudCambioResponse aprobada = new SolicitudCambioResponse(
+                    300L, 700L, 20L, null,
+                    UUID.randomUUID(), UUID.randomUUID(), TipoCambio.ALTA_DEPOSITO,
+                    "{\"numeroDeposito\":\"DEP-2026-0300\"}", EstadoSolicitud.APROBADA,
+                    Instant.parse("2026-11-26T09:00:00Z"), Instant.parse("2026-11-26T09:05:00Z"), null
+            );
+            when(solicitudCambioService.aprobar(eq(300L), any(), any(), any())).thenReturn(aprobada);
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.estadoSolicitud").value("APROBADA"))
+                    .andExpect(jsonPath("$.idDeposito").value(700))
+                    .andExpect(jsonPath("$.tipoCambio").value("ALTA_DEPOSITO"));
+
+            // 3. Sin DEPOSITO_VALIDAR (PERSONAL_JUDICIAL, ADMINISTRADOR, solo ASOCIACION_REVOCAR_VALIDAR) -> 403
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.aprobar(eq(300L), any(), any(), any()))
+                    .thenThrow(new org.springframework.security.access.AccessDeniedException("Requiere DEPOSITO_VALIDAR"));
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer token.solo.rev.val"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            // 4. Autoaprobación por solicitante -> 422 RFC 7807
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.aprobar(eq(300L), any(), any(), any()))
+                    .thenThrow(new pe.gob.pj.ayacucho.judicial.shared.exception.AutoaprobacionException());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(422));
+
+            // 5. Conflicto de número de depósito -> 409 RFC 7807 sin SQL ni constraints internos
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.aprobar(eq(300L), any(), any(), any()))
+                    .thenThrow(new org.springframework.dao.DataIntegrityViolationException(
+                            "could not execute statement",
+                            new RuntimeException("ERROR: duplicate key value violates unique constraint \"deposito_judicial_numero_deposito_key\"")));
+
+            MvcResult conflictRes = mockMvc.perform(post("/api/v1/solicitudes-cambio/300/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isConflict())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(409))
+                    .andExpect(jsonPath("$.detail").value("Ya existe un depósito registrado con el número indicado."))
+                    .andReturn();
+
+            String conflictBody = conflictRes.getResponse().getContentAsString();
+            assertThat(conflictBody)
+                    .doesNotContain("could not execute statement")
+                    .doesNotContain("deposito_judicial_numero_deposito_key")
+                    .doesNotContain("ERROR:")
+                    .doesNotContain("SELECT ");
+        }
     }
 }
