@@ -714,10 +714,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 f.get(15, TimeUnit.SECONDS);
             }
             assertThat(statusesA).containsExactlyInAnyOrder(200, 422);
-            assertThat(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(depA.getIdDeposito())).hasSize(2);
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'deposito_judicial' AND agregado_id = ?",
-                    Integer.class, String.valueOf(depA.getIdDeposito()))).isEqualTo(1);
+            assertAprobacionConcurrenteSinDuplicados(depA.getIdDeposito(), solA, null);
 
             // Escenario B: Mismo validador reintento simultáneo (CyclicBarrier(2)) -> ambos 200 OK sin duplicar versión ni eventos
             DepositoJudicial depB = crearDepositoConVersion(
@@ -742,13 +739,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 f.get(15, TimeUnit.SECONDS);
             }
             assertThat(statusesB).containsExactly(200, 200);
-            assertThat(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(depB.getIdDeposito())).hasSize(2);
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM historial_deposito WHERE id_solicitud_cambio = ?",
-                    Integer.class, solB)).isEqualTo(1);
-            assertThat(jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'deposito_judicial' AND agregado_id = ?",
-                    Integer.class, String.valueOf(depB.getIdDeposito()))).isEqualTo(1);
+            assertAprobacionConcurrenteSinDuplicados(depB.getIdDeposito(), solB, VALIDADOR_1_ID);
 
             // Escenario C: Cambio concurrente a terminal COBRADO_TOTAL comiteado antes de findByIdWithLock
             DepositoJudicial depC = crearDepositoConVersion(
@@ -824,20 +815,71 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
         }
     }
 
+    private void assertAprobacionConcurrenteSinDuplicados(Long idDeposito, Long idSolicitud, UUID validadorEsperado) {
+        SolicitudCambio solEnBd = solicitudRepository.findById(idSolicitud).orElseThrow();
+        assertThat(solEnBd.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        if (validadorEsperado != null) {
+            assertThat(solEnBd.getIdUsuarioValida()).isEqualTo(validadorEsperado);
+        } else {
+            assertThat(solEnBd.getIdUsuarioValida()).isIn(VALIDADOR_1_ID, VALIDADOR_2_ID);
+        }
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_version WHERE id_deposito = ?",
+                Integer.class, idDeposito)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_version WHERE id_deposito = ? AND es_vigente = TRUE",
+                Integer.class, idDeposito)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_version WHERE id_deposito = ? AND es_vigente = FALSE",
+                Integer.class, idDeposito)).isEqualTo(1);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM historial_deposito WHERE id_solicitud_cambio = ?",
+                Integer.class, idSolicitud)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM historial_deposito WHERE id_deposito = ?",
+                Integer.class, idDeposito)).isEqualTo(2);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'solicitud_cambio' AND id_entidad = ? AND accion = 'SOLICITUD_APROBADA'",
+                Integer.class, String.valueOf(idSolicitud))).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'deposito_judicial' AND id_entidad = ? AND accion = 'DEPOSITO_VERSIONADO'",
+                Integer.class, String.valueOf(idDeposito))).isEqualTo(1);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'solicitud_cambio' AND agregado_id = ? AND tipo_evento = 'SOLICITUD_APROBADA'",
+                Integer.class, String.valueOf(idSolicitud))).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'deposito_judicial' AND agregado_id = ? AND tipo_evento = 'DEPOSITO_VERSIONADO'",
+                Integer.class, String.valueOf(idDeposito))).isEqualTo(1);
+    }
+
     private void assertRollbackIntegro(Long idDeposito, Long idSolicitud) {
         SolicitudCambio solEnBd = solicitudRepository.findById(idSolicitud).orElseThrow();
         assertThat(solEnBd.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(solEnBd.getIdUsuarioValida()).isNull();
 
         List<DepositoVersion> versiones = versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(idDeposito);
         assertThat(versiones).hasSize(1);
         assertThat(versiones.get(0).isEsVigente()).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_version WHERE id_deposito = ? AND es_vigente = TRUE",
+                Integer.class, idDeposito)).isEqualTo(1);
 
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM historial_deposito WHERE id_solicitud_cambio = ?",
                 Integer.class, idSolicitud)).isZero();
         assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM historial_deposito WHERE id_deposito = ?",
+                Integer.class, idDeposito)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'solicitud_cambio' AND id_entidad = ? AND accion = 'SOLICITUD_APROBADA'",
                 Integer.class, String.valueOf(idSolicitud))).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'deposito_judicial' AND id_entidad = ? AND accion = 'DEPOSITO_VERSIONADO'",
+                Integer.class, String.valueOf(idDeposito))).isZero();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM outbox_event WHERE agregado_tipo = 'solicitud_cambio' AND agregado_id = ?",
                 Integer.class, String.valueOf(idSolicitud))).isZero();
