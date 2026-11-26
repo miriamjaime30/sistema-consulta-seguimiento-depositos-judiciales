@@ -62,10 +62,25 @@ public class GlobalExceptionHandler {
     })
     public ResponseEntity<ProblemDetail> handleConflict(RuntimeException ex, HttpServletRequest req) {
         log.warn("Conflicto de integridad: {}", ex.getClass().getSimpleName());
-        String mensaje = ex instanceof DataIntegrityViolationException
-            ? "La operación infringe una restricción de integridad de datos"
-            : ex.getMessage();
+        String mensaje = resolveConflictMessage(ex);
         return problem(HttpStatus.CONFLICT, "Conflicto de integridad", "conflict", mensaje, req);
+    }
+
+    private String resolveConflictMessage(RuntimeException ex) {
+        if (!(ex instanceof DataIntegrityViolationException dive)) {
+            return ex.getMessage();
+        }
+        String raw = dive.getMostSpecificCause() != null ? dive.getMostSpecificCause().getMessage() : null;
+        if (raw != null) {
+            String lower = raw.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("uq_solicitud_deposito_abierta")) {
+                return "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito indicado.";
+            }
+            if (lower.contains("uq_solicitud_revocacion_abierta")) {
+                return "Ya existe una solicitud de revocación abierta para la asociación indicada.";
+            }
+        }
+        return "La operación infringe una restricción de integridad de datos";
     }
 
     // ── 422 Unprocessable Entity ───────────────────────────────────────────────

@@ -55,4 +55,10 @@ public interface SolicitudCambioRepository extends JpaRepository<SolicitudCambio
         TipoCambio tipoCambio,
         Collection<EstadoSolicitud> estados
     );
+
+    boolean existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+        Long idDeposito,
+        Collection<TipoCambio> tiposCambio,
+        Collection<EstadoSolicitud> estados
+    );
 }
