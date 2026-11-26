@@ -83,7 +83,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if ("POST".equalsIgnoreCase(method)) {
             return "/api/v1/auth/login".equals(path)
-                    || "/api/v1/auth/refresh".equals(path);
+                    || "/api/v1/auth/refresh".equals(path)
+                    || "/api/v1/auth/password-recovery/request".equals(path)
+                    || "/api/v1/auth/password-recovery/confirm".equals(path);
         }
 
         return false;

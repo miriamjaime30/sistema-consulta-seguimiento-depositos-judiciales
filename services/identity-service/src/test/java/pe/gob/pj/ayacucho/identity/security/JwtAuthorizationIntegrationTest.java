@@ -327,6 +327,33 @@ class JwtAuthorizationIntegrationTest {
                     .andExpect(jsonPath("$.roles[0]", is("ADMINISTRADOR")))
                     .andExpect(jsonPath("$.authorities.length()", is(2)));
         }
+
+        @Test
+        @DisplayName("Rol BENEFICIARIO recibe sus permisos propios mínimos y queda aislado de permisos internos")
+        void beneficiaryRoleClaimsAreIsolatedFromInternalAuthorities() throws Exception {
+            String token = createSignedJwt(
+                    List.of("BENEFICIARIO"),
+                    List.of(
+                            "BENEFICIARIO_EXPEDIENTE_CONSULTAR",
+                            "BENEFICIARIO_DEPOSITO_CONSULTAR",
+                            "REPORTE_PROPIO_CONSULTAR",
+                            "CONSTANCIA_SOLICITAR"
+                    ));
+            SignedJWT signedJWT = SignedJWT.parse(token);
+            when(tokenService.validateAndParseAccessToken(token)).thenReturn(signedJWT.getJWTClaimsSet());
+
+            mockMvc.perform(get("/api/v1/test/beneficiario-deposito")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/v1/test/expediente-consultar")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+
+            mockMvc.perform(post("/api/v1/test/usuario-crear")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     /**
@@ -360,6 +387,12 @@ class JwtAuthorizationIntegrationTest {
         @PreAuthorize("hasAuthority('EXPEDIENTE_CONSULTAR')")
         public ResponseEntity<Map<String, String>> expedienteConsultarEndpoint() {
             return ResponseEntity.ok(Map.of("operacion", "EXPEDIENTE_CONSULTAR ejecutada exitosamente"));
+        }
+
+        @GetMapping("/beneficiario-deposito")
+        @PreAuthorize("hasAuthority('BENEFICIARIO_DEPOSITO_CONSULTAR')")
+        public ResponseEntity<Map<String, String>> beneficiarioDepositoEndpoint() {
+            return ResponseEntity.ok(Map.of("operacion", "BENEFICIARIO_DEPOSITO_CONSULTAR ejecutada exitosamente"));
         }
 
         @PostMapping("/asociacion-revocar-solicitar")

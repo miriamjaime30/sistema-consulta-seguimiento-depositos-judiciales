@@ -77,7 +77,9 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
                 .requestMatchers(HttpMethod.POST,
                         "/api/v1/auth/login",
-                        "/api/v1/auth/refresh").permitAll()
+                        "/api/v1/auth/refresh",
+                        "/api/v1/auth/password-recovery/request",
+                        "/api/v1/auth/password-recovery/confirm").permitAll()
                 .requestMatchers(
                         "/actuator/health",
                         "/actuator/prometheus",

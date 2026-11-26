@@ -430,6 +430,20 @@ class JwtAuthenticationFilterTest {
         }
 
         @Test
+        @DisplayName("Omite rutas públicas de recuperación de contraseña pero exige filtro en change-password")
+        void shouldNotFilter_recoveryRoutesAndChangePassword() {
+            when(request.getMethod()).thenReturn("POST");
+            when(request.getServletPath()).thenReturn("/api/v1/auth/password-recovery/request");
+            assertThat(filter.shouldNotFilter(request)).isTrue();
+
+            when(request.getServletPath()).thenReturn("/api/v1/auth/password-recovery/confirm");
+            assertThat(filter.shouldNotFilter(request)).isTrue();
+
+            when(request.getServletPath()).thenReturn("/api/v1/auth/change-password");
+            assertThat(filter.shouldNotFilter(request)).isFalse();
+        }
+
+        @Test
         @DisplayName("Resuelve correctamente el path cuando existe context path (ej. /identity)")
         void shouldNotFilter_respectsContextPath() {
             when(request.getMethod()).thenReturn("POST");

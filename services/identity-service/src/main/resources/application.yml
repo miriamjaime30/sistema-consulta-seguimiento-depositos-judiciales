@@ -53,6 +53,12 @@ security:
       max-attempts: 5                             # Umbral predeterminado (OBS-04)
       lock-duration-minutes: 30                   # Bloqueo temporal (OBS-04)
       window-minutes: 15                          # Ventana de conteo (OBS-04)
+    recovery:
+      token-expiration-minutes: 15                # TTL estricto de tokens efímeros (RF-04)
+      window-minutes: 15                          # Ventana distribuida Redis anti-abuso
+      request-max-per-ip: 5
+      request-max-per-email: 3
+      confirm-max-per-ip: 10
 
 # ── Actuator y Observabilidad (DT-10, AC-02) ──────────────────────
 management:

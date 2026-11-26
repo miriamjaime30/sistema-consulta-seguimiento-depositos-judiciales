@@ -96,6 +96,22 @@ public class GlobalExceptionHandler {
         return buildProblemResponse(HttpStatus.SERVICE_UNAVAILABLE, "service-unavailable", "Servicio no disponible", ex.getMessage(), request);
     }
 
+    @ExceptionHandler(InvalidRecoveryTokenException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidRecoveryToken(
+            InvalidRecoveryTokenException ex,
+            HttpServletRequest request) {
+        return buildProblemResponse(HttpStatus.BAD_REQUEST, "invalid-recovery-token",
+                "Token de recuperación inválido", ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(RecoveryRateLimitExceededException.class)
+    public ResponseEntity<ProblemDetail> handleRecoveryRateLimit(
+            RecoveryRateLimitExceededException ex,
+            HttpServletRequest request) {
+        return buildProblemResponse(HttpStatus.TOO_MANY_REQUESTS, "recovery-rate-limit-exceeded",
+                "Límite de solicitudes excedido", ex.getMessage(), request);
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex, HttpServletRequest request) {
         Map<String, String> errors = new HashMap<>();
