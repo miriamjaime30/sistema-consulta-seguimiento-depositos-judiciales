@@ -815,6 +815,79 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
         }
     }
 
+    @Test
+    @Order(6)
+    @DisplayName("06. Consistencia financiera en PG16: discrepancia individual en numeroDeposito, depositante, monto y moneda")
+    void consistenciaFinancieraCuatroCamposPostgres() {
+        // 1. numeroDeposito
+        DepositoJudicial depNum = crearDepositoConVersion(
+                "DEP-2026-DEP05-FIN-NUM",
+                "Consignante Num S.A.",
+                "PEN",
+                new BigDecimal("1900.00"),
+                EstadoDeposito.PENDIENTE_PROVEIDO,
+                null, null, null);
+        long solNum = registrarModificacionService(depNum.getIdDeposito(), "Juzgado Fin Num");
+        jdbcTemplate.update(
+                "UPDATE deposito_judicial SET numero_deposito = ? WHERE id_deposito = ?",
+                "DEP-2026-DEP05-FIN-NUM-ALT", depNum.getIdDeposito());
+        assertThatThrownBy(() -> solicitudService.aprobar(solNum, VALIDADOR_1_ID, "10.0.0.11"))
+                .isInstanceOf(EstadoInvalidoException.class)
+                .hasMessageContaining("Inconsistencia financiera");
+        assertRollbackIntegro(depNum.getIdDeposito(), solNum);
+
+        // 2. depositante
+        DepositoJudicial depDep = crearDepositoConVersion(
+                "DEP-2026-DEP05-FIN-DEP",
+                "Consignante Original S.A.",
+                "PEN",
+                new BigDecimal("1950.00"),
+                EstadoDeposito.DISPONIBLE_COBRO,
+                null, null, null);
+        long solDep = registrarModificacionService(depDep.getIdDeposito(), "Juzgado Fin Dep");
+        jdbcTemplate.update(
+                "UPDATE deposito_judicial SET depositante = ? WHERE id_deposito = ?",
+                "Consignante Alterado S.A.", depDep.getIdDeposito());
+        assertThatThrownBy(() -> solicitudService.aprobar(solDep, VALIDADOR_1_ID, "10.0.0.12"))
+                .isInstanceOf(EstadoInvalidoException.class)
+                .hasMessageContaining("Inconsistencia financiera");
+        assertRollbackIntegro(depDep.getIdDeposito(), solDep);
+
+        // 3. monto
+        DepositoJudicial depMnt = crearDepositoConVersion(
+                "DEP-2026-DEP05-FIN-MNT",
+                "Consignante Mnt S.A.",
+                "PEN",
+                new BigDecimal("2000.00"),
+                EstadoDeposito.OBSERVADO,
+                null, null, null);
+        long solMnt = registrarModificacionService(depMnt.getIdDeposito(), "Juzgado Fin Mnt");
+        jdbcTemplate.update(
+                "UPDATE deposito_judicial SET monto = 2550.00 WHERE id_deposito = ?",
+                depMnt.getIdDeposito());
+        assertThatThrownBy(() -> solicitudService.aprobar(solMnt, VALIDADOR_1_ID, "10.0.0.13"))
+                .isInstanceOf(EstadoInvalidoException.class)
+                .hasMessageContaining("Inconsistencia financiera");
+        assertRollbackIntegro(depMnt.getIdDeposito(), solMnt);
+
+        // 4. moneda
+        DepositoJudicial depMon = crearDepositoConVersion(
+                "DEP-2026-DEP05-FIN-MON",
+                "Consignante Mon S.A.",
+                "PEN",
+                new BigDecimal("2050.00"),
+                EstadoDeposito.PENDIENTE_PROVEIDO,
+                null, null, null);
+        long solMon = registrarModificacionService(depMon.getIdDeposito(), "Juzgado Fin Mon");
+        jdbcTemplate.update(
+                "UPDATE deposito_judicial SET moneda = 'USD' WHERE id_deposito = ?",
+                depMon.getIdDeposito());
+        assertThatThrownBy(() -> solicitudService.aprobar(solMon, VALIDADOR_1_ID, "10.0.0.14"))
+                .isInstanceOf(EstadoInvalidoException.class)
+                .hasMessageContaining("Inconsistencia financiera");
+        assertRollbackIntegro(depMon.getIdDeposito(), solMon);
+    }
+
     private void assertAprobacionConcurrenteSinDuplicados(Long idDeposito, Long idSolicitud, UUID validadorEsperado) {
         SolicitudCambio solEnBd = solicitudRepository.findById(idSolicitud).orElseThrow();
         assertThat(solEnBd.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
