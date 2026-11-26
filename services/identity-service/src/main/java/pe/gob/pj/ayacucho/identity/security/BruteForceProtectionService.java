@@ -75,4 +75,16 @@ public interface BruteForceProtectionService {
      * @throws DistributedProtectionUnavailableException       si Redis no está disponible o devuelve un resultado anómalo
      */
     boolean checkNotBlockedAndResetAttempts(String identifier);
+
+    /**
+     * Establece explícitamente un bloqueo temporal en Redis para el identificador suministrado
+     * por la duración configurada en {@code lockDurationMinutes} y elimina su contador de intentos.
+     * Utilizado para propagar bloqueos hacia alias (ej. correo de una cuenta bloqueada por username)
+     * para mitigar H-ID11-02 (TASK-ID-15).
+     *
+     * @param identifier identificador de inicio de sesión ({@code username} o {@code correo})
+     * @throws IllegalArgumentException                  si el identificador es nulo o vacío
+     * @throws DistributedProtectionUnavailableException si Redis no está disponible o devuelve un resultado anómalo
+     */
+    void block(String identifier);
 }

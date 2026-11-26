@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import pe.gob.pj.ayacucho.identity.config.BruteForceProperties;
 import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -185,6 +186,23 @@ public class BruteForceProtectionServiceImpl implements BruteForceProtectionServ
             }
 
             return result == 1L;
+        } catch (DataAccessException | RedisException ex) {
+            throw handleRedisFailure(ex);
+        }
+    }
+
+    @Override
+    public void block(String identifier) {
+        String normalizedId = normalizeIdentifier(identifier);
+        validateConfiguration();
+
+        String blockedKey = BLOCKED_KEY_PREFIX + normalizedId;
+        String attemptsKey = ATTEMPTS_KEY_PREFIX + normalizedId;
+        long lockSeconds = Math.multiplyExact((long) properties.getLockDurationMinutes(), 60L);
+
+        try {
+            redisTemplate.opsForValue().set(blockedKey, "1", Duration.ofSeconds(lockSeconds));
+            redisTemplate.delete(attemptsKey);
         } catch (DataAccessException | RedisException ex) {
             throw handleRedisFailure(ex);
         }

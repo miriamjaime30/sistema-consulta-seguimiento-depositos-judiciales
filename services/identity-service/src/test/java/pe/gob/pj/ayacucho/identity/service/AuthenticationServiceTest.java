@@ -265,6 +265,7 @@ class AuthenticationServiceTest {
                     .hasMessage(AuthenticationServiceImpl.ACCOUNT_LOCKED_MESSAGE);
 
             verify(bruteForceProtectionService).recordFailedAttempt("mvalenzuela");
+            verify(bruteForceProtectionService).block("validador@example.test");
             verify(bruteForceProtectionService, never()).checkNotBlockedAndResetAttempts(anyString());
             verify(bruteForceProtectionService, never()).resetAttempts(anyString());
             verifyNoInteractions(tokenService);
@@ -301,6 +302,7 @@ class AuthenticationServiceTest {
 
             verifyNoInteractions(passwordEncoder, tokenService);
             verify(bruteForceProtectionService, never()).recordFailedAttempt(anyString());
+            verify(bruteForceProtectionService).block("validador@example.test");
         }
 
         @Test

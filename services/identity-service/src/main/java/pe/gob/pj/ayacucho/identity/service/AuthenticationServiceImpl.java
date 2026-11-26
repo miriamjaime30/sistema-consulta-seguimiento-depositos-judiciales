@@ -124,6 +124,8 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         String canonicalId = usuario.getUsername().trim().toLowerCase(Locale.ROOT);
 
         if (!canonicalId.equals(normalizedInput) && bruteForceProtectionService.isBlocked(canonicalId)) {
+            // H-ID11-02: Propagar bloqueo al alias de correo para que futuras peticiones corten en Paso 2
+            bruteForceProtectionService.block(normalizedInput);
             throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
         }
 
@@ -131,6 +133,13 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         if (!passwordMatches) {
             boolean locked = bruteForceProtectionService.recordFailedAttempt(canonicalId);
             if (locked) {
+                // H-ID11-02: Si se alcanza el umbral de bloqueo, propagar el bloqueo al correo
+                if (usuario.getCorreo() != null && !usuario.getCorreo().isBlank()) {
+                    String canonicalEmail = usuario.getCorreo().trim().toLowerCase(Locale.ROOT);
+                    if (!canonicalEmail.equals(canonicalId)) {
+                        bruteForceProtectionService.block(canonicalEmail);
+                    }
+                }
                 throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
             }
             throw new InvalidCredentialsException(INVALID_CREDENTIALS_MESSAGE);

@@ -23,12 +23,14 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 import pe.gob.pj.ayacucho.identity.config.BruteForceProperties;
 import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -763,6 +766,50 @@ class BruteForceProtectionServiceTest {
                     new DistributedProtectionUnavailableException("Servicio no disponible", cause);
             assertThat(withCause.getMessage()).isEqualTo("Servicio no disponible");
             assertThat(withCause.getCause()).isSameAs(cause);
+        }
+    }
+
+    // =========================================================================
+    // 5. Método block y propagación de bloqueo a alias (TASK-ID-15 / H-ID11-02)
+    // =========================================================================
+
+    @Nested
+    @DisplayName("5. Método block para propagación de bloqueo a alias (H-ID11-02)")
+    class MetodoBlockTests {
+
+        @Mock
+        private ValueOperations<String, String> valueOperations;
+
+        @Test
+        @DisplayName("block establece clave auth:blocked con TTL y elimina auth:attempts")
+        void blockSetsKeyWithTtlAndDeletesAttempts() {
+            when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+            service.block("usuario.alias@example.test");
+
+            verify(valueOperations).set("auth:blocked:usuario.alias@example.test", "1", Duration.ofSeconds(1800));
+            verify(redisTemplate).delete("auth:attempts:usuario.alias@example.test");
+        }
+
+        @Test
+        @DisplayName("block lanza DistributedProtectionUnavailableException si Redis falla")
+        void blockFailsClosedOnRedisError() {
+            when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+            doThrow(new RedisConnectionFailureException("Conn error"))
+                    .when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+
+            assertThatThrownBy(() -> service.block("usuario.alias@example.test"))
+                    .isInstanceOf(DistributedProtectionUnavailableException.class);
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = {"   ", "\t", "\n  \r"})
+        @DisplayName("block rechaza identificador nulo o en blanco")
+        void blockRejectsNullOrBlankIdentifier(String invalidId) {
+            assertThatThrownBy(() -> service.block(invalidId))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verifyNoInteractions(redisTemplate);
         }
     }
 }
