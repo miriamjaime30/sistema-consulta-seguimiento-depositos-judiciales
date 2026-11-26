@@ -20,6 +20,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -31,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
@@ -85,6 +87,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -180,6 +183,9 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
 
     @SpyBean
     private OutboxService outboxService;
+
+    @SpyBean
+    private AuditoriaJudicialService auditoriaService;
 
     @MockBean
     private JwtTokenValidator tokenValidator;
@@ -886,6 +892,67 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 .isInstanceOf(EstadoInvalidoException.class)
                 .hasMessageContaining("Inconsistencia financiera");
         assertRollbackIntegro(depMon.getIdDeposito(), solMon);
+    }
+
+    @Test
+    @Order(7)
+    @DisplayName("07. Rollback integral en PG16 ante fallo de auditoría (SOLICITUD_APROBADA) y violación de trigger trg_deposito_version_inmutabilidad")
+    void rollbackPorFalloAuditoriaYTriggerSqlPostgres() {
+        // C1. Fallo de auditoría en SOLICITUD_APROBADA después de haber registrado DEPOSITO_VERSIONADO
+        DepositoJudicial depAud = crearDepositoConVersion(
+                "DEP-2026-DEP05-RB-AUD",
+                "Consignante RB Aud",
+                "PEN",
+                new BigDecimal("2150.00"),
+                EstadoDeposito.DISPONIBLE_COBRO,
+                null, null, null);
+        long solAud = registrarModificacionService(depAud.getIdDeposito(), "Juzgado RB Aud");
+        Long idDepAud = depAud.getIdDeposito();
+
+        try {
+            doThrow(new IllegalStateException("Error simulado auditoria SOLICITUD_APROBADA"))
+                    .when(auditoriaService)
+                    .registrar(any(), eq("SOLICITUD_APROBADA"), eq("solicitud_cambio"),
+                            eq(String.valueOf(solAud)), any(), any());
+
+            assertThatThrownBy(() -> solicitudService.aprobar(solAud, VALIDADOR_1_ID, "10.0.0.15"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("SOLICITUD_APROBADA");
+
+            verify(auditoriaService).registrar(
+                    eq(VALIDADOR_1_ID), eq("DEPOSITO_VERSIONADO"), eq("deposito_judicial"),
+                    eq(String.valueOf(idDepAud)), any(), eq("10.0.0.15"));
+        } finally {
+            Mockito.reset(auditoriaService);
+        }
+        assertRollbackIntegro(idDepAud, solAud);
+
+        // C2. Fallo SQL real por trigger trg_deposito_version_inmutabilidad dentro de la misma transacción de aprobar()
+        DepositoJudicial depTrg = crearDepositoConVersion(
+                "DEP-2026-DEP05-RB-TRG",
+                "Consignante RB Trigger",
+                "PEN",
+                new BigDecimal("2250.00"),
+                EstadoDeposito.OBSERVADO,
+                null, null, null);
+        long solTrg = registrarModificacionService(depTrg.getIdDeposito(), "Juzgado RB Trigger");
+        Long idDepTrg = depTrg.getIdDeposito();
+
+        try {
+            doAnswer(invocation -> {
+                jdbcTemplate.update(
+                        "UPDATE deposito_version SET es_vigente = TRUE WHERE id_deposito = ? AND es_vigente = FALSE",
+                        idDepTrg);
+                return invocation.getArgument(0);
+            }).when(historialRepository).save(any(HistorialDeposito.class));
+
+            assertThatThrownBy(() -> solicitudService.aprobar(solTrg, VALIDADOR_1_ID, "10.0.0.16"))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageContaining("deposito_version");
+        } finally {
+            Mockito.reset(historialRepository);
+        }
+        assertRollbackIntegro(idDepTrg, solTrg);
     }
 
     private void assertAprobacionConcurrenteSinDuplicados(Long idDeposito, Long idSolicitud, UUID validadorEsperado) {
