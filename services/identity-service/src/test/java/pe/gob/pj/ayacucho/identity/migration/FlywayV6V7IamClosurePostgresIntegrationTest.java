@@ -73,20 +73,20 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                     "VALUES ('SEED_PRE_UPGRADE', 'usuario', 'pre-1', '{\"preserved\":true}'::jsonb)");
         }
 
-        // 3. Migrar normalmente hasta la última versión (V4 -> V5 -> V6 -> V7) sin out-of-order
+        // 3. Migrar normalmente hasta la última versión (V4 -> V5 -> V6 -> V7 -> V8) sin out-of-order
         Flyway upgradeFlyway = Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
                 .outOfOrder(false)
                 .load();
-        assertThat(upgradeFlyway.migrate().migrationsExecuted).isEqualTo(4);
+        assertThat(upgradeFlyway.migrate().migrationsExecuted).isEqualTo(5);
 
         MigrationInfo current = upgradeFlyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("7");
+        assertThat(current.getVersion().getVersion()).isEqualTo("8");
         assertThat(upgradeFlyway.info().applied())
                 .extracting(info -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 
         // 4. Validar preservación de datos y matriz RBAC en PostgreSQL 16
         try (Connection adminConn = DriverManager.getConnection(
@@ -131,19 +131,26 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                             "ASOCIACION_CONSULTAR"
                     );
 
-            // El trigger bloquea UPDATE/DELETE incluso al propietario identity_admin
+            // El trigger bloquea UPDATE/DELETE/TRUNCATE incluso al propietario identity_admin (SQLSTATE 42501)
             assertThatThrownBy(() -> stmt.execute(
                     "UPDATE auditoria_identity SET operacion = 'ALTERADA' WHERE entidad = 'usuario'"))
                     .isInstanceOf(SQLException.class)
-                    .hasMessageContaining("solo inserción");
+                    .hasMessageContaining("solo inserción")
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
 
             assertThatThrownBy(() -> stmt.execute(
                     "DELETE FROM auditoria_identity WHERE entidad = 'usuario'"))
                     .isInstanceOf(SQLException.class)
-                    .hasMessageContaining("solo inserción");
+                    .hasMessageContaining("solo inserción")
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+            assertThatThrownBy(() -> stmt.execute("TRUNCATE TABLE auditoria_identity"))
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageContaining("solo inserción")
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
         }
 
-        // 5. Verificación real conectando como rol runtime identity_app (AC-01)
+        // 5. Verificación real conectando como rol runtime identity_app (AC-01, AUD-F3)
         try (Connection appConn = DriverManager.getConnection(
                 postgres.getJdbcUrl(), "identity_app", "app_test_pass");
              Statement appStmt = appConn.createStatement()) {
@@ -158,7 +165,7 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                 assertThat(rs.getInt(1)).isEqualTo(1);
             }
 
-            // identity_app NO puede actualizar ni eliminar registros (privilegio revocado / SQLSTATE 42501)
+            // identity_app NO puede actualizar, eliminar ni truncar registros (SQLSTATE 42501)
             assertThatThrownBy(() -> appStmt.execute(
                     "UPDATE auditoria_identity SET operacion = 'TAMPERED' WHERE operacion = 'APP_AUDIT_OK'"))
                     .isInstanceOf(SQLException.class)
@@ -168,6 +175,80 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                     "DELETE FROM auditoria_identity WHERE operacion = 'APP_AUDIT_OK'"))
                     .isInstanceOf(SQLException.class)
                     .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+            assertThatThrownBy(() -> appStmt.execute("TRUNCATE TABLE auditoria_identity"))
+                    .isInstanceOf(SQLException.class)
+                    .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+            // Verificación transaccional explícita: un fallo de TRUNCATE aborta y revierte la transacción completa
+            appConn.setAutoCommit(false);
+            try {
+                appStmt.execute("INSERT INTO auditoria_identity (operacion, entidad, id_entidad, detalles) " +
+                        "VALUES ('TX_ROLLBACK_AUDIT', 'sesion', '999', '{}'::jsonb)");
+                assertThatThrownBy(() -> appStmt.execute("TRUNCATE TABLE auditoria_identity"))
+                        .isInstanceOf(SQLException.class)
+                        .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+            } finally {
+                appConn.rollback();
+                appConn.setAutoCommit(true);
+            }
+
+            try (ResultSet rs = appStmt.executeQuery(
+                    "SELECT COUNT(*) FROM auditoria_identity WHERE operacion = 'TX_ROLLBACK_AUDIT'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isZero();
+            }
+            try (ResultSet rs = appStmt.executeQuery("SELECT COUNT(*) FROM auditoria_identity")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("AUD-F3: Los triggers protegen contra UPDATE, DELETE y TRUNCATE incluso cuando el rol runtime se crea después de V7/V8")
+    void triggersProtectEvenWhenRuntimeRoleCreatedAfterV7AndV8() throws Exception {
+        try (PostgreSQLContainer<?> isolatedPg = new PostgreSQLContainer<>("postgres:16-alpine")
+                .withDatabaseName("identity_late_role_db")
+                .withUsername("identity_admin")
+                .withPassword("admin_test_pass")) {
+            isolatedPg.start();
+
+            Flyway.configure()
+                    .dataSource(isolatedPg.getJdbcUrl(), isolatedPg.getUsername(), isolatedPg.getPassword())
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+
+            // Simular creación tardía de identity_app DESPUÉS de V7/V8, incluso con GRANT amplio
+            try (Connection adminConn = DriverManager.getConnection(
+                    isolatedPg.getJdbcUrl(), isolatedPg.getUsername(), isolatedPg.getPassword());
+                 Statement stmt = adminConn.createStatement()) {
+                stmt.execute("CREATE ROLE identity_app WITH LOGIN PASSWORD 'late_app_pass'");
+                stmt.execute("GRANT CONNECT ON DATABASE identity_late_role_db TO identity_app");
+                stmt.execute("GRANT USAGE ON SCHEMA public TO identity_app");
+                stmt.execute("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLE auditoria_identity TO identity_app");
+                stmt.execute("GRANT USAGE, SELECT ON SEQUENCE auditoria_identity_id_auditoria_seq TO identity_app");
+            }
+
+            try (Connection lateAppConn = DriverManager.getConnection(
+                    isolatedPg.getJdbcUrl(), "identity_app", "late_app_pass");
+                 Statement lateStmt = lateAppConn.createStatement()) {
+                lateStmt.execute("INSERT INTO auditoria_identity (operacion, entidad, id_entidad, detalles) " +
+                        "VALUES ('LATE_ROLE_OK', 'sesion', '1', '{}'::jsonb)");
+
+                assertThatThrownBy(() -> lateStmt.execute("UPDATE auditoria_identity SET operacion = 'HACK'"))
+                        .isInstanceOf(SQLException.class)
+                        .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+                assertThatThrownBy(() -> lateStmt.execute("DELETE FROM auditoria_identity"))
+                        .isInstanceOf(SQLException.class)
+                        .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+
+                assertThatThrownBy(() -> lateStmt.execute("TRUNCATE TABLE auditoria_identity"))
+                        .isInstanceOf(SQLException.class)
+                        .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("42501"));
+            }
         }
     }
 

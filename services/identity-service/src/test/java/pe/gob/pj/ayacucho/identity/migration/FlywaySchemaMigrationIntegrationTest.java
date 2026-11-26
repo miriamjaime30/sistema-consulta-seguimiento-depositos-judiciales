@@ -45,19 +45,19 @@ class FlywaySchemaMigrationIntegrationTest {
                 .load();
 
         int appliedMigrations = flyway.migrate().migrationsExecuted;
-        assertThat(appliedMigrations).isEqualTo(7);
+        assertThat(appliedMigrations).isEqualTo(8);
 
-        // 2. Verificar historial completo de Flyway en orden V1 -> V7
+        // 2. Verificar historial completo de Flyway en orden V1 -> V8
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSize(7);
+        assertThat(applied).hasSize(8);
         assertThat(applied)
                 .extracting(info -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
 
         MigrationInfo current = flyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("7");
-        assertThat(current.getDescription()).isEqualTo("harden auditoria immutability and add password reset token");
+        assertThat(current.getVersion().getVersion()).isEqualTo("8");
+        assertThat(current.getDescription()).isEqualTo("prevent auditoria identity truncate");
         assertThat(current.getState().isApplied()).isTrue();
 
         // 3. Inspeccionar metadatos de la base de datos
