@@ -26,6 +26,26 @@ public interface UsuarioRepository extends JpaRepository<Usuario, UUID> {
 
     boolean existsByCorreo(String correo);
 
+    boolean existsByUsernameIgnoreCase(String username);
+
+    boolean existsByCorreoIgnoreCase(String correo);
+
+    Optional<Usuario> findByUsernameIgnoreCase(String username);
+
+    Optional<Usuario> findByCorreoIgnoreCase(String correo);
+
+    /**
+     * Cuenta la cantidad de usuarios activos que poseen el rol ADMINISTRADOR.
+     * Utilizado para prevenir la pérdida del último administrador activo del sistema (TASK-ID-15).
+     *
+     * @return número de administradores activos
+     */
+    @Query("SELECT COUNT(DISTINCT u) FROM Usuario u " +
+            "JOIN u.usuarioRoles ur " +
+            "JOIN ur.rol r " +
+            "WHERE r.nombreRol = 'ADMINISTRADOR' AND u.estado = true")
+    long countActiveAdministrators();
+
     @Query("SELECT DISTINCT u FROM Usuario u " +
             "LEFT JOIN FETCH u.usuarioRoles ur " +
             "LEFT JOIN FETCH ur.rol r " +

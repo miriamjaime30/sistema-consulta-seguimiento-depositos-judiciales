@@ -81,5 +81,29 @@ class UsuarioRepositoryAuthQueryTest {
         // 3. Usuario inexistente devuelve vacío
         assertThat(usuarioRepository.findByNormalizedIdentifierWithRolesAndPermissions("inexistente"))
                 .isEmpty();
+
+        // 4. Métodos case-insensitive agregados para TASK-ID-15 (H-ID11-04)
+        assertThat(usuarioRepository.existsByUsernameIgnoreCase("mvalenzuela")).isTrue();
+        assertThat(usuarioRepository.existsByUsernameIgnoreCase("MVALENZUELA")).isTrue();
+        assertThat(usuarioRepository.existsByCorreoIgnoreCase("validador@example.test")).isTrue();
+        assertThat(usuarioRepository.existsByCorreoIgnoreCase("VALIDADOR@EXAMPLE.TEST")).isTrue();
+        assertThat(usuarioRepository.existsByUsernameIgnoreCase("noexiste")).isFalse();
+        assertThat(usuarioRepository.existsByCorreoIgnoreCase("noexiste@example.test")).isFalse();
+
+        // 5. countActiveAdministrators
+        assertThat(usuarioRepository.countActiveAdministrators()).isZero();
+
+        Rol rolAdmin = new Rol("ADMINISTRADOR", "Admin role");
+        entityManager.persist(rolAdmin);
+        Usuario admin = new Usuario("Admin", "Root", "admin.root", "admin@pj.gob.pe", "hash");
+        admin.addRol(rolAdmin);
+        usuarioRepository.saveAndFlush(admin);
+
+        assertThat(usuarioRepository.countActiveAdministrators()).isEqualTo(1L);
+
+        // Si el admin está inactivo, no debe contarse como activo
+        admin.setEstado(false);
+        usuarioRepository.saveAndFlush(admin);
+        assertThat(usuarioRepository.countActiveAdministrators()).isZero();
     }
 }
