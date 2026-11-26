@@ -135,13 +135,19 @@ public class SolicitudCambioService {
              beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository, outboxService, objectMapper);
     }
 
+    /**
+     * Constructor principal gestionado por Spring con inyección obligatoria (fail-fast) de
+     * todos los repositorios requeridos para registro, validación y aprobación transaccional.
+     * Únicamente {@code auditoriaRepository} conserva inyección opcional al usarse solo en
+     * la consulta de historial de actuaciones con degradación controlada.
+     */
     @Autowired
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
                                   DepositoJudicialRepository depositoRepository,
-                                  @Autowired(required = false) DepositoVersionRepository versionRepository,
-                                  @Autowired(required = false) HistorialDepositoRepository historialRepository,
+                                  DepositoVersionRepository versionRepository,
+                                  HistorialDepositoRepository historialRepository,
                                   ExpedienteRepository expedienteRepository,
-                                  @Autowired(required = false) BeneficiarioRepository beneficiarioRepository,
+                                  BeneficiarioRepository beneficiarioRepository,
                                   BeneficiarioExpedienteRepository asociacionRepository,
                                   AuditoriaJudicialService auditoria,
                                   @Autowired(required = false) AuditoriaJudicialRepository auditoriaRepository,

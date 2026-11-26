@@ -19,6 +19,7 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
+import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
@@ -28,6 +29,8 @@ import pe.gob.pj.ayacucho.judicial.change_request.repository.SolicitudCambioRepo
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
@@ -56,7 +59,13 @@ class SolicitudCambioPaginacionServiceTest {
     @Mock
     private DepositoJudicialRepository depositoRepository;
     @Mock
+    private DepositoVersionRepository versionRepository;
+    @Mock
+    private HistorialDepositoRepository historialRepository;
+    @Mock
     private ExpedienteRepository expedienteRepository;
+    @Mock
+    private BeneficiarioRepository beneficiarioRepository;
     @Mock
     private BeneficiarioExpedienteRepository asociacionRepository;
     @Mock
@@ -83,8 +92,9 @@ class SolicitudCambioPaginacionServiceTest {
     @BeforeEach
     void setUp() {
         solicitudService = new SolicitudCambioService(
-            solicitudRepository, depositoRepository, expedienteRepository,
-            asociacionRepository, auditoria, auditoriaRepository, outboxService, objectMapper);
+            solicitudRepository, depositoRepository, versionRepository, historialRepository,
+            expedienteRepository, beneficiarioRepository, asociacionRepository,
+            auditoria, auditoriaRepository, outboxService, objectMapper);
     }
 
     @Test

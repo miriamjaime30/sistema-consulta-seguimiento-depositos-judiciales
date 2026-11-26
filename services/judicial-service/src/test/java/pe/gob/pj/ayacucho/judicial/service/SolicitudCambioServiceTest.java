@@ -50,6 +50,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.UnsatisfiedDependencyException;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
@@ -1377,5 +1379,94 @@ class SolicitudCambioServiceTest {
         assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("outbox");
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04-HARDEN-01 (H1): Spring exige repositorios indispensables (fail-fast) y permite omitir únicamente auditoriaRepository")
+    void springInyeccionFailFast_exigeRepositoriosDeAltaDepositoYOpcionalidadControladaEnAuditoria() {
+        for (String omitido : List.of("historialRepository", "versionRepository", "beneficiarioRepository")) {
+            try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext()) {
+                if (!"historialRepository".equals(omitido)) {
+                    ctx.registerBean(HistorialDepositoRepository.class, () -> historialRepository);
+                }
+                if (!"versionRepository".equals(omitido)) {
+                    ctx.registerBean(DepositoVersionRepository.class, () -> versionRepository);
+                }
+                if (!"beneficiarioRepository".equals(omitido)) {
+                    ctx.registerBean(BeneficiarioRepository.class, () -> beneficiarioRepository);
+                }
+                ctx.registerBean(SolicitudCambioRepository.class, () -> solicitudRepository);
+                ctx.registerBean(DepositoJudicialRepository.class, () -> depositoRepository);
+                ctx.registerBean(ExpedienteRepository.class, () -> expedienteRepository);
+                ctx.registerBean(BeneficiarioExpedienteRepository.class, () -> asociacionRepository);
+                ctx.registerBean(AuditoriaJudicialService.class, () -> auditoria);
+                ctx.registerBean(OutboxService.class, () -> outboxService);
+                ctx.registerBean(ObjectMapper.class, () -> objectMapper);
+                ctx.register(SolicitudCambioService.class);
+
+                assertThatThrownBy(ctx::refresh)
+                    .as("El contexto Spring debe fallar al iniciar cuando falta %s", omitido)
+                    .isInstanceOf(UnsatisfiedDependencyException.class);
+            }
+        }
+
+        // Con todas las dependencias productivas requeridas presentes y sin AuditoriaJudicialRepository sí inicia
+        try (AnnotationConfigApplicationContext okCtx = new AnnotationConfigApplicationContext()) {
+            okCtx.registerBean(SolicitudCambioRepository.class, () -> solicitudRepository);
+            okCtx.registerBean(DepositoJudicialRepository.class, () -> depositoRepository);
+            okCtx.registerBean(DepositoVersionRepository.class, () -> versionRepository);
+            okCtx.registerBean(HistorialDepositoRepository.class, () -> historialRepository);
+            okCtx.registerBean(ExpedienteRepository.class, () -> expedienteRepository);
+            okCtx.registerBean(BeneficiarioRepository.class, () -> beneficiarioRepository);
+            okCtx.registerBean(BeneficiarioExpedienteRepository.class, () -> asociacionRepository);
+            okCtx.registerBean(AuditoriaJudicialService.class, () -> auditoria);
+            okCtx.registerBean(OutboxService.class, () -> outboxService);
+            okCtx.registerBean(ObjectMapper.class, () -> objectMapper);
+            okCtx.register(SolicitudCambioService.class);
+            okCtx.refresh();
+
+            assertThat(okCtx.getBean(SolicitudCambioService.class)).isNotNull();
+        }
+    }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04-HARDEN-01 (H1): Constructor reducido legacy sin historial rechaza aprobar ALTA_DEPOSITO antes de persistir")
+    void defensaDominio_constructorLegacySinHistorialRechazaAprobacionAltaAntesDePersistir() {
+        SolicitudCambioService servicioSinHistorial = new SolicitudCambioService(
+            solicitudRepository, depositoRepository, versionRepository, expedienteRepository,
+            beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository,
+            outboxService, objectMapper);
+
+        Expediente exp = asociacionActiva.getExpediente();
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(303L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos("""
+                {
+                  "numeroDeposito": "DEP-2026-NO-HIST",
+                  "depositante": "Consignante",
+                  "monto": 500.00,
+                  "fechaEmision": "2026-11-26T09:00:00Z",
+                  "organoJurisdiccional": "Juzgado",
+                  "secretario": "Sec",
+                  "demandante": "Dem",
+                  "demandado": "Ddo"
+                }
+                """)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+        when(solicitudRepository.findByIdWithLock(303L)).thenReturn(Optional.of(sol));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-NO-HIST")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> servicioSinHistorial.aprobar(303L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("HistorialDepositoRepository");
+
+        verify(depositoRepository, never()).saveAndFlush(any());
+        verify(versionRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
     }
 }
