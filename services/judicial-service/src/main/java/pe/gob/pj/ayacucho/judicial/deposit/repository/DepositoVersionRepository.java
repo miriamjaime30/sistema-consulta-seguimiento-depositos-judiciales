@@ -16,7 +16,7 @@ public interface DepositoVersionRepository extends JpaRepository<DepositoVersion
     @Query("SELECT v FROM DepositoVersion v WHERE v.deposito.idDeposito = :idDeposito AND v.esVigente = true")
     Optional<DepositoVersion> findVersionVigente(@Param("idDeposito") Long idDeposito);
 
-    List<DepositoVersion> findByDeposito_IdDepositoOrderByCreadoEnDesc(Long idDeposito);
+    List<DepositoVersion> findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(Long idDeposito);
 
     @Modifying
     @Query("UPDATE DepositoVersion v SET v.esVigente = false WHERE v.deposito.idDeposito = :idDeposito AND v.esVigente = true")

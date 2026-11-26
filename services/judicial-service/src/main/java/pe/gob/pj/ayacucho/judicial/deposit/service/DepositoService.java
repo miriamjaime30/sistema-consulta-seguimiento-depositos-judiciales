@@ -231,7 +231,10 @@ public class DepositoService {
     }
 
     public List<DepositoVersionResponse> consultarTodasVersiones(Long idDeposito) {
-        return versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDesc(idDeposito)
+        if (!depositoRepository.existsById(idDeposito)) {
+            throw new DepositoNotFoundException(idDeposito);
+        }
+        return versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(idDeposito)
             .stream()
             .map(DepositoVersionResponse::from)
             .collect(Collectors.toList());
