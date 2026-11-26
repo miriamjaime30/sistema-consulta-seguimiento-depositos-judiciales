@@ -36,29 +36,28 @@ class FlywaySchemaMigrationIntegrationTest {
             .withPassword("admin_test_pass");
 
     @Test
-    @DisplayName("Debe ejecutar las migraciones V1–V5 en orden y verificar esquema, índices V3 y datos semilla")
+    @DisplayName("Debe ejecutar las migraciones V1–V7 en orden y verificar esquema, índices V3 y datos semilla")
     void flywayMigrationCreatesSchemaAndSeedsRolesAndPermissions() throws Exception {
         // 1. Configurar y ejecutar Flyway contra el contenedor PostgreSQL
         Flyway flyway = Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
-                .cleanDisabled(false)
                 .load();
 
         int appliedMigrations = flyway.migrate().migrationsExecuted;
-        assertThat(appliedMigrations).isEqualTo(5);
+        assertThat(appliedMigrations).isEqualTo(7);
 
-        // 2. Verificar historial completo de Flyway en orden V1 -> V5
+        // 2. Verificar historial completo de Flyway en orden V1 -> V7
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSize(5);
+        assertThat(applied).hasSize(7);
         assertThat(applied)
                 .extracting(info -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7");
 
         MigrationInfo current = flyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("5");
-        assertThat(current.getDescription()).isEqualTo("add association revocation permissions");
+        assertThat(current.getVersion().getVersion()).isEqualTo("7");
+        assertThat(current.getDescription()).isEqualTo("harden auditoria immutability and add password reset token");
         assertThat(current.getState().isApplied()).isTrue();
 
         // 3. Inspeccionar metadatos de la base de datos
@@ -77,7 +76,7 @@ class FlywaySchemaMigrationIntegrationTest {
             // Excluir la tabla técnica de control de Flyway
             tables.remove("flyway_schema_history");
 
-            // Verificar exactamente las 7 tablas canónicas
+            // Verificar las 8 tablas físicas (7 base + password_reset_token V7)
             assertThat(tables).containsExactlyInAnyOrder(
                     "usuario",
                     "rol",
@@ -85,7 +84,8 @@ class FlywaySchemaMigrationIntegrationTest {
                     "usuario_rol",
                     "rol_permiso",
                     "refresh_token",
-                    "auditoria_identity"
+                    "auditoria_identity",
+                    "password_reset_token"
             );
 
             // 4. Verificar columnas en tabla usuario (sin DNI, sin tipo_usuario, sin intentos_fallidos)
@@ -104,7 +104,7 @@ class FlywaySchemaMigrationIntegrationTest {
                     "dni", "tipo_usuario", "intentos_fallidos", "bloqueado_hasta"
             );
 
-            // 5. Verificar datos semilla de V2: 3 roles (CA-05.1)
+            // 5. Verificar datos semilla acumulados V2 + V6: 4 roles institucionales/ciudadanos
             try (Statement stmt = connection.createStatement()) {
                 try (ResultSet rs = stmt.executeQuery("SELECT nombre_rol FROM rol ORDER BY nombre_rol")) {
                     Set<String> roles = new HashSet<>();
@@ -114,11 +114,12 @@ class FlywaySchemaMigrationIntegrationTest {
                     assertThat(roles).containsExactlyInAnyOrder(
                             "ADMINISTRADOR",
                             "PERSONAL_JUDICIAL",
-                            "PERSONAL_VALIDADOR"
+                            "PERSONAL_VALIDADOR",
+                            "BENEFICIARIO"
                     );
                 }
 
-                // 6. Verificar datos semilla acumulados V2 + V4 + V5: 9 permisos
+                // 6. Verificar datos semilla acumulados V2 + V4 + V5 + V6: 14 permisos
                 try (ResultSet rs = stmt.executeQuery("SELECT codigo_permiso FROM permiso")) {
                     Set<String> permisos = new HashSet<>();
                     while (rs.next()) {
@@ -133,14 +134,19 @@ class FlywaySchemaMigrationIntegrationTest {
                             "EXPEDIENTE_CONSULTAR",
                             "ASOCIACION_CONSULTAR",
                             "ASOCIACION_REVOCAR_SOLICITAR",
-                            "ASOCIACION_REVOCAR_VALIDAR"
+                            "ASOCIACION_REVOCAR_VALIDAR",
+                            "BENEFICIARIO_EXPEDIENTE_CONSULTAR",
+                            "BENEFICIARIO_DEPOSITO_CONSULTAR",
+                            "REPORTE_PROPIO_CONSULTAR",
+                            "CONSTANCIA_SOLICITAR",
+                            "AUDITORIA_IDENTITY_CONSULTAR"
                     );
                 }
 
-                // 7. Verificar asignaciones rol_permiso acumuladas V2 + V4 + V5: exactamente 12 asociaciones
+                // 7. Verificar asignaciones rol_permiso acumuladas V2 + V4 + V5 + V6: exactamente 17 asociaciones
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM rol_permiso")) {
                     assertThat(rs.next()).isTrue();
-                    assertThat(rs.getInt(1)).isEqualTo(12);
+                    assertThat(rs.getInt(1)).isEqualTo(17);
                 }
 
                 // 8. Verificar presencia de los índices únicos funcionales creados por V3

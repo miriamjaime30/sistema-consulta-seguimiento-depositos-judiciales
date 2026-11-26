@@ -37,6 +37,7 @@ class FlywayV5AssociationPermissionsPostgresIntegrationTest {
         Flyway flyway = Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
+                .target("5")
                 .load();
 
         int executed = flyway.migrate().migrationsExecuted;
