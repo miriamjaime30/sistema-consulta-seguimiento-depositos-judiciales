@@ -1,5 +1,6 @@
 package pe.gob.pj.ayacucho.judicial.change_request.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -27,7 +29,8 @@ import java.util.regex.Pattern;
  * {@code MODIFICACION_DEPOSITO}, {@code ANULACION_DEPOSITO}).
  *
  * <p>Rechaza propiedades desconocidas, claves duplicadas, conversiones silenciosas
- * de tipos y pérdida de precisión decimal en importes {@code NUMERIC(12,2)}.
+ * de tipos, pérdida de precisión decimal en importes {@code NUMERIC(12,2)} y
+ * mutaciones de campos bancarios/financieros inmutables en {@code MODIFICACION_DEPOSITO}.
  */
 final class DepositoSolicitudPayloadValidator {
 
@@ -44,7 +47,7 @@ final class DepositoSolicitudPayloadValidator {
 
     private static final Set<String> CAMPOS_MODIFICACION = Set.of(
         "accion", "organoJurisdiccional", "secretario", "demandante", "demandado",
-        "depositante", "monto", "moneda", "motivoDeposito", "motivoCambio",
+        "motivoDeposito", "motivoCambio",
         "proveidoArchivoUuid", "proveidoHashSha256"
     );
 
@@ -60,6 +63,7 @@ final class DepositoSolicitudPayloadValidator {
         copy.configure(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, true);
         copy.configure(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, true);
         copy.configure(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN, true);
+        copy.setSerializationInclusion(JsonInclude.Include.ALWAYS);
         this.strictMapper = copy;
     }
 
@@ -80,6 +84,11 @@ final class DepositoSolicitudPayloadValidator {
     AltaDepositoData parseAlta(String rawJson, Long expectedIdExpediente) {
         JsonNode root = parseStrictObject(TipoCambio.ALTA_DEPOSITO, rawJson);
         return extractAltaData(root, expectedIdExpediente);
+    }
+
+    ModificacionDepositoData parseModificacion(String rawJson) {
+        JsonNode root = parseStrictObject(TipoCambio.MODIFICACION_DEPOSITO, rawJson);
+        return extractModificacionData(root);
     }
 
     private JsonNode parseStrictObject(TipoCambio tipoCambio, String rawJson) {
@@ -188,6 +197,23 @@ final class DepositoSolicitudPayloadValidator {
     }
 
     private ValidatedDepositoPayload validarModificacion(JsonNode root) {
+        ModificacionDepositoData data = extractModificacionData(root);
+
+        Map<String, Object> canonical = new LinkedHashMap<>();
+        canonical.put("accion", TipoCambio.MODIFICACION_DEPOSITO.name());
+        canonical.put("organoJurisdiccional", data.organoJurisdiccional());
+        canonical.put("secretario", data.secretario());
+        canonical.put("demandante", data.demandante());
+        canonical.put("demandado", data.demandado());
+        putOptionalField(canonical, "motivoDeposito", data.motivoDeposito(), v -> v);
+        canonical.put("motivoCambio", data.motivoCambio());
+        putOptionalField(canonical, "proveidoArchivoUuid", data.proveidoArchivoUuid(), UUID::toString);
+        putOptionalField(canonical, "proveidoHashSha256", data.proveidoHashSha256(), v -> v);
+
+        return new ValidatedDepositoPayload(serializar(canonical), null, null);
+    }
+
+    private ModificacionDepositoData extractModificacionData(JsonNode root) {
         rechazarPropiedadesDesconocidas(root, CAMPOS_MODIFICACION, TipoCambio.MODIFICACION_DEPOSITO);
         validarAccionSiPresente(root, TipoCambio.MODIFICACION_DEPOSITO);
 
@@ -199,38 +225,22 @@ final class DepositoSolicitudPayloadValidator {
             "El demandante es obligatorio en datosPropuestos");
         String demandado = requireText(root, "demandado", 150,
             "El demandado es obligatorio en datosPropuestos");
-        String depositante = requireText(root, "depositante", 150,
-            "El depositante es obligatorio en datosPropuestos");
-        BigDecimal monto = requireMonto(root, "monto");
-        String moneda = requireText(root, "moneda", 10,
-            "La moneda es obligatoria en datosPropuestos");
-        String motivoDeposito = optionalText(root, "motivoDeposito", 200);
+        OptionalField<String> motivoDeposito = optionalTriStateText(root, "motivoDeposito", 200);
         String motivoCambio = requireText(root, "motivoCambio", 500,
             "El motivo de modificación (motivoCambio) es obligatorio en datosPropuestos");
-        UUID proveidoUuid = optionalUuid(root, "proveidoArchivoUuid");
-        String proveidoHash = optionalSha256(root, "proveidoHashSha256");
+        OptionalField<UUID> proveidoUuid = optionalTriStateUuid(root, "proveidoArchivoUuid");
+        OptionalField<String> proveidoHash = optionalTriStateSha256(root, "proveidoHashSha256");
 
-        Map<String, Object> canonical = new LinkedHashMap<>();
-        canonical.put("accion", TipoCambio.MODIFICACION_DEPOSITO.name());
-        canonical.put("organoJurisdiccional", organo);
-        canonical.put("secretario", secretario);
-        canonical.put("demandante", demandante);
-        canonical.put("demandado", demandado);
-        canonical.put("depositante", depositante);
-        canonical.put("monto", monto);
-        canonical.put("moneda", moneda);
-        if (motivoDeposito != null) {
-            canonical.put("motivoDeposito", motivoDeposito);
-        }
-        canonical.put("motivoCambio", motivoCambio);
-        if (proveidoUuid != null) {
-            canonical.put("proveidoArchivoUuid", proveidoUuid.toString());
-        }
-        if (proveidoHash != null) {
-            canonical.put("proveidoHashSha256", proveidoHash);
-        }
-
-        return new ValidatedDepositoPayload(serializar(canonical), null, null);
+        return new ModificacionDepositoData(
+            organo,
+            secretario,
+            demandante,
+            demandado,
+            motivoDeposito,
+            motivoCambio,
+            proveidoUuid,
+            proveidoHash
+        );
     }
 
     private ValidatedDepositoPayload validarAnulacion(JsonNode root) {
@@ -293,23 +303,21 @@ final class DepositoSolicitudPayloadValidator {
     }
 
     private String optionalText(JsonNode root, String field, int maxLength) {
-        JsonNode node = root.get(field);
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (!node.isTextual()) {
-            throw new IllegalArgumentException(
-                "El campo '" + field + "' debe ser una cadena de texto sin conversiones implícitas");
-        }
-        String trimmed = node.textValue().trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        if (trimmed.length() > maxLength) {
-            throw new IllegalArgumentException(
-                "El campo '" + field + "' no puede exceder los " + maxLength + " caracteres");
-        }
-        return trimmed;
+        return optionalTriStateText(root, field, maxLength).resolveAgainst(null);
+    }
+
+    private OptionalField<String> optionalTriStateText(JsonNode root, String field, int maxLength) {
+        return parseTriState(
+            root,
+            field,
+            "El campo '" + field + "' debe ser una cadena de texto sin conversiones implícitas",
+            trimmed -> {
+                if (trimmed.length() > maxLength) {
+                    throw new IllegalArgumentException(
+                        "El campo '" + field + "' no puede exceder los " + maxLength + " caracteres");
+                }
+                return trimmed;
+            });
     }
 
     private BigDecimal requireMonto(JsonNode root, String field) {
@@ -371,42 +379,70 @@ final class DepositoSolicitudPayloadValidator {
     }
 
     private UUID optionalUuid(JsonNode root, String field) {
-        JsonNode node = root.get(field);
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (!node.isTextual()) {
-            throw new IllegalArgumentException("El campo '" + field + "' debe ser una cadena UUID válida");
-        }
-        String trimmed = node.textValue().trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(trimmed);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("El campo '" + field + "' no tiene un formato UUID válido");
-        }
+        return optionalTriStateUuid(root, field).resolveAgainst(null);
+    }
+
+    private OptionalField<UUID> optionalTriStateUuid(JsonNode root, String field) {
+        return parseTriState(
+            root,
+            field,
+            "El campo '" + field + "' debe ser una cadena UUID válida",
+            trimmed -> {
+                try {
+                    return UUID.fromString(trimmed);
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException("El campo '" + field + "' no tiene un formato UUID válido");
+                }
+            });
     }
 
     private String optionalSha256(JsonNode root, String field) {
+        return optionalTriStateSha256(root, field).resolveAgainst(null);
+    }
+
+    private OptionalField<String> optionalTriStateSha256(JsonNode root, String field) {
+        return parseTriState(
+            root,
+            field,
+            "El campo '" + field + "' debe ser una cadena hexadecimal SHA-256 de 64 caracteres",
+            trimmed -> {
+                if (!SHA256_HEX_PATTERN.matcher(trimmed).matches()) {
+                    throw new IllegalArgumentException(
+                        "El campo '" + field + "' debe tener exactamente 64 caracteres hexadecimales");
+                }
+                return trimmed.toLowerCase(Locale.ROOT);
+            });
+    }
+
+    private <T> OptionalField<T> parseTriState(JsonNode root,
+                                               String field,
+                                               String typeErrorMessage,
+                                               Function<String, T> converter) {
+        if (!root.has(field)) {
+            return OptionalField.omitted();
+        }
         JsonNode node = root.get(field);
         if (node == null || node.isNull()) {
-            return null;
+            return OptionalField.clear();
         }
         if (!node.isTextual()) {
-            throw new IllegalArgumentException(
-                "El campo '" + field + "' debe ser una cadena hexadecimal SHA-256 de 64 caracteres");
+            throw new IllegalArgumentException(typeErrorMessage);
         }
         String trimmed = node.textValue().trim();
         if (trimmed.isEmpty()) {
-            return null;
+            return OptionalField.clear();
         }
-        if (!SHA256_HEX_PATTERN.matcher(trimmed).matches()) {
-            throw new IllegalArgumentException(
-                "El campo '" + field + "' debe tener exactamente 64 caracteres hexadecimales");
+        return OptionalField.of(converter.apply(trimmed));
+    }
+
+    private <T> void putOptionalField(Map<String, Object> canonical,
+                                      String field,
+                                      OptionalField<T> optionalField,
+                                      Function<T, Object> serializer) {
+        if (optionalField instanceof OptionalField.Present<T> present) {
+            T value = present.value();
+            canonical.put(field, value != null ? serializer.apply(value) : null);
         }
-        return trimmed.toLowerCase(Locale.ROOT);
     }
 
     private String serializar(Map<String, Object> canonical) {
@@ -414,6 +450,34 @@ final class DepositoSolicitudPayloadValidator {
             return strictMapper.writeValueAsString(canonical);
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("No se pudo serializar datosPropuestos validados", ex);
+        }
+    }
+
+    sealed interface OptionalField<T> permits OptionalField.Omitted, OptionalField.Present {
+        record Omitted<T>() implements OptionalField<T> {}
+        record Present<T>(T value) implements OptionalField<T> {}
+
+        static <T> OptionalField<T> omitted() {
+            return new Omitted<>();
+        }
+
+        static <T> OptionalField<T> clear() {
+            return new Present<>(null);
+        }
+
+        static <T> OptionalField<T> of(T value) {
+            return new Present<>(Objects.requireNonNull(value, "value no puede ser nulo"));
+        }
+
+        default boolean isPresent() {
+            return this instanceof Present<T>;
+        }
+
+        default T resolveAgainst(T previousValue) {
+            if (this instanceof Present<T> present) {
+                return present.value();
+            }
+            return previousValue;
         }
     }
 
@@ -438,5 +502,16 @@ final class DepositoSolicitudPayloadValidator {
         String motivoDeposito,
         UUID proveidoArchivoUuid,
         String proveidoHashSha256
+    ) {}
+
+    record ModificacionDepositoData(
+        String organoJurisdiccional,
+        String secretario,
+        String demandante,
+        String demandado,
+        OptionalField<String> motivoDeposito,
+        String motivoCambio,
+        OptionalField<UUID> proveidoArchivoUuid,
+        OptionalField<String> proveidoHashSha256
     ) {}
 }

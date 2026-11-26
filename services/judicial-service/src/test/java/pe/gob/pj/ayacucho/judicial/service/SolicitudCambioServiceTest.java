@@ -136,8 +136,90 @@ class SolicitudCambioServiceTest {
     }
 
     @Test
-    @DisplayName("Registrar solicitud válida de modificación de depósito valida estructura y guarda en PENDIENTE")
-    void registrar_valida_guardaEnPendiente() {
+    @DisplayName("Registrar solicitud válida de modificación de depósito valida estructura, exige versión vigente y guarda snapshot completo")
+    void registrar_valida_guardaEnPendiente() throws Exception {
+        Expediente exp = asociacionActiva.getExpediente();
+        DepositoJudicial dep = DepositoJudicial.builder()
+            .idDeposito(100L)
+            .expediente(exp)
+            .numeroDeposito("DEP-2026-0100")
+            .depositante("Consignante Original")
+            .moneda("PEN")
+            .monto(new BigDecimal("1500.00"))
+            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+            .build();
+        UUID proveidoUuid = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        String proveidoHash = "e".repeat(64);
+        DepositoVersion versionVigente = DepositoVersion.builder()
+            .idVersion(50L)
+            .deposito(dep)
+            .numeroDeposito("DEP-2026-0100")
+            .depositante("Consignante Original")
+            .moneda("PEN")
+            .monto(new BigDecimal("1500.00"))
+            .organoJurisdiccional("Juzgado Original")
+            .secretario("Dr. Original")
+            .demandante("Ana Rojas")
+            .demandado("Consignante Original")
+            .motivoDeposito("Pensión alimenticia")
+            .proveidoArchivoUuid(proveidoUuid)
+            .proveidoHashSha256(proveidoHash)
+            .esVigente(true)
+            .build();
+
+        String propuesta = """
+            {
+              "organoJurisdiccional": "1er Juzgado de Familia",
+              "secretario": "Dr. Sánchez",
+              "demandante": "Ana Rojas",
+              "demandado": "Consignante Original",
+              "motivoDeposito": null,
+              "motivoCambio": "Rectificación administrativa de órgano y secretario"
+            }
+            """;
+
+        RegistrarSolicitudCambioRequest req = new RegistrarSolicitudCambioRequest(
+            100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, propuesta, null
+        );
+
+        when(depositoRepository.findByIdWithLock(100L)).thenReturn(Optional.of(dep));
+        when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(100L), anyCollection(), anyCollection())).thenReturn(false);
+        when(versionRepository.findVersionVigente(100L)).thenReturn(Optional.of(versionVigente));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> {
+            SolicitudCambio s = inv.getArgument(0);
+            s.setIdSolicitudCambio(1L);
+            return s;
+        });
+
+        SolicitudCambioResponse resp = solicitudService.registrar(req, usuarioRegistrador, "127.0.0.1");
+
+        assertThat(resp).isNotNull();
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(resp.idUsuarioRegistra()).isEqualTo(usuarioRegistrador);
+
+        ArgumentCaptor<SolicitudCambio> captor = ArgumentCaptor.forClass(SolicitudCambio.class);
+        verify(depositoRepository).findByIdWithLock(100L);
+        verify(versionRepository).findVersionVigente(100L);
+        verify(solicitudRepository).saveAndFlush(captor.capture());
+
+        JsonNode anterior = objectMapper.readTree(captor.getValue().getDatosAnteriores());
+        assertThat(anterior.get("idVersionVigente").asLong()).isEqualTo(50L);
+        assertThat(anterior.get("proveidoArchivoUuid").asText()).isEqualTo(proveidoUuid.toString());
+        assertThat(anterior.get("proveidoHashSha256").asText()).isEqualTo(proveidoHash);
+
+        JsonNode propJson = objectMapper.readTree(captor.getValue().getDatosPropuestos());
+        assertThat(propJson.has("motivoDeposito")).isTrue();
+        assertThat(propJson.get("motivoDeposito").isNull()).isTrue();
+        assertThat(propJson.has("proveidoArchivoUuid")).isFalse();
+        assertThat(propJson.has("proveidoHashSha256")).isFalse();
+
+        verify(auditoria).registrar(eq(usuarioRegistrador), eq("SOLICITUD_REGISTRADA"), eq("solicitud_cambio"), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("Registrar MODIFICACION_DEPOSITO sin versión vigente lanza EstadoInvalidoException y no guarda")
+    void registrarModificacionDeposito_sinVersionVigente_lanzaEstadoInvalidoException() {
         Expediente exp = asociacionActiva.getExpediente();
         DepositoJudicial dep = DepositoJudicial.builder()
             .idDeposito(100L)
@@ -155,32 +237,22 @@ class SolicitudCambioServiceTest {
               "secretario": "Dr. Sánchez",
               "demandante": "Ana Rojas",
               "demandado": "Consignante Original",
-              "depositante": "Consignante Actualizado",
-              "monto": 2000.00,
-              "moneda": "PEN",
-              "motivoCambio": "Rectificación de monto por resolución"
+              "motivoCambio": "Sin versión previa"
             }
             """;
-
-        RegistrarSolicitudCambioRequest req = new RegistrarSolicitudCambioRequest(
-            100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, propuesta, null
-        );
 
         when(depositoRepository.findByIdWithLock(100L)).thenReturn(Optional.of(dep));
         when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
             eq(100L), anyCollection(), anyCollection())).thenReturn(false);
         when(versionRepository.findVersionVigente(100L)).thenReturn(Optional.empty());
-        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenReturn(solicitudPendiente);
 
-        SolicitudCambioResponse resp = solicitudService.registrar(req, usuarioRegistrador, "127.0.0.1");
+        assertThatThrownBy(() -> solicitudService.registrar(
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, propuesta, null),
+            usuarioRegistrador, "127.0.0.1"))
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessageContaining("versión vigente");
 
-        assertThat(resp).isNotNull();
-        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
-        assertThat(resp.idUsuarioRegistra()).isEqualTo(usuarioRegistrador);
-
-        verify(depositoRepository).findByIdWithLock(100L);
-        verify(solicitudRepository).saveAndFlush(any(SolicitudCambio.class));
-        verify(auditoria).registrar(eq(usuarioRegistrador), eq("SOLICITUD_REGISTRADA"), eq("solicitud_cambio"), anyString(), anyString(), anyString());
+        verify(solicitudRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -936,16 +1008,22 @@ class SolicitudCambioServiceTest {
         List<String> payloadsInvalidosModificacion = List.of(
             "texto plano no json",
             "[1,2,3]",
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\"}", // falta motivoCambio
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\",\"motivoCambio\":\"M\",\"campoDesconocido\":1}",
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\",\"motivoCambio\":\"M\",\"idBeneficiario\":5}",
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":\"1500.00\",\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}", // conversión silenciosa string->número
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500.123,\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}", // pérdida de precisión > 2 decimales
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":0,\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}", // monto <= 0
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":10000000000.00,\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}", // overflow NUMERIC(12,2)
-            "{\"organoJurisdiccional\":123,\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}", // número->texto silencioso
-            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\",\"motivoCambio\":\"M\",\"motivoCambio\":\"M2\"}", // clave duplicada
-            "{\"accion\":\"ANULACION_DEPOSITO\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1500,\"moneda\":\"PEN\",\"motivoCambio\":\"M\"}"
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\"}", // falta motivoCambio
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"campoDesconocido\":1}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"idBeneficiario\":5}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"monto\":1500.00}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"moneda\":\"PEN\"}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"depositante\":\"Consignante\"}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"numeroDeposito\":\"DEP-2026-0100\"}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"fechaEmision\":\"2026-11-26T10:00:00Z\"}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"idExpediente\":20}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"estadoDeposito\":\"DISPONIBLE_COBRO\"}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"esVigente\":true}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"idVersion\":1}",
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"idDeposito\":100}",
+            "{\"organoJurisdiccional\":123,\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\"}", // número->texto silencioso
+            "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\",\"motivoCambio\":\"M2\"}", // clave duplicada
+            "{\"accion\":\"ANULACION_DEPOSITO\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"M\"}"
         );
 
         for (String payload : payloadsInvalidosModificacion) {
@@ -953,6 +1031,20 @@ class SolicitudCambioServiceTest {
                 new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, payload, null),
                 usuarioRegistrador, "127.0.0.1"))
                 .as("Payload inválido debe rechazarse: %s", payload)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // Validaciones de conversión/precisión de monto en ALTA_DEPOSITO
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        for (String payloadAltaInvalido : List.of(
+            "{\"numeroDeposito\":\"DEP-1\",\"depositante\":\"Dep\",\"monto\":\"1500.00\",\"fechaEmision\":\"2026-11-26T10:00:00Z\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\"}",
+            "{\"numeroDeposito\":\"DEP-1\",\"depositante\":\"Dep\",\"monto\":1500.123,\"fechaEmision\":\"2026-11-26T10:00:00Z\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\"}",
+            "{\"numeroDeposito\":\"DEP-1\",\"depositante\":\"Dep\",\"monto\":0,\"fechaEmision\":\"2026-11-26T10:00:00Z\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\"}",
+            "{\"numeroDeposito\":\"DEP-1\",\"depositante\":\"Dep\",\"monto\":10000000000.00,\"fechaEmision\":\"2026-11-26T10:00:00Z\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\"}"
+        )) {
+            assertThatThrownBy(() -> solicitudService.registrar(
+                new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.ALTA_DEPOSITO, null, payloadAltaInvalido, null),
+                usuarioRegistrador, "127.0.0.1"))
                 .isInstanceOf(IllegalArgumentException.class);
         }
 

@@ -54,11 +54,14 @@ import org.springframework.data.domain.Sort;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
 
 /**
- * CU-06: Gestión de solicitudes de cambio (depósitos y revocación de asociaciones).
+ * CU-06: Gestión de solicitudes de cambio (depósitos y revocación de
+ * asociaciones).
  * CU-07: Separación de responsabilidades (principio cuatro ojos).
  *
- * Concurrencia: utiliza exclusivamente bloqueo pesimista (SELECT ... FOR UPDATE) con orden
- * estricto solicitud_cambio -> beneficiario_expediente para evitar deadlocks e inconsistencias.
+ * Concurrencia: utiliza exclusivamente bloqueo pesimista (SELECT ... FOR
+ * UPDATE) con orden
+ * estricto solicitud_cambio -> beneficiario_expediente para evitar deadlocks e
+ * inconsistencias.
  */
 @Service
 @Transactional(readOnly = true)
@@ -71,10 +74,10 @@ public class SolicitudCambioService {
 
     private static final int MAX_MOTIVO_LENGTH = 500;
     private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
-    private static final List<EstadoSolicitud> ESTADOS_SOLICITUD_ABIERTA =
-        List.of(EstadoSolicitud.PENDIENTE, EstadoSolicitud.OBSERVADA);
-    private static final Collection<TipoCambio> TIPOS_DEPOSITO_MUTABLES =
-        EnumSet.of(TipoCambio.MODIFICACION_DEPOSITO, TipoCambio.ANULACION_DEPOSITO);
+    private static final List<EstadoSolicitud> ESTADOS_SOLICITUD_ABIERTA = List.of(EstadoSolicitud.PENDIENTE,
+            EstadoSolicitud.OBSERVADA);
+    private static final Collection<TipoCambio> TIPOS_DEPOSITO_MUTABLES = EnumSet.of(TipoCambio.MODIFICACION_DEPOSITO,
+            TipoCambio.ANULACION_DEPOSITO);
 
     private final SolicitudCambioRepository solicitudRepository;
     private final DepositoJudicialRepository depositoRepository;
@@ -90,69 +93,73 @@ public class SolicitudCambioService {
     private final DepositoSolicitudPayloadValidator depositoPayloadValidator;
 
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
-                                  DepositoJudicialRepository depositoRepository,
-                                  ExpedienteRepository expedienteRepository,
-                                  AuditoriaJudicialService auditoria,
-                                  OutboxService outboxService) {
+            DepositoJudicialRepository depositoRepository,
+            ExpedienteRepository expedienteRepository,
+            AuditoriaJudicialService auditoria,
+            OutboxService outboxService) {
         this(solicitudRepository, depositoRepository, null, null, expedienteRepository, null, null,
-             auditoria, null, outboxService, new ObjectMapper());
+                auditoria, null, outboxService, new ObjectMapper());
     }
 
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
-                                  DepositoJudicialRepository depositoRepository,
-                                  ExpedienteRepository expedienteRepository,
-                                  BeneficiarioExpedienteRepository asociacionRepository,
-                                  AuditoriaJudicialService auditoria,
-                                  OutboxService outboxService,
-                                  ObjectMapper objectMapper) {
+            DepositoJudicialRepository depositoRepository,
+            ExpedienteRepository expedienteRepository,
+            BeneficiarioExpedienteRepository asociacionRepository,
+            AuditoriaJudicialService auditoria,
+            OutboxService outboxService,
+            ObjectMapper objectMapper) {
         this(solicitudRepository, depositoRepository, null, null, expedienteRepository, null, asociacionRepository,
-             auditoria, null, outboxService, objectMapper);
+                auditoria, null, outboxService, objectMapper);
     }
 
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
-                                  DepositoJudicialRepository depositoRepository,
-                                  ExpedienteRepository expedienteRepository,
-                                  BeneficiarioExpedienteRepository asociacionRepository,
-                                  AuditoriaJudicialService auditoria,
-                                  AuditoriaJudicialRepository auditoriaRepository,
-                                  OutboxService outboxService,
-                                  ObjectMapper objectMapper) {
+            DepositoJudicialRepository depositoRepository,
+            ExpedienteRepository expedienteRepository,
+            BeneficiarioExpedienteRepository asociacionRepository,
+            AuditoriaJudicialService auditoria,
+            AuditoriaJudicialRepository auditoriaRepository,
+            OutboxService outboxService,
+            ObjectMapper objectMapper) {
         this(solicitudRepository, depositoRepository, null, null, expedienteRepository, null, asociacionRepository,
-             auditoria, auditoriaRepository, outboxService, objectMapper);
+                auditoria, auditoriaRepository, outboxService, objectMapper);
     }
 
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
-                                  DepositoJudicialRepository depositoRepository,
-                                  DepositoVersionRepository versionRepository,
-                                  ExpedienteRepository expedienteRepository,
-                                  BeneficiarioRepository beneficiarioRepository,
-                                  BeneficiarioExpedienteRepository asociacionRepository,
-                                  AuditoriaJudicialService auditoria,
-                                  AuditoriaJudicialRepository auditoriaRepository,
-                                  OutboxService outboxService,
-                                  ObjectMapper objectMapper) {
+            DepositoJudicialRepository depositoRepository,
+            DepositoVersionRepository versionRepository,
+            ExpedienteRepository expedienteRepository,
+            BeneficiarioRepository beneficiarioRepository,
+            BeneficiarioExpedienteRepository asociacionRepository,
+            AuditoriaJudicialService auditoria,
+            AuditoriaJudicialRepository auditoriaRepository,
+            OutboxService outboxService,
+            ObjectMapper objectMapper) {
         this(solicitudRepository, depositoRepository, versionRepository, null, expedienteRepository,
-             beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository, outboxService, objectMapper);
+                beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository, outboxService,
+                objectMapper);
     }
 
     /**
-     * Constructor principal gestionado por Spring con inyección obligatoria (fail-fast) de
-     * todos los repositorios requeridos para registro, validación y aprobación transaccional.
-     * Únicamente {@code auditoriaRepository} conserva inyección opcional al usarse solo en
+     * Constructor principal gestionado por Spring con inyección obligatoria
+     * (fail-fast) de
+     * todos los repositorios requeridos para registro, validación y aprobación
+     * transaccional.
+     * Únicamente {@code auditoriaRepository} conserva inyección opcional al usarse
+     * solo en
      * la consulta de historial de actuaciones con degradación controlada.
      */
     @Autowired
     public SolicitudCambioService(SolicitudCambioRepository solicitudRepository,
-                                  DepositoJudicialRepository depositoRepository,
-                                  DepositoVersionRepository versionRepository,
-                                  HistorialDepositoRepository historialRepository,
-                                  ExpedienteRepository expedienteRepository,
-                                  BeneficiarioRepository beneficiarioRepository,
-                                  BeneficiarioExpedienteRepository asociacionRepository,
-                                  AuditoriaJudicialService auditoria,
-                                  @Autowired(required = false) AuditoriaJudicialRepository auditoriaRepository,
-                                  OutboxService outboxService,
-                                  ObjectMapper objectMapper) {
+            DepositoJudicialRepository depositoRepository,
+            DepositoVersionRepository versionRepository,
+            HistorialDepositoRepository historialRepository,
+            ExpedienteRepository expedienteRepository,
+            BeneficiarioRepository beneficiarioRepository,
+            BeneficiarioExpedienteRepository asociacionRepository,
+            AuditoriaJudicialService auditoria,
+            @Autowired(required = false) AuditoriaJudicialRepository auditoriaRepository,
+            OutboxService outboxService,
+            ObjectMapper objectMapper) {
         this.solicitudRepository = solicitudRepository;
         this.depositoRepository = depositoRepository;
         this.versionRepository = versionRepository;
@@ -168,24 +175,26 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-06: Registra una nueva solicitud de cambio verificando además las authorities del actor.
+     * CU-06: Registra una nueva solicitud de cambio verificando además las
+     * authorities del actor.
      */
     @Transactional
     public SolicitudCambioResponse registrar(RegistrarSolicitudCambioRequest req,
-                                             UUID idUsuarioRegistra,
-                                             String direccionIp,
-                                             Set<String> actorAuthorities) {
+            UUID idUsuarioRegistra,
+            String direccionIp,
+            Set<String> actorAuthorities) {
         validarPermisoRegistroPorTipo(req.tipoCambio(), actorAuthorities);
         return registrar(req, idUsuarioRegistra, direccionIp);
     }
 
     /**
      * CU-06: Registra una nueva solicitud de cambio con estado PENDIENTE.
-     * El usuario registrador se extrae siempre del JWT (sub), nunca del request body.
+     * El usuario registrador se extrae siempre del JWT (sub), nunca del request
+     * body.
      */
     @Transactional
     public SolicitudCambioResponse registrar(RegistrarSolicitudCambioRequest req,
-                                             UUID idUsuarioRegistra, String direccionIp) {
+            UUID idUsuarioRegistra, String direccionIp) {
         if (req == null || req.tipoCambio() == null) {
             throw new IllegalArgumentException("Los datos de la solicitud y el tipo de cambio son obligatorios");
         }
@@ -195,83 +204,83 @@ public class SolicitudCambioService {
         if (req.tipoCambio() == TipoCambio.REVOCACION_ASOCIACION) {
             if (req.idRelacion() == null) {
                 throw new IllegalArgumentException(
-                    "El identificador de asociación (idRelacion) es obligatorio para REVOCACION_ASOCIACION");
+                        "El identificador de asociación (idRelacion) es obligatorio para REVOCACION_ASOCIACION");
             }
             String motivo = extraerMotivoDesdeDatosPropuestos(req.datosPropuestos());
             return registrarRevocacionAsociacionInterna(
-                req.idRelacion(), motivo, req.documentoHashSha256(), idUsuarioRegistra, direccionIp);
+                    req.idRelacion(), motivo, req.documentoHashSha256(), idUsuarioRegistra, direccionIp);
         }
 
         if (req.idRelacion() != null) {
             throw new IllegalArgumentException(
-                "El campo idRelacion solo aplica al tipo REVOCACION_ASOCIACION");
+                    "El campo idRelacion solo aplica al tipo REVOCACION_ASOCIACION");
         }
 
         String hashNormalizado = normalizarYValidarHashSubsanacion(false, req.documentoHashSha256());
 
         return switch (req.tipoCambio()) {
             case ALTA_DEPOSITO -> registrarAltaDepositoInterna(
-                req, idUsuarioRegistra, direccionIp, hashNormalizado);
+                    req, idUsuarioRegistra, direccionIp, hashNormalizado);
             case MODIFICACION_DEPOSITO, ANULACION_DEPOSITO -> registrarMutacionDepositoInterna(
-                req, idUsuarioRegistra, direccionIp, hashNormalizado);
+                    req, idUsuarioRegistra, direccionIp, hashNormalizado);
             case REVOCACION_ASOCIACION -> throw new IllegalStateException("Tipo inesperado en flujo de depósito");
         };
     }
 
     private SolicitudCambioResponse registrarAltaDepositoInterna(RegistrarSolicitudCambioRequest req,
-                                                                 UUID idUsuarioRegistra,
-                                                                 String direccionIp,
-                                                                 String hashNormalizado) {
+            UUID idUsuarioRegistra,
+            String direccionIp,
+            String hashNormalizado) {
         if (req.idDeposito() != null) {
             throw new IllegalArgumentException(
-                "ALTA_DEPOSITO no debe especificar idDeposito porque el depósito aún no ha sido creado");
+                    "ALTA_DEPOSITO no debe especificar idDeposito porque el depósito aún no ha sido creado");
         }
         if (req.idExpediente() == null || req.idExpediente() <= 0) {
             throw new IllegalArgumentException(
-                "El identificador del expediente (idExpediente) es obligatorio para ALTA_DEPOSITO");
+                    "El identificador del expediente (idExpediente) es obligatorio para ALTA_DEPOSITO");
         }
         if (req.datosAnteriores() != null && !req.datosAnteriores().isBlank()) {
             throw new IllegalArgumentException(
-                "ALTA_DEPOSITO no debe incluir datosAnteriores");
+                    "ALTA_DEPOSITO no debe incluir datosAnteriores");
         }
 
         Expediente expediente = expedienteRepository.findById(req.idExpediente())
-            .orElseThrow(() -> new ExpedienteNotFoundException(req.idExpediente()));
+                .orElseThrow(() -> new ExpedienteNotFoundException(req.idExpediente()));
 
         var validado = depositoPayloadValidator.validateAndNormalize(
-            TipoCambio.ALTA_DEPOSITO, req.datosPropuestos(), expediente.getIdExpediente());
+                TipoCambio.ALTA_DEPOSITO, req.datosPropuestos(), expediente.getIdExpediente());
 
         if (depositoRepository.findByNumeroDeposito(validado.numeroDeposito()).isPresent()) {
             throw new SolicitudDuplicadaException(
-                "Ya existe un depósito registrado con el número: " + validado.numeroDeposito());
+                    "Ya existe un depósito registrado con el número: " + validado.numeroDeposito());
         }
 
         if (validado.idBeneficiario() != null) {
             if (beneficiarioRepository == null || asociacionRepository == null) {
                 throw new IllegalStateException(
-                    "BeneficiarioRepository / BeneficiarioExpedienteRepository no configurados");
+                        "BeneficiarioRepository / BeneficiarioExpedienteRepository no configurados");
             }
             beneficiarioRepository.findById(validado.idBeneficiario())
-                .orElseThrow(() -> new BeneficiarioNotFoundException(validado.idBeneficiario()));
+                    .orElseThrow(() -> new BeneficiarioNotFoundException(validado.idBeneficiario()));
             asociacionRepository.findAsociacionVigenteParaConsulta(
                     expediente.getIdExpediente(),
                     validado.idBeneficiario(),
                     EstadoAsociacion.ACTIVO,
                     Instant.now())
-                .orElseThrow(() -> new AsociacionNoActivaException(
-                    validado.idBeneficiario(), expediente.getIdExpediente()));
+                    .orElseThrow(() -> new AsociacionNoActivaException(
+                            validado.idBeneficiario(), expediente.getIdExpediente()));
         }
 
         SolicitudCambio solicitud = SolicitudCambio.builder()
-            .deposito(null)
-            .expediente(expediente)
-            .idUsuarioRegistra(idUsuarioRegistra)
-            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
-            .datosAnteriores(null)
-            .datosPropuestos(validado.canonicalJson())
-            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
-            .documentoHashSha256(hashNormalizado)
-            .build();
+                .deposito(null)
+                .expediente(expediente)
+                .idUsuarioRegistra(idUsuarioRegistra)
+                .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+                .datosAnteriores(null)
+                .datosPropuestos(validado.canonicalJson())
+                .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+                .documentoHashSha256(hashNormalizado)
+                .build();
 
         SolicitudCambio guardada = solicitudRepository.saveAndFlush(solicitud);
 
@@ -286,65 +295,77 @@ public class SolicitudCambioService {
             detalle.put("documentoHashSha256", hashNormalizado);
         }
         auditoria.registrar(idUsuarioRegistra, "SOLICITUD_REGISTRADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
     }
 
     private SolicitudCambioResponse registrarMutacionDepositoInterna(RegistrarSolicitudCambioRequest req,
-                                                                     UUID idUsuarioRegistra,
-                                                                     String direccionIp,
-                                                                     String hashNormalizado) {
+            UUID idUsuarioRegistra,
+            String direccionIp,
+            String hashNormalizado) {
         if (req.idDeposito() == null || req.idDeposito() <= 0) {
             throw new IllegalArgumentException(
-                "El identificador del depósito (idDeposito) es obligatorio para " + req.tipoCambio().name());
+                    "El identificador del depósito (idDeposito) es obligatorio para " + req.tipoCambio().name());
         }
 
         DepositoJudicial deposito = depositoRepository.findByIdWithLock(req.idDeposito())
-            .orElseThrow(() -> new DepositoNotFoundException(req.idDeposito()));
+                .orElseThrow(() -> new DepositoNotFoundException(req.idDeposito()));
 
         Expediente expedienteDeposito = deposito.getExpediente();
         if (req.idExpediente() != null
-                && (expedienteDeposito == null || !Objects.equals(expedienteDeposito.getIdExpediente(), req.idExpediente()))) {
+                && (expedienteDeposito == null
+                        || !Objects.equals(expedienteDeposito.getIdExpediente(), req.idExpediente()))) {
             throw new IllegalArgumentException(
-                "El idExpediente indicado no coincide con el expediente del depósito id=" + req.idDeposito());
+                    "El idExpediente indicado no coincide con el expediente del depósito id=" + req.idDeposito());
         }
 
         EstadoDeposito estadoActual = deposito.getEstadoDeposito();
         if (estadoActual != null && estadoActual.isTerminal()) {
             throw new EstadoInvalidoException(
-                "No se puede solicitar " + req.tipoCambio().name()
-                    + " sobre un depósito en estado terminal: " + estadoActual);
+                    "No se puede solicitar " + req.tipoCambio().name()
+                            + " sobre un depósito en estado terminal: " + estadoActual);
         }
         if (req.tipoCambio() == TipoCambio.ANULACION_DEPOSITO
                 && estadoActual != null
                 && !estadoActual.puedeTransicionarHacia(EstadoDeposito.ANULADO)) {
             throw new EstadoInvalidoException(
-                "El depósito id=" + req.idDeposito() + " en estado " + estadoActual + " no admite anulación");
+                    "El depósito id=" + req.idDeposito() + " en estado " + estadoActual + " no admite anulación");
         }
 
         var validado = depositoPayloadValidator.validateAndNormalize(
-            req.tipoCambio(), req.datosPropuestos(), null);
+                req.tipoCambio(), req.datosPropuestos(), null);
 
         if (solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
                 deposito.getIdDeposito(), TIPOS_DEPOSITO_MUTABLES, ESTADOS_SOLICITUD_ABIERTA)) {
             throw new SolicitudDuplicadaException(
-                "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito id="
-                    + deposito.getIdDeposito());
+                    "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito id="
+                            + deposito.getIdDeposito());
         }
 
-        String snapshotAnterior = construirSnapshotAnteriorDeposito(deposito);
+        if (versionRepository == null) {
+            throw new IllegalStateException("DepositoVersionRepository no configurado");
+        }
+        DepositoVersion versionVigente = versionRepository.findVersionVigente(deposito.getIdDeposito())
+            .orElseThrow(() -> new EstadoInvalidoException(
+                "No existe versión vigente para el depósito id=" + deposito.getIdDeposito()));
+        if (versionVigente.getIdVersion() == null) {
+            throw new EstadoInvalidoException(
+                "La versión vigente del depósito id=" + deposito.getIdDeposito() + " no tiene identificador válido");
+        }
+
+        String snapshotAnterior = construirSnapshotAnteriorDeposito(deposito, versionVigente);
 
         SolicitudCambio solicitud = SolicitudCambio.builder()
-            .deposito(deposito)
-            .expediente(expedienteDeposito)
-            .idUsuarioRegistra(idUsuarioRegistra)
-            .tipoCambio(req.tipoCambio())
-            .datosAnteriores(snapshotAnterior)
-            .datosPropuestos(validado.canonicalJson())
-            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
-            .documentoHashSha256(hashNormalizado)
-            .build();
+                .deposito(deposito)
+                .expediente(expedienteDeposito)
+                .idUsuarioRegistra(idUsuarioRegistra)
+                .tipoCambio(req.tipoCambio())
+                .datosAnteriores(snapshotAnterior)
+                .datosPropuestos(validado.canonicalJson())
+                .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+                .documentoHashSha256(hashNormalizado)
+                .build();
 
         SolicitudCambio guardada = guardarSolicitudDepositoConMapeoDuplicado(solicitud, deposito.getIdDeposito());
 
@@ -361,7 +382,7 @@ public class SolicitudCambioService {
             detalle.put("documentoHashSha256", hashNormalizado);
         }
         auditoria.registrar(idUsuarioRegistra, "SOLICITUD_REGISTRADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
     }
@@ -373,14 +394,14 @@ public class SolicitudCambioService {
             String msg = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : null;
             if (msg != null && msg.toLowerCase(Locale.ROOT).contains("uq_solicitud_deposito_abierta")) {
                 throw new SolicitudDuplicadaException(
-                    "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito id="
-                        + idDeposito);
+                        "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito id="
+                                + idDeposito);
             }
             throw ex;
         }
     }
 
-    private String construirSnapshotAnteriorDeposito(DepositoJudicial deposito) {
+    private String construirSnapshotAnteriorDeposito(DepositoJudicial deposito, DepositoVersion versionVigente) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("idDeposito", deposito.getIdDeposito());
         snapshot.put("numeroDeposito", deposito.getNumeroDeposito());
@@ -388,30 +409,32 @@ public class SolicitudCambioService {
         snapshot.put("moneda", deposito.getMoneda());
         snapshot.put("monto", deposito.getMonto());
         snapshot.put("estadoDeposito",
-            deposito.getEstadoDeposito() != null ? deposito.getEstadoDeposito().name() : null);
-        DepositoVersion versionVigente = versionRepository != null && deposito.getIdDeposito() != null
-            ? versionRepository.findVersionVigente(deposito.getIdDeposito()).orElse(null)
-            : null;
-        if (versionVigente != null) {
-            snapshot.put("idVersionVigente", versionVigente.getIdVersion());
-            snapshot.put("organoJurisdiccional", versionVigente.getOrganoJurisdiccional());
-            snapshot.put("secretario", versionVigente.getSecretario());
-            snapshot.put("demandante", versionVigente.getDemandante());
-            snapshot.put("demandado", versionVigente.getDemandado());
-            snapshot.put("motivoDeposito", versionVigente.getMotivoDeposito());
-        }
+                deposito.getEstadoDeposito() != null ? deposito.getEstadoDeposito().name() : null);
+        snapshot.put("idVersionVigente", versionVigente.getIdVersion());
+        snapshot.put("organoJurisdiccional", versionVigente.getOrganoJurisdiccional());
+        snapshot.put("secretario", versionVigente.getSecretario());
+        snapshot.put("demandante", versionVigente.getDemandante());
+        snapshot.put("demandado", versionVigente.getDemandado());
+        snapshot.put("motivoDeposito", versionVigente.getMotivoDeposito());
+        snapshot.put("proveidoArchivoUuid",
+            versionVigente.getProveidoArchivoUuid() != null
+                ? versionVigente.getProveidoArchivoUuid().toString()
+                : null);
+        snapshot.put("proveidoHashSha256", versionVigente.getProveidoHashSha256());
         return toJson(snapshot);
     }
 
     /**
-     * Crea una solicitud de revocación de asociación mediante el flujo cuatro ojos (estado inicial PENDIENTE).
-     * Adquiere bloqueo pesimista sobre BeneficiarioExpediente y verifica inexistencia de solicitud abierta.
+     * Crea una solicitud de revocación de asociación mediante el flujo cuatro ojos
+     * (estado inicial PENDIENTE).
+     * Adquiere bloqueo pesimista sobre BeneficiarioExpediente y verifica
+     * inexistencia de solicitud abierta.
      */
     @Transactional
     public SolicitudCambioResponse solicitarRevocacionAsociacion(Long idRelacion,
-                                                                 SolicitarRevocacionAsociacionRequest req,
-                                                                 UUID idUsuarioRegistra,
-                                                                 String direccionIp) {
+            SolicitarRevocacionAsociacionRequest req,
+            UUID idUsuarioRegistra,
+            String direccionIp) {
         if (idUsuarioRegistra == null) {
             throw new IllegalArgumentException("El identificador del usuario solicitante es obligatorio");
         }
@@ -421,22 +444,22 @@ public class SolicitudCambioService {
     }
 
     private SolicitudCambioResponse registrarRevocacionAsociacionInterna(Long idRelacion,
-                                                                           String motivoRaw,
-                                                                           String documentoHashSha256,
-                                                                           UUID idUsuarioRegistra,
-                                                                           String direccionIp) {
+            String motivoRaw,
+            String documentoHashSha256,
+            UUID idUsuarioRegistra,
+            String direccionIp) {
         if (asociacionRepository == null) {
             throw new IllegalStateException("BeneficiarioExpedienteRepository no configurado");
         }
         String motivo = validarMotivoObligatorio(motivoRaw, "El motivo de revocación es obligatorio");
 
         BeneficiarioExpediente asociacion = asociacionRepository.findByIdWithLock(idRelacion)
-            .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
+                .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
 
         if (asociacion.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
             throw new AsociacionNoActivaException(
-                "No se puede solicitar revocación porque la asociación id=" + idRelacion
-                + " se encuentra en estado " + asociacion.getEstadoAsociacion());
+                    "No se puede solicitar revocación porque la asociación id=" + idRelacion
+                            + " se encuentra en estado " + asociacion.getEstadoAsociacion());
         }
 
         if (solicitudRepository.existsByBeneficiarioExpediente_IdRelacionAndTipoCambioAndEstadoSolicitudIn(
@@ -447,9 +470,9 @@ public class SolicitudCambioService {
         Map<String, Object> snapshotAnterior = new LinkedHashMap<>();
         snapshotAnterior.put("idRelacion", asociacion.getIdRelacion());
         snapshotAnterior.put("idBeneficiario",
-            asociacion.getBeneficiario() != null ? asociacion.getBeneficiario().getIdBeneficiario() : null);
+                asociacion.getBeneficiario() != null ? asociacion.getBeneficiario().getIdBeneficiario() : null);
         snapshotAnterior.put("idExpediente",
-            asociacion.getExpediente() != null ? asociacion.getExpediente().getIdExpediente() : null);
+                asociacion.getExpediente() != null ? asociacion.getExpediente().getIdExpediente() : null);
         snapshotAnterior.put("estadoAsociacion", asociacion.getEstadoAsociacion().name());
         snapshotAnterior.put("autorizado", asociacion.isAutorizado());
 
@@ -460,15 +483,15 @@ public class SolicitudCambioService {
         propuesta.put("motivo", motivo);
 
         SolicitudCambio solicitud = SolicitudCambio.builder()
-            .beneficiarioExpediente(asociacion)
-            .expediente(asociacion.getExpediente())
-            .idUsuarioRegistra(idUsuarioRegistra)
-            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
-            .datosAnteriores(toJson(snapshotAnterior))
-            .datosPropuestos(toJson(propuesta))
-            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
-            .documentoHashSha256(documentoHashSha256)
-            .build();
+                .beneficiarioExpediente(asociacion)
+                .expediente(asociacion.getExpediente())
+                .idUsuarioRegistra(idUsuarioRegistra)
+                .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+                .datosAnteriores(toJson(snapshotAnterior))
+                .datosPropuestos(toJson(propuesta))
+                .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+                .documentoHashSha256(documentoHashSha256)
+                .build();
 
         SolicitudCambio guardada = solicitudRepository.save(solicitud);
 
@@ -485,29 +508,33 @@ public class SolicitudCambioService {
             detalleAuditoria.put("documentoHashSha256", documentoHashSha256);
         }
         auditoria.registrar(idUsuarioRegistra, "SOLICITUD_REGISTRADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
     }
 
     /**
-     * TASK-RBAC-07: Subsanación explícita y reenvío a PENDIENTE de una solicitud OBSERVADA
+     * TASK-RBAC-07: Subsanación explícita y reenvío a PENDIENTE de una solicitud
+     * OBSERVADA
      * de tipo REVOCACION_ASOCIACION.
-     * - Exclusivo para REVOCACION_ASOCIACION y authority ASOCIACION_REVOCAR_SOLICITAR.
-     * - Únicamente el usuario que registró originalmente la solicitud puede subsanarla.
+     * - Exclusivo para REVOCACION_ASOCIACION y authority
+     * ASOCIACION_REVOCAR_SOLICITAR.
+     * - Únicamente el usuario que registró originalmente la solicitud puede
+     * subsanarla.
      * - Bloqueo pesimista ordenado solicitud_cambio -> beneficiario_expediente.
-     * - Conserva datosPropuestos e historial previo; reintento con idéntico payload es idempotente.
+     * - Conserva datosPropuestos e historial previo; reintento con idéntico payload
+     * es idempotente.
      */
     @Transactional
     public SolicitudCambioResponse subsanarRevocacionAsociacion(Long idRelacion,
-                                                                 Long idSolicitud,
-                                                                 SubsanarRevocacionRequest req,
-                                                                 UUID idUsuarioActual,
-                                                                 String direccionIp,
-                                                                 Set<String> actorAuthorities) {
+            Long idSolicitud,
+            SubsanarRevocacionRequest req,
+            UUID idUsuarioActual,
+            String direccionIp,
+            Set<String> actorAuthorities) {
         if (actorAuthorities == null || !actorAuthorities.contains(AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR)) {
             throw new AccessDeniedException(
-                "No tiene autoridad " + AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR + " para subsanar revocaciones");
+                    "No tiene autoridad " + AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR + " para subsanar revocaciones");
         }
         if (idUsuarioActual == null) {
             throw new IllegalArgumentException("El identificador del usuario solicitante es obligatorio");
@@ -516,37 +543,38 @@ public class SolicitudCambioService {
             throw new IllegalArgumentException("Los datos de subsanación son obligatorios");
         }
         String respuestaLimpia = validarMotivoObligatorio(
-            req.respuesta(), "La respuesta a la observación es obligatoria");
+                req.respuesta(), "La respuesta a la observación es obligatoria");
         String hashNormalizado = normalizarYValidarHashSubsanacion(
-            req.presentaDocumento(), req.documentoHashSha256());
+                req.presentaDocumento(), req.documentoHashSha256());
 
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
 
         if (solicitud.getTipoCambio() != TipoCambio.REVOCACION_ASOCIACION) {
             throw new EstadoInvalidoException(
-                "Solo las solicitudes de revocación de asociación admiten subsanación explícita");
+                    "Solo las solicitudes de revocación de asociación admiten subsanación explícita");
         }
         if (solicitud.getBeneficiarioExpediente() == null
                 || !Objects.equals(solicitud.getBeneficiarioExpediente().getIdRelacion(), idRelacion)) {
             throw new IllegalArgumentException(
-                "La solicitud id=" + idSolicitud + " no corresponde a la asociación id=" + idRelacion);
+                    "La solicitud id=" + idSolicitud + " no corresponde a la asociación id=" + idRelacion);
         }
         if (!idUsuarioActual.equals(solicitud.getIdUsuarioRegistra())) {
             throw new AccessDeniedException(
-                "Únicamente el usuario que registró originalmente la solicitud puede subsanarla");
+                    "Únicamente el usuario que registró originalmente la solicitud puede subsanarla");
         }
 
         if (solicitud.getEstadoSolicitud().isTerminal()) {
             throw new EstadoInvalidoException(
-                "No se puede subsanar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
+                    "No se puede subsanar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
         }
 
-        // Reintento idempotente solo cuando ya pasó a PENDIENTE con exactamente la misma subsanación
+        // Reintento idempotente solo cuando ya pasó a PENDIENTE con exactamente la
+        // misma subsanación
         if (solicitud.getEstadoSolicitud() == EstadoSolicitud.PENDIENTE) {
             boolean hashCoincide = (solicitud.getDocumentoSubsanacionHashSha256() == null && hashNormalizado == null)
-                || (solicitud.getDocumentoSubsanacionHashSha256() != null
-                    && hashNormalizado != null
-                    && solicitud.getDocumentoSubsanacionHashSha256().equalsIgnoreCase(hashNormalizado));
+                    || (solicitud.getDocumentoSubsanacionHashSha256() != null
+                            && hashNormalizado != null
+                            && solicitud.getDocumentoSubsanacionHashSha256().equalsIgnoreCase(hashNormalizado));
 
             if (solicitud.getFechaSubsanacion() != null
                     && idUsuarioActual.equals(solicitud.getIdUsuarioSubsana())
@@ -555,24 +583,25 @@ public class SolicitudCambioService {
                 return SolicitudCambioResponse.from(solicitud);
             }
             throw new EstadoInvalidoException(
-                "La solicitud id=" + idSolicitud + " se encuentra en estado PENDIENTE y no requiere subsanación");
+                    "La solicitud id=" + idSolicitud + " se encuentra en estado PENDIENTE y no requiere subsanación");
         }
 
         if (solicitud.getEstadoSolicitud() != EstadoSolicitud.OBSERVADA) {
             throw new EstadoInvalidoException(
-                "La solicitud id=" + idSolicitud + " debe estar en estado OBSERVADA para ser subsanada");
+                    "La solicitud id=" + idSolicitud + " debe estar en estado OBSERVADA para ser subsanada");
         }
 
         if (asociacionRepository == null) {
             throw new IllegalStateException("BeneficiarioExpedienteRepository no configurado");
         }
-        // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) -> BeneficiarioExpediente
+        // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) ->
+        // BeneficiarioExpediente
         BeneficiarioExpediente asociacion = asociacionRepository.findByIdWithLock(idRelacion)
-            .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
+                .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
         if (asociacion.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
             throw new AsociacionNoActivaException(
-                "No se puede subsanar la solicitud porque la asociación id=" + idRelacion
-                + " ya no está activa; estado actual=" + asociacion.getEstadoAsociacion());
+                    "No se puede subsanar la solicitud porque la asociación id=" + idRelacion
+                            + " ya no está activa; estado actual=" + asociacion.getEstadoAsociacion());
         }
 
         String estadoAnterior = solicitud.getEstadoSolicitud().name();
@@ -603,18 +632,20 @@ public class SolicitudCambioService {
         detalleAuditoria.put("idUsuarioSolicita", idUsuarioActual.toString());
 
         auditoria.registrar(idUsuarioActual, "SOLICITUD_SUBSANADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleAuditoria), direccionIp);
 
-        // No se emite evento Outbox ni se altera la asociación: es transición interna hacia PENDIENTE.
+        // No se emite evento Outbox ni se altera la asociación: es transición interna
+        // hacia PENDIENTE.
         return SolicitudCambioResponse.from(guardada);
     }
 
     /**
-     * CU-07: Aprueba una solicitud validando además permisos granulares por tipo de cambio.
+     * CU-07: Aprueba una solicitud validando además permisos granulares por tipo de
+     * cambio.
      */
     @Transactional
     public SolicitudCambioResponse aprobar(Long idSolicitud, UUID idUsuarioValida,
-                                           String direccionIp, Set<String> actorAuthorities) {
+            String direccionIp, Set<String> actorAuthorities) {
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         validarPermisoValidacionPorTipo(solicitud.getTipoCambio(), actorAuthorities);
         return ejecutarAprobacionConLock(solicitud, idUsuarioValida, direccionIp);
@@ -623,45 +654,48 @@ public class SolicitudCambioService {
     /**
      * CU-07: Aprueba una solicitud (principio cuatro ojos).
      * El validador no puede ser el mismo que registró (AutoaprobacionException).
-     * Para REVOCACION_ASOCIACION ejecuta atómicamente la revocación de BeneficiarioExpediente.
+     * Para REVOCACION_ASOCIACION ejecuta atómicamente la revocación de
+     * BeneficiarioExpediente.
      */
     @Transactional
     public SolicitudCambioResponse aprobar(Long idSolicitud, UUID idUsuarioValida,
-                                           String direccionIp) {
+            String direccionIp) {
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         return ejecutarAprobacionConLock(solicitud, idUsuarioValida, direccionIp);
     }
 
     private SolicitudCambioResponse ejecutarAprobacionConLock(SolicitudCambio solicitud,
-                                                              UUID idUsuarioValida,
-                                                              String direccionIp) {
+            UUID idUsuarioValida,
+            String direccionIp) {
         validarCuatroOjos(solicitud, idUsuarioValida);
 
-        // Distinguir reintento idempotente del mismo validador vs repetición terminal inválida
+        // Distinguir reintento idempotente del mismo validador vs repetición terminal
+        // inválida
         if (solicitud.getEstadoSolicitud() == EstadoSolicitud.APROBADA) {
             if (idUsuarioValida != null && idUsuarioValida.equals(solicitud.getIdUsuarioValida())) {
                 return SolicitudCambioResponse.from(solicitud);
             }
             throw new EstadoInvalidoException(
-                "La solicitud id=" + solicitud.getIdSolicitudCambio() + " ya fue aprobada por otro validador");
+                    "La solicitud id=" + solicitud.getIdSolicitudCambio() + " ya fue aprobada por otro validador");
         }
 
         if (solicitud.getEstadoSolicitud().isTerminal()) {
             throw new IllegalStateException(
-                "No se puede aprobar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
+                    "No se puede aprobar una solicitud en estado terminal " + solicitud.getEstadoSolicitud());
         }
 
         if (solicitud.getEstadoSolicitud() != EstadoSolicitud.PENDIENTE) {
             throw new EstadoInvalidoException(
-                "La solicitud id=" + solicitud.getIdSolicitudCambio()
-                    + " debe estar en estado PENDIENTE para aprobarse; estado actual="
-                    + solicitud.getEstadoSolicitud());
+                    "La solicitud id=" + solicitud.getIdSolicitudCambio()
+                            + " debe estar en estado PENDIENTE para aprobarse; estado actual="
+                            + solicitud.getEstadoSolicitud());
         }
 
-        // Separación de validadores: quien observó la solicitud no puede aprobarla tras su subsanación
+        // Separación de validadores: quien observó la solicitud no puede aprobarla tras
+        // su subsanación
         if (solicitud.fueObservadaPor(idUsuarioValida)) {
             throw new AutoaprobacionException(
-                "El validador que observó previamente la solicitud no puede aprobarla tras su subsanación (separación de validadores)");
+                    "El validador que observó previamente la solicitud no puede aprobarla tras su subsanación (separación de validadores)");
         }
 
         String estadoAnterior = solicitud.getEstadoSolicitud().name();
@@ -669,7 +703,7 @@ public class SolicitudCambioService {
 
         if (solicitud.getTipoCambio() == TipoCambio.ALTA_DEPOSITO) {
             return ejecutarAprobacionAltaDeposito(
-                solicitud, idUsuarioValida, direccionIp, estadoAnterior, rondaActual);
+                    solicitud, idUsuarioValida, direccionIp, estadoAnterior, rondaActual);
         }
 
         BeneficiarioExpediente asociacionBloqueada = null;
@@ -679,17 +713,18 @@ public class SolicitudCambioService {
             if (asociacionRepository == null || solicitud.getBeneficiarioExpediente() == null
                     || solicitud.getBeneficiarioExpediente().getIdRelacion() == null) {
                 throw new IllegalStateException(
-                    "La solicitud de revocación no referencia una asociación válida");
+                        "La solicitud de revocación no referencia una asociación válida");
             }
             Long idRelacion = solicitud.getBeneficiarioExpediente().getIdRelacion();
-            // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) -> BeneficiarioExpediente
+            // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) ->
+            // BeneficiarioExpediente
             asociacionBloqueada = asociacionRepository.findByIdWithLock(idRelacion)
-                .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
+                    .orElseThrow(() -> new AsociacionNotFoundException(idRelacion));
 
             if (asociacionBloqueada.getEstadoAsociacion() != EstadoAsociacion.ACTIVO) {
                 throw new AsociacionNoActivaException(
-                    "La asociación id=" + idRelacion + " ya no está activa; estado actual="
-                    + asociacionBloqueada.getEstadoAsociacion());
+                        "La asociación id=" + idRelacion + " ya no está activa; estado actual="
+                                + asociacionBloqueada.getEstadoAsociacion());
             }
             motivoRevocacion = extraerMotivoDesdeDatosPropuestos(solicitud.getDatosPropuestos());
         }
@@ -699,141 +734,144 @@ public class SolicitudCambioService {
 
         if (asociacionBloqueada != null) {
             asociacionBloqueada.revocar(
-                motivoRevocacion,
-                Instant.now(),
-                idUsuarioValida,
-                guardada.getIdSolicitudCambio());
+                    motivoRevocacion,
+                    Instant.now(),
+                    idUsuarioValida,
+                    guardada.getIdSolicitudCambio());
             asociacionRepository.save(asociacionBloqueada);
 
             Map<String, Object> detalleAsociacion = new LinkedHashMap<>();
             detalleAsociacion.put("idSolicitudCambio", guardada.getIdSolicitudCambio());
             detalleAsociacion.put("idUsuarioSolicita",
-                solicitud.getIdUsuarioRegistra() != null ? solicitud.getIdUsuarioRegistra().toString() : null);
+                    solicitud.getIdUsuarioRegistra() != null ? solicitud.getIdUsuarioRegistra().toString() : null);
             detalleAsociacion.put("idUsuarioRevoca", idUsuarioValida != null ? idUsuarioValida.toString() : null);
             detalleAsociacion.put("motivo", motivoRevocacion);
             detalleAsociacion.put("resultado", EstadoAsociacion.REVOCADO.name());
 
             auditoria.registrar(
-                idUsuarioValida,
-                "ASOCIACION_REVOCADA",
-                "beneficiario_expediente",
-                String.valueOf(asociacionBloqueada.getIdRelacion()),
-                toJson(detalleAsociacion),
-                direccionIp);
+                    idUsuarioValida,
+                    "ASOCIACION_REVOCADA",
+                    "beneficiario_expediente",
+                    String.valueOf(asociacionBloqueada.getIdRelacion()),
+                    toJson(detalleAsociacion),
+                    direccionIp);
         }
 
         Map<String, Object> detalleSolicitud = construirDetalleAprobacionSolicitud(
-            guardada, estadoAnterior, rondaActual, idUsuarioValida, asociacionBloqueada, null);
+                guardada, estadoAnterior, rondaActual, idUsuarioValida, asociacionBloqueada, null);
 
         auditoria.registrar(idUsuarioValida, "SOLICITUD_APROBADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleSolicitud), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleSolicitud), direccionIp);
 
         outboxService.registrarEvento("SOLICITUD_APROBADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleSolicitud));
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalleSolicitud));
 
         return SolicitudCambioResponse.from(guardada);
     }
 
     private SolicitudCambioResponse ejecutarAprobacionAltaDeposito(SolicitudCambio solicitud,
-                                                                     UUID idUsuarioValida,
-                                                                     String direccionIp,
-                                                                     String estadoAnterior,
-                                                                     Integer rondaActual) {
+            UUID idUsuarioValida,
+            String direccionIp,
+            String estadoAnterior,
+            Integer rondaActual) {
         if (solicitud.getDeposito() != null) {
             throw new EstadoInvalidoException(
-                "La solicitud ALTA_DEPOSITO id=" + solicitud.getIdSolicitudCambio()
-                    + " ya tiene un depósito asociado");
+                    "La solicitud ALTA_DEPOSITO id=" + solicitud.getIdSolicitudCambio()
+                            + " ya tiene un depósito asociado");
         }
         if (solicitud.getExpediente() == null || solicitud.getExpediente().getIdExpediente() == null) {
             throw new IllegalStateException(
-                "La solicitud ALTA_DEPOSITO id=" + solicitud.getIdSolicitudCambio()
-                    + " no referencia un expediente válido");
+                    "La solicitud ALTA_DEPOSITO id=" + solicitud.getIdSolicitudCambio()
+                            + " no referencia un expediente válido");
         }
 
         Expediente expediente = expedienteRepository.findById(solicitud.getExpediente().getIdExpediente())
-            .orElseThrow(() -> new ExpedienteNotFoundException(solicitud.getExpediente().getIdExpediente()));
+                .orElseThrow(() -> new ExpedienteNotFoundException(solicitud.getExpediente().getIdExpediente()));
 
-        DepositoSolicitudPayloadValidator.AltaDepositoData altaData =
-            depositoPayloadValidator.parseAlta(solicitud.getDatosPropuestos(), expediente.getIdExpediente());
+        DepositoSolicitudPayloadValidator.AltaDepositoData altaData = depositoPayloadValidator
+                .parseAlta(solicitud.getDatosPropuestos(), expediente.getIdExpediente());
 
         Beneficiario beneficiario = null;
         if (altaData.idBeneficiario() != null) {
             if (beneficiarioRepository == null || asociacionRepository == null) {
                 throw new IllegalStateException(
-                    "BeneficiarioRepository / BeneficiarioExpedienteRepository no configurados");
+                        "BeneficiarioRepository / BeneficiarioExpedienteRepository no configurados");
             }
             beneficiario = beneficiarioRepository.findById(altaData.idBeneficiario())
-                .orElseThrow(() -> new BeneficiarioNotFoundException(altaData.idBeneficiario()));
+                    .orElseThrow(() -> new BeneficiarioNotFoundException(altaData.idBeneficiario()));
 
-            // Resolver solo ID escalar antes del bloqueo para que findByIdWithLock hidrate siempre
-            // desde PostgreSQL el estado comiteado más reciente y no reutilice entidad en caché L1.
+            // Resolver solo ID escalar antes del bloqueo para que findByIdWithLock hidrate
+            // siempre
+            // desde PostgreSQL el estado comiteado más reciente y no reutilice entidad en
+            // caché L1.
             Long idRelacionVigente = asociacionRepository.findIdAsociacionVigenteParaConsulta(
                     expediente.getIdExpediente(),
                     altaData.idBeneficiario(),
                     EstadoAsociacion.ACTIVO,
                     Instant.now())
-                .orElseThrow(() -> new AsociacionNoActivaException(
-                    altaData.idBeneficiario(), expediente.getIdExpediente()));
+                    .orElseThrow(() -> new AsociacionNoActivaException(
+                            altaData.idBeneficiario(), expediente.getIdExpediente()));
 
-            // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) -> BeneficiarioExpediente
+            // Orden estricto de bloqueo: SolicitudCambio (ya bloqueada) ->
+            // BeneficiarioExpediente
             BeneficiarioExpediente asociacionBloqueada = asociacionRepository
-                .findByIdWithLock(idRelacionVigente)
-                .orElseThrow(() -> new AsociacionNotFoundException(idRelacionVigente));
+                    .findByIdWithLock(idRelacionVigente)
+                    .orElseThrow(() -> new AsociacionNotFoundException(idRelacionVigente));
 
             if (!asociacionBloqueada.isVigenteParaConsulta(Instant.now())) {
                 throw new AsociacionNoActivaException(
-                    altaData.idBeneficiario(), expediente.getIdExpediente());
+                        altaData.idBeneficiario(), expediente.getIdExpediente());
             }
         }
 
         if (depositoRepository.findByNumeroDeposito(altaData.numeroDeposito()).isPresent()) {
             throw new SolicitudDuplicadaException(
-                "Ya existe un depósito registrado con el número: " + altaData.numeroDeposito());
+                    "Ya existe un depósito registrado con el número: " + altaData.numeroDeposito());
         }
 
         if (versionRepository == null || historialRepository == null) {
             throw new IllegalStateException(
-                "DepositoVersionRepository / HistorialDepositoRepository no configurados");
+                    "DepositoVersionRepository / HistorialDepositoRepository no configurados");
         }
 
         DepositoJudicial nuevoDeposito = DepositoJudicial.builder()
-            .expediente(expediente)
-            .beneficiario(beneficiario)
-            .numeroDeposito(altaData.numeroDeposito())
-            .depositante(altaData.depositante())
-            .moneda(altaData.moneda())
-            .monto(altaData.monto())
-            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
-            .fechaEmision(altaData.fechaEmision())
-            .build();
+                .expediente(expediente)
+                .beneficiario(beneficiario)
+                .numeroDeposito(altaData.numeroDeposito())
+                .depositante(altaData.depositante())
+                .moneda(altaData.moneda())
+                .monto(altaData.monto())
+                .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+                .fechaEmision(altaData.fechaEmision())
+                .build();
         DepositoJudicial depositoGuardado = guardarDepositoConMapeoDuplicado(
-            nuevoDeposito, altaData.numeroDeposito());
+                nuevoDeposito, altaData.numeroDeposito());
 
         DepositoVersion versionInicial = DepositoVersion.builder()
-            .deposito(depositoGuardado)
-            .numeroDeposito(depositoGuardado.getNumeroDeposito())
-            .depositante(depositoGuardado.getDepositante())
-            .moneda(depositoGuardado.getMoneda())
-            .monto(depositoGuardado.getMonto())
-            .organoJurisdiccional(altaData.organoJurisdiccional())
-            .secretario(altaData.secretario())
-            .demandante(altaData.demandante())
-            .demandado(altaData.demandado())
-            .motivoDeposito(altaData.motivoDeposito())
-            .proveidoArchivoUuid(altaData.proveidoArchivoUuid())
-            .proveidoHashSha256(altaData.proveidoHashSha256())
-            .esVigente(true)
-            .build();
+                .deposito(depositoGuardado)
+                .numeroDeposito(depositoGuardado.getNumeroDeposito())
+                .depositante(depositoGuardado.getDepositante())
+                .moneda(depositoGuardado.getMoneda())
+                .monto(depositoGuardado.getMonto())
+                .organoJurisdiccional(altaData.organoJurisdiccional())
+                .secretario(altaData.secretario())
+                .demandante(altaData.demandante())
+                .demandado(altaData.demandado())
+                .motivoDeposito(altaData.motivoDeposito())
+                .proveidoArchivoUuid(altaData.proveidoArchivoUuid())
+                .proveidoHashSha256(altaData.proveidoHashSha256())
+                .esVigente(true)
+                .build();
         versionRepository.save(versionInicial);
 
         HistorialDeposito historialInicial = HistorialDeposito.builder()
-            .deposito(depositoGuardado)
-            .idUsuario(idUsuarioValida)
-            .idSolicitudCambio(solicitud.getIdSolicitudCambio())
-            .estadoAnterior(null)
-            .estadoNuevo(EstadoDeposito.PENDIENTE_PROVEIDO.name())
-            .observacion("Alta de depósito aprobada mediante solicitud #" + solicitud.getIdSolicitudCambio())
-            .build();
+                .deposito(depositoGuardado)
+                .idUsuario(idUsuarioValida)
+                .idSolicitudCambio(solicitud.getIdSolicitudCambio())
+                .estadoAnterior(null)
+                .estadoNuevo(EstadoDeposito.PENDIENTE_PROVEIDO.name())
+                .observacion("Alta de depósito aprobada mediante solicitud #" + solicitud.getIdSolicitudCambio())
+                .build();
         historialRepository.save(historialInicial);
 
         solicitud.setDeposito(depositoGuardado);
@@ -856,23 +894,23 @@ public class SolicitudCambioService {
         }
 
         auditoria.registrar(
-            idUsuarioValida,
-            "DEPOSITO_REGISTRADO",
-            "deposito_judicial",
-            String.valueOf(depositoGuardado.getIdDeposito()),
-            toJson(detalleDepositoAuditoria),
-            direccionIp);
+                idUsuarioValida,
+                "DEPOSITO_REGISTRADO",
+                "deposito_judicial",
+                String.valueOf(depositoGuardado.getIdDeposito()),
+                toJson(detalleDepositoAuditoria),
+                direccionIp);
 
         Map<String, Object> detalleSolicitud = construirDetalleAprobacionSolicitud(
-            guardada, estadoAnterior, rondaActual, idUsuarioValida, null, depositoGuardado.getIdDeposito());
+                guardada, estadoAnterior, rondaActual, idUsuarioValida, null, depositoGuardado.getIdDeposito());
 
         auditoria.registrar(
-            idUsuarioValida,
-            "SOLICITUD_APROBADA",
-            "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()),
-            toJson(detalleSolicitud),
-            direccionIp);
+                idUsuarioValida,
+                "SOLICITUD_APROBADA",
+                "solicitud_cambio",
+                String.valueOf(guardada.getIdSolicitudCambio()),
+                toJson(detalleSolicitud),
+                direccionIp);
 
         Map<String, Object> payloadDepositoOutbox = new LinkedHashMap<>();
         payloadDepositoOutbox.put("idDeposito", depositoGuardado.getIdDeposito());
@@ -882,16 +920,16 @@ public class SolicitudCambioService {
         payloadDepositoOutbox.put("estado", depositoGuardado.getEstadoDeposito().name());
 
         outboxService.registrarEvento(
-            "DEPOSITO_REGISTRADO",
-            "deposito_judicial",
-            String.valueOf(depositoGuardado.getIdDeposito()),
-            toJson(payloadDepositoOutbox));
+                "DEPOSITO_REGISTRADO",
+                "deposito_judicial",
+                String.valueOf(depositoGuardado.getIdDeposito()),
+                toJson(payloadDepositoOutbox));
 
         outboxService.registrarEvento(
-            "SOLICITUD_APROBADA",
-            "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()),
-            toJson(detalleSolicitud));
+                "SOLICITUD_APROBADA",
+                "solicitud_cambio",
+                String.valueOf(guardada.getIdSolicitudCambio()),
+                toJson(detalleSolicitud));
 
         return SolicitudCambioResponse.from(guardada);
     }
@@ -902,18 +940,18 @@ public class SolicitudCambioService {
         } catch (DataIntegrityViolationException ex) {
             if (PostgresUniqueConflictDetector.isDepositoNumeroUniqueViolation(ex)) {
                 throw new SolicitudDuplicadaException(
-                    "Ya existe un depósito registrado con el número: " + numeroDeposito);
+                        "Ya existe un depósito registrado con el número: " + numeroDeposito);
             }
             throw ex;
         }
     }
 
     private Map<String, Object> construirDetalleAprobacionSolicitud(SolicitudCambio guardada,
-                                                                    String estadoAnterior,
-                                                                    Integer rondaActual,
-                                                                    UUID idUsuarioValida,
-                                                                    BeneficiarioExpediente asociacionBloqueada,
-                                                                    Long idDepositoCreado) {
+            String estadoAnterior,
+            Integer rondaActual,
+            UUID idUsuarioValida,
+            BeneficiarioExpediente asociacionBloqueada,
+            Long idDepositoCreado) {
         Map<String, Object> detalleSolicitud = new LinkedHashMap<>();
         detalleSolicitud.put("idSolicitud", guardada.getIdSolicitudCambio());
         detalleSolicitud.put("tipo", guardada.getTipoCambio().name());
@@ -947,12 +985,13 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-06: Observa la solicitud validando además permisos granulares por tipo de cambio.
+     * CU-06: Observa la solicitud validando además permisos granulares por tipo de
+     * cambio.
      */
     @Transactional
     public SolicitudCambioResponse observar(Long idSolicitud, String motivo,
-                                            UUID idUsuarioValida, String direccionIp,
-                                            Set<String> actorAuthorities) {
+            UUID idUsuarioValida, String direccionIp,
+            Set<String> actorAuthorities) {
         String motivoLimpio = validarMotivoObligatorio(motivo, "El motivo de observación es obligatorio");
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         validarPermisoValidacionPorTipo(solicitud.getTipoCambio(), actorAuthorities);
@@ -960,20 +999,21 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-06: Observa la solicitud con motivo obligatorio (vuelve a OBSERVADA para corrección).
+     * CU-06: Observa la solicitud con motivo obligatorio (vuelve a OBSERVADA para
+     * corrección).
      */
     @Transactional
     public SolicitudCambioResponse observar(Long idSolicitud, String motivo,
-                                            UUID idUsuarioValida, String direccionIp) {
+            UUID idUsuarioValida, String direccionIp) {
         String motivoLimpio = validarMotivoObligatorio(motivo, "El motivo de observación es obligatorio");
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         return ejecutarObservacionConLock(solicitud, motivoLimpio, idUsuarioValida, direccionIp);
     }
 
     private SolicitudCambioResponse ejecutarObservacionConLock(SolicitudCambio solicitud,
-                                                               String motivoLimpio,
-                                                               UUID idUsuarioValida,
-                                                               String direccionIp) {
+            String motivoLimpio,
+            UUID idUsuarioValida,
+            String direccionIp) {
         validarCuatroOjos(solicitud, idUsuarioValida);
         String estadoAnterior = solicitud.getEstadoSolicitud() != null ? solicitud.getEstadoSolicitud().name() : null;
         Integer rondaActual = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
@@ -994,18 +1034,19 @@ public class SolicitudCambioService {
         }
         detalle.put("resultado", EstadoSolicitud.OBSERVADA.name());
         auditoria.registrar(idUsuarioValida, "SOLICITUD_OBSERVADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
     }
 
     /**
-     * CU-06: Rechaza la solicitud validando además permisos granulares por tipo de cambio.
+     * CU-06: Rechaza la solicitud validando además permisos granulares por tipo de
+     * cambio.
      */
     @Transactional
     public SolicitudCambioResponse rechazar(Long idSolicitud, String motivo,
-                                            UUID idUsuarioValida, String direccionIp,
-                                            Set<String> actorAuthorities) {
+            UUID idUsuarioValida, String direccionIp,
+            Set<String> actorAuthorities) {
         String motivoLimpio = validarMotivoObligatorio(motivo, "El motivo de rechazo es obligatorio");
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         validarPermisoValidacionPorTipo(solicitud.getTipoCambio(), actorAuthorities);
@@ -1013,20 +1054,21 @@ public class SolicitudCambioService {
     }
 
     /**
-     * CU-06: Rechaza la solicitud con motivo obligatorio (estado terminal RECHAZADA).
+     * CU-06: Rechaza la solicitud con motivo obligatorio (estado terminal
+     * RECHAZADA).
      */
     @Transactional
     public SolicitudCambioResponse rechazar(Long idSolicitud, String motivo,
-                                            UUID idUsuarioValida, String direccionIp) {
+            UUID idUsuarioValida, String direccionIp) {
         String motivoLimpio = validarMotivoObligatorio(motivo, "El motivo de rechazo es obligatorio");
         SolicitudCambio solicitud = buscarSolicitudConLock(idSolicitud);
         return ejecutarRechazoConLock(solicitud, motivoLimpio, idUsuarioValida, direccionIp);
     }
 
     private SolicitudCambioResponse ejecutarRechazoConLock(SolicitudCambio solicitud,
-                                                           String motivoLimpio,
-                                                           UUID idUsuarioValida,
-                                                           String direccionIp) {
+            String motivoLimpio,
+            UUID idUsuarioValida,
+            String direccionIp) {
         validarCuatroOjos(solicitud, idUsuarioValida);
         String estadoAnterior = solicitud.getEstadoSolicitud() != null ? solicitud.getEstadoSolicitud().name() : null;
         Integer rondaActual = solicitud.getRondaRevision() != null ? solicitud.getRondaRevision() : 1;
@@ -1052,7 +1094,7 @@ public class SolicitudCambioService {
         }
         detalle.put("resultado", EstadoSolicitud.RECHAZADA.name());
         auditoria.registrar(idUsuarioValida, "SOLICITUD_RECHAZADA", "solicitud_cambio",
-            String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
+                String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
     }
@@ -1060,16 +1102,22 @@ public class SolicitudCambioService {
     /**
      * CU-06: Lista solicitudes pendientes de revisión con paginación FIFO segura.
      *
-     * <p>Aplica RBAC en SQL antes de paginar: solo se incluyen los {@code TipoCambio}
-     * autorizados por las authorities del actor. Si se indica un {@code tipoCambioFiltro},
-     * se verifica que el actor tenga permiso sobre ese tipo antes de restringir la consulta.
+     * <p>
+     * Aplica RBAC en SQL antes de paginar: solo se incluyen los {@code TipoCambio}
+     * autorizados por las authorities del actor. Si se indica un
+     * {@code tipoCambioFiltro},
+     * se verifica que el actor tenga permiso sobre ese tipo antes de restringir la
+     * consulta.
      *
      * @param actorAuthorities authorities del usuario autenticado.
      * @param page             índice 0-based de la página solicitada.
      * @param size             tamaño de página (1-100).
-     * @param tipoCambioFiltro filtro opcional por tipo de cambio; {@code null} devuelve todos los autorizados.
-     * @return página de solicitudes en estado {@code PENDIENTE} visible para el actor.
-     * @throws AccessDeniedException si el actor no tiene authorities de validación o solicita
+     * @param tipoCambioFiltro filtro opcional por tipo de cambio; {@code null}
+     *                         devuelve todos los autorizados.
+     * @return página de solicitudes en estado {@code PENDIENTE} visible para el
+     *         actor.
+     * @throws AccessDeniedException si el actor no tiene authorities de validación
+     *                               o solicita
      *                               un tipo de cambio que no le corresponde.
      */
     public PageResponse<SolicitudCambioResponse> listarPendientes(
@@ -1092,14 +1140,14 @@ public class SolicitudCambioService {
         if (tipoCambioFiltro != null) {
             if (!tiposPermitidos.contains(tipoCambioFiltro)) {
                 throw new AccessDeniedException(
-                    "No tiene permiso para filtrar por tipoCambio=" + tipoCambioFiltro.name());
+                        "No tiene permiso para filtrar por tipoCambio=" + tipoCambioFiltro.name());
             }
             tiposPermitidos = EnumSet.of(tipoCambioFiltro);
         }
         var pageable = PageRequest.of(page, size,
-            Sort.by(Sort.Order.asc("fechaRegistro"), Sort.Order.asc("idSolicitudCambio")));
+                Sort.by(Sort.Order.asc("fechaRegistro"), Sort.Order.asc("idSolicitudCambio")));
         var resultado = solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(
-            EstadoSolicitud.PENDIENTE, tiposPermitidos, pageable);
+                EstadoSolicitud.PENDIENTE, tiposPermitidos, pageable);
         return PageResponse.from(resultado.map(SolicitudCambioResponse::from));
     }
 
@@ -1108,9 +1156,9 @@ public class SolicitudCambioService {
      */
     public List<SolicitudCambioResponse> historialPorDeposito(Long idDeposito) {
         return solicitudRepository.findByDeposito_IdDepositoOrderByFechaRegistroDesc(idDeposito)
-            .stream()
-            .map(SolicitudCambioResponse::from)
-            .collect(Collectors.toList());
+                .stream()
+                .map(SolicitudCambioResponse::from)
+                .collect(Collectors.toList());
     }
 
     /**
@@ -1121,9 +1169,9 @@ public class SolicitudCambioService {
             throw new AsociacionNotFoundException(idRelacion);
         }
         return solicitudRepository.findByBeneficiarioExpediente_IdRelacionOrderByFechaRegistroDesc(idRelacion)
-            .stream()
-            .map(SolicitudCambioResponse::from)
-            .collect(Collectors.toList());
+                .stream()
+                .map(SolicitudCambioResponse::from)
+                .collect(Collectors.toList());
     }
 
     public SolicitudCambioResponse buscarPorId(Long idSolicitud) {
@@ -1137,8 +1185,10 @@ public class SolicitudCambioService {
     }
 
     /**
-     * TASK-RBAC-07: Consulta el historial cronológico inmutable de actuaciones registrado
-     * en auditoria_judicial para la solicitud indicada (sin exponer IP ni datos sensibles).
+     * TASK-RBAC-07: Consulta el historial cronológico inmutable de actuaciones
+     * registrado
+     * en auditoria_judicial para la solicitud indicada (sin exponer IP ni datos
+     * sensibles).
      */
     public List<SolicitudActuacionResponse> historialActuaciones(Long idSolicitud, Set<String> actorAuthorities) {
         SolicitudCambio solicitud = buscarSolicitud(idSolicitud);
@@ -1147,28 +1197,30 @@ public class SolicitudCambioService {
             return List.of();
         }
         return auditoriaRepository
-            .findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc(
-                "solicitud_cambio", String.valueOf(idSolicitud))
-            .stream()
-            .map(a -> mapAuditoriaToActuacion(idSolicitud, a))
-            .collect(Collectors.toList());
+                .findByEntidadAndIdEntidadOrderByFechaOperacionAscIdAuditoriaAsc(
+                        "solicitud_cambio", String.valueOf(idSolicitud))
+                .stream()
+                .map(a -> mapAuditoriaToActuacion(idSolicitud, a))
+                .collect(Collectors.toList());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private SolicitudCambio buscarSolicitud(Long idSolicitud) {
         return solicitudRepository.findById(idSolicitud)
-            .orElseThrow(() -> new SolicitudNotFoundException(idSolicitud));
+                .orElseThrow(() -> new SolicitudNotFoundException(idSolicitud));
     }
 
     private SolicitudCambio buscarSolicitudConLock(Long idSolicitud) {
         return solicitudRepository.findByIdWithLock(idSolicitud)
-            .orElseThrow(() -> new SolicitudNotFoundException(idSolicitud));
+                .orElseThrow(() -> new SolicitudNotFoundException(idSolicitud));
     }
 
     /**
-     * CU-07: Valida que el validador sea diferente al registrador y al subsanador (cuatro ojos).
-     * Esta restricción también la protege el CHECK de PostgreSQL 'chk_solicitud_cuatro_ojos'.
+     * CU-07: Valida que el validador sea diferente al registrador y al subsanador
+     * (cuatro ojos).
+     * Esta restricción también la protege el CHECK de PostgreSQL
+     * 'chk_solicitud_cuatro_ojos'.
      */
     private void validarCuatroOjos(SolicitudCambio solicitud, UUID idValidador) {
         if (solicitud.getIdUsuarioRegistra() != null && solicitud.getIdUsuarioRegistra().equals(idValidador)) {
@@ -1176,7 +1228,7 @@ public class SolicitudCambioService {
         }
         if (solicitud.getIdUsuarioSubsana() != null && solicitud.getIdUsuarioSubsana().equals(idValidador)) {
             throw new AutoaprobacionException(
-                "El usuario que subsanó la solicitud no puede validarla (principio cuatro ojos)");
+                    "El usuario que subsanó la solicitud no puede validarla (principio cuatro ojos)");
         }
     }
 
@@ -1184,11 +1236,11 @@ public class SolicitudCambioService {
         String limpio = rawHash != null && !rawHash.isBlank() ? rawHash.trim() : null;
         if (Boolean.TRUE.equals(presentaDocumento) && limpio == null) {
             throw new IllegalArgumentException(
-                "El hash SHA-256 es obligatorio cuando se presenta un documento de sustento");
+                    "El hash SHA-256 es obligatorio cuando se presenta un documento de sustento");
         }
         if (limpio != null && !SHA256_HEX_PATTERN.matcher(limpio).matches()) {
             throw new IllegalArgumentException(
-                "El hash SHA-256 del documento sustento debe tener exactamente 64 caracteres hexadecimales");
+                    "El hash SHA-256 del documento sustento debe tener exactamente 64 caracteres hexadecimales");
         }
         return limpio != null ? limpio.toLowerCase(Locale.ROOT) : null;
     }
@@ -1212,8 +1264,8 @@ public class SolicitudCambioService {
             estadoNuevo = textField(node, "resultado");
         }
         Integer ronda = node != null && node.hasNonNull("rondaRevision") && node.get("rondaRevision").canConvertToInt()
-            ? node.get("rondaRevision").asInt()
-            : null;
+                ? node.get("rondaRevision").asInt()
+                : null;
         String motivoObservacion = textField(node, "motivoObservacion");
         if (motivoObservacion == null && "SOLICITUD_OBSERVADA".equals(aud.getAccion())) {
             motivoObservacion = textField(node, "motivo");
@@ -1226,20 +1278,19 @@ public class SolicitudCambioService {
         String hash = textField(node, "documentoHashSha256");
 
         return new SolicitudActuacionResponse(
-            aud.getIdAuditoria(),
-            idSolicitud,
-            aud.getIdUsuario(),
-            aud.getAccion(),
-            tipoActuacion,
-            estadoAnterior,
-            estadoNuevo,
-            ronda,
-            motivoObservacion,
-            respuestaSubsanacion,
-            motivoResolucion,
-            hash,
-            aud.getFechaOperacion()
-        );
+                aud.getIdAuditoria(),
+                idSolicitud,
+                aud.getIdUsuario(),
+                aud.getAccion(),
+                tipoActuacion,
+                estadoAnterior,
+                estadoNuevo,
+                ronda,
+                motivoObservacion,
+                respuestaSubsanacion,
+                motivoResolucion,
+                hash,
+                aud.getFechaOperacion());
     }
 
     private static String textField(JsonNode node, String field) {
@@ -1262,8 +1313,8 @@ public class SolicitudCambioService {
 
     private void validarPermisoRegistroPorTipo(TipoCambio tipoCambio, Set<String> authorities) {
         String requerida = tipoCambio == TipoCambio.REVOCACION_ASOCIACION
-            ? AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR
-            : AUTHORITY_DEPOSITO_REGISTRAR;
+                ? AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR
+                : AUTHORITY_DEPOSITO_REGISTRAR;
         if (authorities == null || !authorities.contains(requerida)) {
             throw new AccessDeniedException("No tiene autoridad " + requerida + " para registrar " + tipoCambio);
         }
@@ -1271,8 +1322,8 @@ public class SolicitudCambioService {
 
     private void validarPermisoValidacionPorTipo(TipoCambio tipoCambio, Set<String> authorities) {
         String requerida = tipoCambio == TipoCambio.REVOCACION_ASOCIACION
-            ? AUTHORITY_ASOCIACION_REVOCAR_VALIDAR
-            : AUTHORITY_DEPOSITO_VALIDAR;
+                ? AUTHORITY_ASOCIACION_REVOCAR_VALIDAR
+                : AUTHORITY_DEPOSITO_VALIDAR;
         if (authorities == null || !authorities.contains(requerida)) {
             throw new AccessDeniedException("No tiene autoridad " + requerida + " para validar " + tipoCambio);
         }
@@ -1283,11 +1334,11 @@ public class SolicitudCambioService {
             throw new AccessDeniedException("Sin autoridades para consultar solicitud");
         }
         boolean autorizado = tipoCambio == TipoCambio.REVOCACION_ASOCIACION
-            ? authorities.contains(AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR)
-                || authorities.contains(AUTHORITY_ASOCIACION_REVOCAR_VALIDAR)
-                || authorities.contains("ASOCIACION_CONSULTAR")
-            : authorities.contains(AUTHORITY_DEPOSITO_REGISTRAR)
-                || authorities.contains(AUTHORITY_DEPOSITO_VALIDAR);
+                ? authorities.contains(AUTHORITY_ASOCIACION_REVOCAR_SOLICITAR)
+                        || authorities.contains(AUTHORITY_ASOCIACION_REVOCAR_VALIDAR)
+                        || authorities.contains("ASOCIACION_CONSULTAR")
+                : authorities.contains(AUTHORITY_DEPOSITO_REGISTRAR)
+                        || authorities.contains(AUTHORITY_DEPOSITO_VALIDAR);
         if (!autorizado) {
             throw new AccessDeniedException("No tiene autoridad para consultar solicitudes de " + tipoCambio);
         }
@@ -1300,7 +1351,7 @@ public class SolicitudCambioService {
         String limpio = motivo.trim();
         if (limpio.length() > MAX_MOTIVO_LENGTH) {
             throw new IllegalArgumentException(
-                "El motivo no puede exceder los " + MAX_MOTIVO_LENGTH + " caracteres");
+                    "El motivo no puede exceder los " + MAX_MOTIVO_LENGTH + " caracteres");
         }
         return limpio;
     }
@@ -1315,7 +1366,7 @@ public class SolicitudCambioService {
                 JsonNode node = objectMapper.readTree(trimmed);
                 if (node.hasNonNull("motivo")) {
                     return validarMotivoObligatorio(node.get("motivo").asText(),
-                        "El motivo de revocación es obligatorio");
+                            "El motivo de revocación es obligatorio");
                 }
             } catch (JsonProcessingException ex) {
                 throw new IllegalArgumentException("Formato JSON inválido en datosPropuestos", ex);

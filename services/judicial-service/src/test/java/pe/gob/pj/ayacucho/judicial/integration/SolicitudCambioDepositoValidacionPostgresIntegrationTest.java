@@ -301,17 +301,36 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
-        // 4. MODIFICACION_DEPOSITO válida en depA -> 201 + snapshot servidor en DB
-        String modJson = """
+        // 4. MODIFICACION_DEPOSITO con monto/moneda/depositante incluso idénticos al actual -> 422 RFC 7807
+        String modConFinancierosJson = """
             {
               "organoJurisdiccional": "1er Juzgado de Familia",
               "secretario": "Dr. Mendoza",
               "demandante": "Rosa Huamán",
-              "demandado": "Empresa SAC",
-              "depositante": "Empresa SAC",
-              "monto": 1800.25,
+              "demandado": "Consignante Base",
+              "depositante": "Consignante Base",
+              "monto": 1500.00,
               "moneda": "PEN",
-              "motivoCambio": "Corrección de monto"
+              "motivoCambio": "Intento con datos bancarios"
+            }
+            """;
+        mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modConFinancierosJson, null))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        // 4b. MODIFICACION_DEPOSITO válida en depA (solo datos administrativos y tri-estado) -> 201 + snapshot servidor en DB
+        String modJson = """
+            {
+              "organoJurisdiccional": "2do Juzgado de Familia",
+              "secretario": "Dr. Mendoza Actualizado",
+              "demandante": "Rosa Huamán",
+              "demandado": "Consignante Base",
+              "motivoDeposito": null,
+              "motivoCambio": "Corrección administrativa de juzgado"
             }
             """;
 
@@ -329,6 +348,14 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
         JsonNode anteriorNode = objectMapper.readTree(solEnDb.getDatosAnteriores());
         assertThat(anteriorNode.get("estadoDeposito").asText()).isEqualTo("PENDIENTE_PROVEIDO");
         assertThat(anteriorNode.get("idVersionVigente").asLong()).isPositive();
+        assertThat(anteriorNode.has("proveidoArchivoUuid")).isTrue();
+        assertThat(anteriorNode.has("proveidoHashSha256")).isTrue();
+        // Verificar persistencia tri-estado en JSONB PostgreSQL 16 (null explícito vs clave omitida)
+        JsonNode propNode = objectMapper.readTree(solEnDb.getDatosPropuestos());
+        assertThat(propNode.has("motivoDeposito")).isTrue();
+        assertThat(propNode.get("motivoDeposito").isNull()).isTrue();
+        assertThat(propNode.has("proveidoArchivoUuid")).isFalse();
+        assertThat(propNode.has("proveidoHashSha256")).isFalse();
 
         // 5. ANULACION_DEPOSITO simultánea sobre mismo depA -> 409 Conflict RFC 7807
         mockMvc.perform(post("/api/v1/solicitudes-cambio")
@@ -448,7 +475,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
             // B) Concurrencia HTTP sobre depD (201 vs 409 RFC 7807)
             String modBody = objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
                     depDConcurrentHttpId, null, TipoCambio.MODIFICACION_DEPOSITO, null,
-                    "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"depositante\":\"Dep\",\"monto\":1900,\"moneda\":\"PEN\",\"motivoCambio\":\"Carrera HTTP\"}",
+                    "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"Carrera HTTP\"}",
                     null));
             String anuBody = objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
                     depDConcurrentHttpId, null, TipoCambio.ANULACION_DEPOSITO, null,
