@@ -32,9 +32,11 @@ import pe.gob.pj.ayacucho.identity.dto.request.LoginRequest;
 import pe.gob.pj.ayacucho.identity.dto.request.PasswordRecoveryConfirmRequest;
 import pe.gob.pj.ayacucho.identity.dto.request.PasswordRecoveryRequest;
 import pe.gob.pj.ayacucho.identity.dto.response.LoginResponse;
+import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidCredentialsException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidRecoveryTokenException;
 import pe.gob.pj.ayacucho.identity.exception.TokenCompromisedException;
+import pe.gob.pj.ayacucho.identity.security.BruteForceProtectionService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import pe.gob.pj.ayacucho.identity.repository.AuditoriaIdentityRepository;
 import pe.gob.pj.ayacucho.identity.repository.PasswordResetTokenRepository;
@@ -170,6 +172,9 @@ class PasswordRecoveryPostgresRedisIntegrationTest {
     @SpyBean
     private AuditoriaIdentityService auditoriaIdentityService;
 
+    @SpyBean
+    private BruteForceProtectionService bruteForceProtectionService;
+
     @Autowired
     private PasswordEncoder passwordEncoder;
 
@@ -185,7 +190,7 @@ class PasswordRecoveryPostgresRedisIntegrationTest {
     @BeforeEach
     void cleanRedisAndAdapter() {
         deliveryAdapter.clear();
-        Mockito.reset(auditoriaIdentityService);
+        Mockito.reset(auditoriaIdentityService, bruteForceProtectionService);
         var keys = redisTemplate.keys("auth:*");
         if (keys != null && !keys.isEmpty()) {
             redisTemplate.delete(keys);
@@ -352,6 +357,35 @@ class PasswordRecoveryPostgresRedisIntegrationTest {
         assertThat(reloadedToken.isUsado()).isFalse();
         assertThat(refreshTokenRepository.findByUsuario_IdUsuario(user.getIdUsuario()))
                 .anySatisfy(rt -> assertThat(rt.isRevocado()).isFalse());
+    }
+
+    @Test
+    @DisplayName("AUD-F2: Indisponibilidad de Redis solo en resetAttempts post-commit no devuelve 503 ni revierte confirmación")
+    void redisFailureOnPostCommitResetAttemptsStillReturns204() throws Exception {
+        Usuario user = createUser("f2.user." + shortId(), "f2." + shortId() + "@pj.gob.pe", "OrigF2#2026!", "BENEFICIARIO");
+        authenticationService.login(new LoginRequest(user.getUsername(), "OrigF2#2026!"), "10.31.1.1", "JUnit");
+        passwordRecoveryService.requestRecovery(new PasswordRecoveryRequest(user.getCorreo()), "10.31.1.1");
+        String rawToken = deliveryAdapter.takeLastToken();
+
+        doThrow(new DistributedProtectionUnavailableException("Redis caído post-commit"))
+                .when(bruteForceProtectionService).resetAttempts(any());
+
+        try {
+            mockMvc.perform(post("/api/v1/auth/password-recovery/confirm")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(
+                                    new PasswordRecoveryConfirmRequest(rawToken, "NewF2#2026!"))))
+                    .andExpect(status().isNoContent());
+        } finally {
+            Mockito.reset(bruteForceProtectionService);
+        }
+
+        Usuario updated = usuarioRepository.findById(user.getIdUsuario()).orElseThrow();
+        assertThat(passwordEncoder.matches("NewF2#2026!", updated.getPasswordHash())).isTrue();
+        assertThat(passwordResetTokenRepository.findByTokenHash(PasswordRecoveryServiceImpl.sha256Hex(rawToken))
+                .orElseThrow().isUsado()).isTrue();
+        assertThat(refreshTokenRepository.findByUsuario_IdUsuario(user.getIdUsuario()))
+                .allSatisfy(rt -> assertThat(rt.isRevocado()).isTrue());
     }
 
     @Test

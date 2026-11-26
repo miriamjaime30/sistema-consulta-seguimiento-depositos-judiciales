@@ -1,5 +1,7 @@
 package pe.gob.pj.ayacucho.identity.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -11,6 +13,7 @@ import pe.gob.pj.ayacucho.identity.dto.request.ChangePasswordRequest;
 import pe.gob.pj.ayacucho.identity.dto.request.PasswordRecoveryConfirmRequest;
 import pe.gob.pj.ayacucho.identity.dto.request.PasswordRecoveryRequest;
 import pe.gob.pj.ayacucho.identity.exception.AccountDisabledException;
+import pe.gob.pj.ayacucho.identity.exception.DistributedProtectionUnavailableException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidCredentialsException;
 import pe.gob.pj.ayacucho.identity.exception.InvalidRecoveryTokenException;
 import pe.gob.pj.ayacucho.identity.exception.UserNotFoundException;
@@ -46,6 +49,8 @@ import java.util.UUID;
  */
 @Service
 public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
+
+    private static final Logger log = LoggerFactory.getLogger(PasswordRecoveryServiceImpl.class);
 
     private static final int TOKEN_BYTE_LENGTH = 32;
     private static final int MAX_IP_LENGTH = 45;
@@ -197,8 +202,17 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
         });
 
         if (affectedUser != null) {
+            resetAttemptsPostCommit(affectedUser);
+        }
+    }
+
+    private void resetAttemptsPostCommit(Usuario affectedUser) {
+        try {
             bruteForceProtectionService.resetAttempts(affectedUser.getUsername());
             bruteForceProtectionService.resetAttempts(affectedUser.getCorreo());
+        } catch (DistributedProtectionUnavailableException ex) {
+            log.warn("Limpieza post-commit de contadores en Redis diferida por indisponibilidad temporal para usuario={}",
+                    affectedUser.getIdUsuario());
         }
     }
 
