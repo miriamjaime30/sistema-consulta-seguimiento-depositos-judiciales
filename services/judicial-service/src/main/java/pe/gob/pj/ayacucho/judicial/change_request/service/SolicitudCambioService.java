@@ -898,28 +898,12 @@ public class SolicitudCambioService {
         try {
             return depositoRepository.saveAndFlush(nuevoDeposito);
         } catch (DataIntegrityViolationException ex) {
-            if (esViolacionUnicidadNumeroDeposito(ex)) {
+            if (PostgresUniqueConflictDetector.isDepositoNumeroUniqueViolation(ex)) {
                 throw new SolicitudDuplicadaException(
                     "Ya existe un depósito registrado con el número: " + numeroDeposito);
             }
             throw ex;
         }
-    }
-
-    private boolean esViolacionUnicidadNumeroDeposito(DataIntegrityViolationException ex) {
-        Throwable cause = ex.getMostSpecificCause();
-        String causeMsg = cause != null ? cause.getMessage() : null;
-        String exMsg = ex.getMessage();
-        return contieneNumeroDepositoConstraint(causeMsg) || contieneNumeroDepositoConstraint(exMsg);
-    }
-
-    private boolean contieneNumeroDepositoConstraint(String msg) {
-        if (msg == null) {
-            return false;
-        }
-        String lower = msg.toLowerCase(Locale.ROOT);
-        return lower.contains("deposito_judicial_numero_deposito_key")
-            || lower.contains("numero_deposito");
     }
 
     private Map<String, Object> construirDetalleAprobacionSolicitud(SolicitudCambio guardada,

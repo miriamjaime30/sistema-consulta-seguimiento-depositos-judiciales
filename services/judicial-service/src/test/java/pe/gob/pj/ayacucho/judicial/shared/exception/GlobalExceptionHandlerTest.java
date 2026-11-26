@@ -21,6 +21,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
 
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Set;
 
@@ -147,6 +148,67 @@ class GlobalExceptionHandlerTest {
             .doesNotContain("ERROR:")
             .doesNotContain("DEP-2026-0001")
             .doesNotContain("SELECT");
+    }
+
+    @Test
+    @DisplayName("H2: Hibernate ConstraintViolationException con SQLSTATE 23505 y constraint exacta produce mensaje de duplicado sin fuga SQL")
+    void handleConflict_hibernate23505YConstraintExacta_retornaMensajeDuplicado() {
+        SQLException pg23505 = new SQLException(
+            "ERROR: duplicate key value violates unique constraint \"deposito_judicial_numero_deposito_key\"",
+            "23505");
+        DataIntegrityViolationException ex = new DataIntegrityViolationException(
+            "could not execute statement",
+            new org.hibernate.exception.ConstraintViolationException(
+                "could not execute statement", pg23505, "public.deposito_judicial_numero_deposito_key"));
+
+        ResponseEntity<ProblemDetail> resp = handler.handleConflict(ex, request);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(resp.getBody()).isNotNull();
+        assertThat(resp.getBody().getDetail())
+            .isEqualTo("Ya existe un depósito registrado con el número indicado.")
+            .doesNotContain("23505")
+            .doesNotContain("deposito_judicial_numero_deposito_key");
+    }
+
+    @Test
+    @DisplayName("H2: Errores NOT NULL (23502), CHECK (23514), texto ambiguo sobre numero_deposito o UNIQUE ajena NO se clasifican como depósito duplicado")
+    void handleConflict_notNullCheckOAmbiguoSobreNumeroDeposito_noRetornaMensajeDuplicado() {
+        List<DataIntegrityViolationException> negativos = List.of(
+            // NOT NULL con SQLSTATE 23502
+            new DataIntegrityViolationException(
+                "not-null",
+                new SQLException("ERROR: null value in column \"numero_deposito\" of relation \"deposito_judicial\" violates not-null constraint", "23502")),
+            // CHECK con SQLSTATE 23514 y nombre parecido
+            new DataIntegrityViolationException(
+                "check",
+                new org.hibernate.exception.ConstraintViolationException(
+                    "check",
+                    new SQLException("ERROR: new row for relation \"deposito_judicial\" violates check constraint \"chk_numero_deposito\"", "23514"),
+                    "chk_numero_deposito")),
+            // Texto sin SQLSTATE mencionando not-null en numero_deposito
+            new DataIntegrityViolationException(
+                "null value in column \"numero_deposito\" violates not-null constraint"),
+            // Texto sin SQLSTATE con mera subcadena numero_deposito
+            new DataIntegrityViolationException(
+                "Error de integridad general en columna numero_deposito sin marcador UNIQUE"),
+            // SQLSTATE 23505 en otra tabla/restricción (ej. beneficiario_dni_key)
+            new DataIntegrityViolationException(
+                "unique other",
+                new org.hibernate.exception.ConstraintViolationException(
+                    "unique other",
+                    new SQLException("ERROR: duplicate key value violates unique constraint \"beneficiario_dni_key\" Key (dni)=(12345678)", "23505"),
+                    "beneficiario_dni_key"))
+        );
+
+        for (DataIntegrityViolationException negativo : negativos) {
+            ResponseEntity<ProblemDetail> resp = handler.handleConflict(negativo, request);
+            assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(resp.getBody()).isNotNull();
+            assertThat(resp.getBody().getDetail())
+                .isEqualTo("La operación infringe una restricción de integridad de datos")
+                .isNotEqualTo("Ya existe un depósito registrado con el número indicado.");
+        }
     }
 
     private static final class SampleEndpoint {

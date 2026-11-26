@@ -79,10 +79,9 @@ public class GlobalExceptionHandler {
             if (lower.contains("uq_solicitud_revocacion_abierta")) {
                 return "Ya existe una solicitud de revocación abierta para la asociación indicada.";
             }
-            if (lower.contains("deposito_judicial_numero_deposito_key")
-                    || lower.contains("numero_deposito")) {
-                return "Ya existe un depósito registrado con el número indicado.";
-            }
+        }
+        if (PostgresUniqueConflictDetector.isDepositoNumeroUniqueViolation(dive)) {
+            return "Ya existe un depósito registrado con el número indicado.";
         }
         return "La operación infringe una restricción de integridad de datos";
     }

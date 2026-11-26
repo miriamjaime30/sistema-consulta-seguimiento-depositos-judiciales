@@ -1469,4 +1469,56 @@ class SolicitudCambioServiceTest {
         verify(versionRepository, never()).save(any());
         verify(outboxService, never()).registrarEvento(any(), any(), any(), any());
     }
+
+    @Test
+    @DisplayName("TASK-JUD-DEP-04-HARDEN-01 (H2): Errores NOT NULL (23502) y CHECK (23514) sobre numero_deposito no se traducen a SolicitudDuplicadaException")
+    void guardarAltaDeposito_notNullYCheckSobreNumeroDepositoNoSeClasificanComoDuplicado() {
+        Expediente exp = asociacionActiva.getExpediente();
+        SolicitudCambio sol = SolicitudCambio.builder()
+            .idSolicitudCambio(304L)
+            .expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos("""
+                {
+                  "numeroDeposito": "DEP-2026-ERR-TYPE",
+                  "depositante": "Consignante",
+                  "monto": 600.00,
+                  "fechaEmision": "2026-11-26T09:00:00Z",
+                  "organoJurisdiccional": "Juzgado",
+                  "secretario": "Sec",
+                  "demandante": "Dem",
+                  "demandado": "Ddo"
+                }
+                """)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .build();
+
+        when(solicitudRepository.findByIdWithLock(304L)).thenReturn(Optional.of(sol));
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        when(depositoRepository.findByNumeroDeposito("DEP-2026-ERR-TYPE")).thenReturn(Optional.empty());
+
+        DataIntegrityViolationException notNullEx = new DataIntegrityViolationException(
+            "could not execute statement",
+            new java.sql.SQLException(
+                "ERROR: null value in column \"numero_deposito\" violates not-null constraint",
+                "23502"));
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenThrow(notNullEx);
+
+        assertThatThrownBy(() -> solicitudService.aprobar(304L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isSameAs(notNullEx)
+            .isNotInstanceOf(SolicitudDuplicadaException.class);
+
+        DataIntegrityViolationException checkEx = new DataIntegrityViolationException(
+            "could not execute statement",
+            new org.hibernate.exception.ConstraintViolationException(
+                "violates check constraint",
+                new java.sql.SQLException("ERROR: new row violates check constraint on column \"numero_deposito\"", "23514"),
+                "chk_numero_deposito_formato"));
+        when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenThrow(checkEx);
+
+        assertThatThrownBy(() -> solicitudService.aprobar(304L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
+            .isSameAs(checkEx)
+            .isNotInstanceOf(SolicitudDuplicadaException.class);
+    }
 }
