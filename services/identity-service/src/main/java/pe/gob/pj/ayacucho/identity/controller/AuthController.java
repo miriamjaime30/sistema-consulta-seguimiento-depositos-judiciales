@@ -111,12 +111,13 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
             @Valid @RequestBody LogoutRequest request,
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            HttpServletRequest servletRequest) {
         if (principal == null || principal.idUsuario() == null) {
             throw new InsufficientAuthenticationException(
                     "Acceso denegado: se requiere un token de acceso válido para cerrar sesión.");
         }
-        tokenService.revokeTokenForUser(request.refreshToken(), principal.idUsuario());
+        tokenService.revokeTokenForUser(request.refreshToken(), principal.idUsuario(), extractClientIp(servletRequest));
         return ResponseEntity.noContent().build();
     }
 

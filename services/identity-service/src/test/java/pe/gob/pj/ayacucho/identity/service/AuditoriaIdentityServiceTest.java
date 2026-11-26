@@ -89,4 +89,36 @@ class AuditoriaIdentityServiceTest {
                 UUID.randomUUID(), "admin", "TEST", "test", "1", Map.of(), "127.0.0.1"
         )).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
+
+    @Test
+    @DisplayName("registrarEventoIndependiente sanitiza arreglos anidados y acota longitud máxima de username/IP")
+    void independentAuditSanitizesNestedArraysAndTruncatesLongFields() {
+        Map<String, Object> nested = Map.of(
+                "eventos", java.util.List.of(
+                        Map.of("newPassword", "SecretNew123!", "resetToken", "abc123", "codigo", "OK")
+                )
+        );
+
+        auditoriaService.registrarEventoIndependiente(
+                UUID.randomUUID(),
+                "u".repeat(80),
+                "LOGIN_FALLIDO",
+                "autenticacion",
+                "id-1",
+                nested,
+                "1".repeat(60)
+        );
+
+        ArgumentCaptor<AuditoriaIdentity> captor = ArgumentCaptor.forClass(AuditoriaIdentity.class);
+        verify(auditoriaRepository).save(captor.capture());
+
+        AuditoriaIdentity saved = captor.getValue();
+        assertThat(saved.getNombreUsuarioOperacion()).hasSize(50);
+        assertThat(saved.getDireccionIp()).hasSize(45);
+        assertThat(saved.getDetalles())
+                .contains("\"codigo\":\"OK\"")
+                .doesNotContain("SecretNew123!")
+                .doesNotContain("newPassword")
+                .doesNotContain("resetToken");
+    }
 }

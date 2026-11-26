@@ -426,7 +426,7 @@ class AuthControllerTest {
 
             when(tokenService.validateAndParseAccessToken(validJwt))
                     .thenReturn(buildClaims(userId, "jperez"));
-            doNothing().when(tokenService).revokeTokenForUser(eq(tokenToRevoke), eq(userId));
+            doNothing().when(tokenService).revokeTokenForUser(eq(tokenToRevoke), eq(userId), any());
 
             mockMvc.perform(post("/api/v1/auth/logout")
                             .header("Authorization", "Bearer " + validJwt)
@@ -436,7 +436,7 @@ class AuthControllerTest {
                     .andExpect(content().string(""));
 
             verify(tokenService).validateAndParseAccessToken(validJwt);
-            verify(tokenService).revokeTokenForUser(tokenToRevoke, userId);
+            verify(tokenService).revokeTokenForUser(eq(tokenToRevoke), eq(userId), any());
             verifyNoInteractions(authenticationService);
         }
 
@@ -451,7 +451,7 @@ class AuthControllerTest {
                     .andExpect(jsonPath("$.status", is(401)))
                     .andExpect(jsonPath("$.title", is("No autenticado")));
 
-            verify(tokenService, never()).revokeTokenForUser(any(), any());
+            verify(tokenService, never()).revokeTokenForUser(any(), any(), any());
             verify(tokenService, never()).revokeToken(any());
             verifyNoInteractions(authenticationService);
         }
@@ -466,7 +466,7 @@ class AuthControllerTest {
             when(tokenService.validateAndParseAccessToken(validJwt))
                     .thenReturn(buildClaims(actorId, "jperez"));
             doThrow(new AccessDeniedException("Sesión perteneciente a otro usuario"))
-                    .when(tokenService).revokeTokenForUser(eq(foreignRefreshToken), eq(actorId));
+                    .when(tokenService).revokeTokenForUser(eq(foreignRefreshToken), eq(actorId), any());
 
             mockMvc.perform(post("/api/v1/auth/logout")
                             .header("Authorization", "Bearer " + validJwt)
@@ -505,7 +505,7 @@ class AuthControllerTest {
                     .andExpect(status().isBadRequest());
 
             verifyNoInteractions(authenticationService);
-            verify(tokenService, never()).revokeTokenForUser(any(), any());
+            verify(tokenService, never()).revokeTokenForUser(any(), any(), any());
         }
     }
 
@@ -592,7 +592,7 @@ class AuthControllerTest {
                     .andExpect(jsonPath("$.title", is("No autenticado")));
 
             verify(tokenService).validateAndParseAccessToken(expiredToken);
-            verify(tokenService, never()).revokeTokenForUser(any(), any());
+            verify(tokenService, never()).revokeTokenForUser(any(), any(), any());
             verifyNoInteractions(authenticationService);
         }
 

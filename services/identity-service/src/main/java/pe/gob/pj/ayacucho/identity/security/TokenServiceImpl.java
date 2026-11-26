@@ -29,6 +29,7 @@ import pe.gob.pj.ayacucho.identity.dto.response.TokenResponse;
 import pe.gob.pj.ayacucho.identity.exception.InvalidTokenException;
 import pe.gob.pj.ayacucho.identity.exception.TokenCompromisedException;
 import pe.gob.pj.ayacucho.identity.repository.RefreshTokenRepository;
+import pe.gob.pj.ayacucho.identity.service.AuditoriaIdentityService;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -42,6 +43,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,6 +82,7 @@ public class TokenServiceImpl implements TokenService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final RsaKeyProvider rsaKeyProvider;
     private final JwtProperties jwtProperties;
+    private final AuditoriaIdentityService auditoriaIdentityService;
     private final Clock clock;
     private final SecureRandom secureRandom;
 
@@ -88,16 +91,29 @@ public class TokenServiceImpl implements TokenService {
             RefreshTokenRepository refreshTokenRepository,
             RsaKeyProvider rsaKeyProvider,
             JwtProperties jwtProperties,
+            AuditoriaIdentityService auditoriaIdentityService,
             @Autowired(required = false) Clock clock) {
         this.refreshTokenRepository = Objects.requireNonNull(refreshTokenRepository, "refreshTokenRepository no puede ser nulo");
         this.rsaKeyProvider = Objects.requireNonNull(rsaKeyProvider, "rsaKeyProvider no puede ser nulo");
         this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties no puede ser nulo");
+        this.auditoriaIdentityService = Objects.requireNonNull(auditoriaIdentityService, "auditoriaIdentityService no puede ser nulo");
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.secureRandom = new SecureRandom();
     }
 
     /**
-     * Constructor para pruebas que permite inyectar un reloj y generador aleatorio controlados.
+     * Constructor de compatibilidad para pruebas unitarias sin {@link AuditoriaIdentityService}.
+     */
+    public TokenServiceImpl(
+            RefreshTokenRepository refreshTokenRepository,
+            RsaKeyProvider rsaKeyProvider,
+            JwtProperties jwtProperties,
+            Clock clock) {
+        this(refreshTokenRepository, rsaKeyProvider, jwtProperties, null, clock, new SecureRandom());
+    }
+
+    /**
+     * Constructor para pruebas que permite inyectar reloj y generador aleatorio controlados.
      */
     public TokenServiceImpl(
             RefreshTokenRepository refreshTokenRepository,
@@ -105,9 +121,20 @@ public class TokenServiceImpl implements TokenService {
             JwtProperties jwtProperties,
             Clock clock,
             SecureRandom secureRandom) {
+        this(refreshTokenRepository, rsaKeyProvider, jwtProperties, null, clock, secureRandom);
+    }
+
+    public TokenServiceImpl(
+            RefreshTokenRepository refreshTokenRepository,
+            RsaKeyProvider rsaKeyProvider,
+            JwtProperties jwtProperties,
+            AuditoriaIdentityService auditoriaIdentityService,
+            Clock clock,
+            SecureRandom secureRandom) {
         this.refreshTokenRepository = Objects.requireNonNull(refreshTokenRepository, "refreshTokenRepository no puede ser nulo");
         this.rsaKeyProvider = Objects.requireNonNull(rsaKeyProvider, "rsaKeyProvider no puede ser nulo");
         this.jwtProperties = Objects.requireNonNull(jwtProperties, "jwtProperties no puede ser nulo");
+        this.auditoriaIdentityService = auditoriaIdentityService;
         this.clock = Objects.requireNonNull(clock, "clock no puede ser nulo");
         this.secureRandom = Objects.requireNonNull(secureRandom, "secureRandom no puede ser nulo");
     }
@@ -161,12 +188,22 @@ public class TokenServiceImpl implements TokenService {
         // Detección de reutilización maliciosa (CA-03.2)
         if (tokenActual.isRevocado()) {
             UUID usuarioId = tokenActual.getUsuario() != null ? tokenActual.getUsuario().getIdUsuario() : null;
+            String username = tokenActual.getUsuario() != null ? tokenActual.getUsuario().getUsername() : null;
             log.warn("Alerta de seguridad [CA-03.2]: Intento de reutilización de refresh token revocado. Usuario ID: {}. Revocando todas las sesiones activas.",
                     usuarioId != null ? usuarioId : "DESCONOCIDO");
 
             if (usuarioId != null) {
                 refreshTokenRepository.revokeAllActiveTokensByUsuarioId(usuarioId);
             }
+            auditIndependent(
+                    usuarioId,
+                    username,
+                    "TOKEN_REUSO_COMPROMETIDO",
+                    "sesion",
+                    tokenActual.getIdRefreshToken() != null ? tokenActual.getIdRefreshToken().toString() : null,
+                    Map.of("accion", "revocacion_masiva_sesiones"),
+                    ipAddress
+            );
             throw new TokenCompromisedException("Posible compromiso de sesión detectado por reutilización maliciosa de token. Todas las sesiones activas han sido revocadas.");
         }
 
@@ -199,6 +236,19 @@ public class TokenServiceImpl implements TokenService {
         tokenActual.setReemplazadoPor(nuevoRefreshToken.getIdRefreshToken());
         refreshTokenRepository.save(tokenActual);
 
+        auditRequired(
+                usuario.getIdUsuario(),
+                usuario.getUsername(),
+                "TOKEN_RENOVADO",
+                "sesion",
+                nuevoRefreshToken.getIdRefreshToken() != null ? nuevoRefreshToken.getIdRefreshToken().toString() : null,
+                Map.of(
+                        "tokenAnteriorId", tokenActual.getIdRefreshToken() != null ? tokenActual.getIdRefreshToken().toString() : "N/A",
+                        "tokenNuevoId", nuevoRefreshToken.getIdRefreshToken() != null ? nuevoRefreshToken.getIdRefreshToken().toString() : "N/A"
+                ),
+                ipAddress
+        );
+
         // Emisión del nuevo Access Token
         String nuevoAccessToken = createAccessToken(usuario, now);
 
@@ -208,19 +258,25 @@ public class TokenServiceImpl implements TokenService {
     @Override
     @Transactional
     public void revokeToken(String rawRefreshToken) {
-        revokeRefreshToken(rawRefreshToken, null);
+        revokeRefreshToken(rawRefreshToken, null, null);
     }
 
     @Override
     @Transactional
     public void revokeTokenForUser(String rawRefreshToken, UUID actorUserId) {
+        revokeTokenForUser(rawRefreshToken, actorUserId, null);
+    }
+
+    @Override
+    @Transactional
+    public void revokeTokenForUser(String rawRefreshToken, UUID actorUserId, String ipAddress) {
         if (actorUserId == null) {
             throw new IllegalArgumentException("El identificador del usuario autenticado no puede ser nulo");
         }
-        revokeRefreshToken(rawRefreshToken, actorUserId);
+        revokeRefreshToken(rawRefreshToken, actorUserId, ipAddress);
     }
 
-    private void revokeRefreshToken(String rawRefreshToken, UUID requiredOwnerId) {
+    private void revokeRefreshToken(String rawRefreshToken, UUID requiredOwnerId, String ipAddress) {
         if (rawRefreshToken == null || rawRefreshToken.trim().isEmpty()) {
             return;
         }
@@ -228,9 +284,20 @@ public class TokenServiceImpl implements TokenService {
         Optional<RefreshToken> optToken = refreshTokenRepository.findByTokenHash(tokenHash);
         optToken.ifPresent(token -> {
             UUID tokenOwnerId = token.getUsuario() != null ? token.getUsuario().getIdUsuario() : null;
+            String tokenOwnerUsername = token.getUsuario() != null ? token.getUsuario().getUsername() : null;
+            String refreshTokenId = token.getIdRefreshToken() != null ? token.getIdRefreshToken().toString() : null;
             if (requiredOwnerId != null && !requiredOwnerId.equals(tokenOwnerId)) {
                 log.warn("Intento denegado de revocar refresh token ajeno. Actor ID: {}, Propietario ID: {}",
                         requiredOwnerId, tokenOwnerId != null ? tokenOwnerId : "DESCONOCIDO");
+                auditIndependent(
+                        requiredOwnerId,
+                        null,
+                        "LOGOUT_DENEGADO",
+                        "sesion",
+                        refreshTokenId,
+                        Map.of("motivo", "refresh_token_ajeno"),
+                        ipAddress
+                );
                 throw new AccessDeniedException(
                         "No cuenta con privilegios para revocar una sesión perteneciente a otro usuario.");
             }
@@ -239,8 +306,59 @@ public class TokenServiceImpl implements TokenService {
                 refreshTokenRepository.save(token);
                 log.info("Refresh token revocado exitosamente para usuario ID: {}",
                         tokenOwnerId != null ? tokenOwnerId : "DESCONOCIDO");
+                auditRequired(
+                        tokenOwnerId,
+                        tokenOwnerUsername,
+                        "LOGOUT_EXITOSO",
+                        "sesion",
+                        refreshTokenId,
+                        Map.of("alcance", "sesion_individual"),
+                        ipAddress
+                );
             }
         });
+    }
+
+    private void auditRequired(
+            UUID idUsuarioOperacion,
+            String nombreUsuarioOperacion,
+            String operacion,
+            String entidad,
+            String idEntidad,
+            Object detalles,
+            String ipAddress) {
+        if (auditoriaIdentityService != null) {
+            auditoriaIdentityService.registrarEvento(
+                    idUsuarioOperacion,
+                    nombreUsuarioOperacion,
+                    operacion,
+                    entidad,
+                    idEntidad,
+                    detalles,
+                    ipAddress
+            );
+        }
+    }
+
+    private void auditIndependent(
+            UUID idUsuarioOperacion,
+            String nombreUsuarioOperacion,
+            String operacion,
+            String entidad,
+            String idEntidad,
+            Object detalles,
+            String ipAddress) {
+        if (auditoriaIdentityService != null) {
+            auditoriaIdentityService.registrarEventoIndependiente(
+                    idUsuarioOperacion,
+                    nombreUsuarioOperacion,
+                    operacion,
+                    entidad,
+                    idEntidad,
+                    detalles,
+                    ipAddress
+            );
+        }
     }
 
     @Override

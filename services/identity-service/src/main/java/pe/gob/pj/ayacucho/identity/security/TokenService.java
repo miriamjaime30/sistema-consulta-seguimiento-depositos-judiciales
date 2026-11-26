@@ -65,6 +65,18 @@ public interface TokenService {
     void revokeTokenForUser(String rawRefreshToken, UUID actorUserId);
 
     /**
+     * Revoca un Refresh Token individual verificando previamente su titularidad y registrando
+     * la dirección IP de origen en la auditoría de identidad (RF-38).
+     *
+     * @param rawRefreshToken token de refresco en texto plano a revocar
+     * @param actorUserId     identificador UUID del usuario autenticado que solicita el cierre de sesión
+     * @param ipAddress       dirección IP origen de la solicitud
+     */
+    default void revokeTokenForUser(String rawRefreshToken, UUID actorUserId, String ipAddress) {
+        revokeTokenForUser(rawRefreshToken, actorUserId);
+    }
+
+    /**
      * Revoca de forma inmediata todas las sesiones activas de un usuario en la tabla relacional.
      *
      * @param usuarioId identificador UUID del usuario

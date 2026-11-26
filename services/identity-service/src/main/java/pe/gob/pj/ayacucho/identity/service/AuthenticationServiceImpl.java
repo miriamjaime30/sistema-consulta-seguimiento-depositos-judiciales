@@ -1,5 +1,6 @@
 package pe.gob.pj.ayacucho.identity.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import pe.gob.pj.ayacucho.identity.domain.Rol;
@@ -18,6 +19,7 @@ import pe.gob.pj.ayacucho.identity.security.TokenService;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -70,8 +72,35 @@ public class AuthenticationServiceImpl implements AuthenticationService {
     private final PasswordEncoder passwordEncoder;
     private final BruteForceProtectionService bruteForceProtectionService;
     private final TokenService tokenService;
+    private final AuditoriaIdentityService auditoriaIdentityService;
     private final String dummyPasswordHash;
 
+    @Autowired
+    public AuthenticationServiceImpl(
+            UsuarioRepository usuarioRepository,
+            PasswordEncoder passwordEncoder,
+            BruteForceProtectionService bruteForceProtectionService,
+            TokenService tokenService,
+            AuditoriaIdentityService auditoriaIdentityService) {
+        this.usuarioRepository = Objects.requireNonNull(usuarioRepository, "usuarioRepository no puede ser nulo");
+        this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder no puede ser nulo");
+        this.bruteForceProtectionService = Objects.requireNonNull(
+                bruteForceProtectionService, "bruteForceProtectionService no puede ser nulo");
+        this.tokenService = Objects.requireNonNull(tokenService, "tokenService no puede ser nulo");
+        this.auditoriaIdentityService = Objects.requireNonNull(
+                auditoriaIdentityService, "auditoriaIdentityService no puede ser nulo");
+
+        String precalculatedHash = this.passwordEncoder.encode(DUMMY_PASSWORD_SEED);
+        if (precalculatedHash == null || precalculatedHash.isBlank()) {
+            throw new IllegalStateException(
+                    "No fue posible inicializar el hash Argon2id de mitigación contra enumeración");
+        }
+        this.dummyPasswordHash = precalculatedHash;
+    }
+
+    /**
+     * Constructor de compatibilidad para pruebas unitarias heredadas.
+     */
     public AuthenticationServiceImpl(
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
@@ -82,6 +111,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         this.bruteForceProtectionService = Objects.requireNonNull(
                 bruteForceProtectionService, "bruteForceProtectionService no puede ser nulo");
         this.tokenService = Objects.requireNonNull(tokenService, "tokenService no puede ser nulo");
+        this.auditoriaIdentityService = null;
 
         String precalculatedHash = this.passwordEncoder.encode(DUMMY_PASSWORD_SEED);
         if (precalculatedHash == null || precalculatedHash.isBlank()) {
@@ -99,6 +129,15 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         // Paso 2: Comprobación inicial de bloqueo (corta antes de PostgreSQL y antes de Argon2id)
         if (bruteForceProtectionService.isBlocked(normalizedInput)) {
+            auditIndependent(
+                    null,
+                    null,
+                    "LOGIN_BLOQUEADO",
+                    "autenticacion",
+                    null,
+                    Map.of("motivo", "bloqueo_activo", "identificadorMask", maskIdentifier(normalizedInput)),
+                    ipAddress
+            );
             throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
         }
 
@@ -110,7 +149,32 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         if (optUsuario.isEmpty()) {
             passwordEncoder.matches(request.password(), this.dummyPasswordHash);
             boolean locked = bruteForceProtectionService.recordFailedAttempt(normalizedInput);
+            auditIndependent(
+                    null,
+                    null,
+                    "LOGIN_FALLIDO",
+                    "autenticacion",
+                    null,
+                    Map.of(
+                            "motivo", "usuario_no_encontrado",
+                            "identificadorMask", maskIdentifier(normalizedInput),
+                            "bloqueadoPorIntento", locked
+                    ),
+                    ipAddress
+            );
             if (locked) {
+                auditIndependent(
+                        null,
+                        null,
+                        "LOGIN_BLOQUEADO",
+                        "autenticacion",
+                        null,
+                        Map.of(
+                                "motivo", "umbral_intentos_alcanzado",
+                                "identificadorMask", maskIdentifier(normalizedInput)
+                        ),
+                        ipAddress
+                );
                 throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
             }
             throw new InvalidCredentialsException(INVALID_CREDENTIALS_MESSAGE);
@@ -126,20 +190,49 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         if (!canonicalId.equals(normalizedInput) && bruteForceProtectionService.isBlocked(canonicalId)) {
             // H-ID11-02: Propagar bloqueo al alias de correo para que futuras peticiones corten en Paso 2
             bruteForceProtectionService.block(normalizedInput);
+            auditIndependent(
+                    usuario.getIdUsuario(),
+                    usuario.getUsername(),
+                    "LOGIN_BLOQUEADO",
+                    "autenticacion",
+                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                    Map.of("motivo", "bloqueo_alias_correo"),
+                    ipAddress
+            );
             throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
         }
 
         boolean passwordMatches = passwordEncoder.matches(request.password(), usuario.getPasswordHash());
         if (!passwordMatches) {
             boolean locked = bruteForceProtectionService.recordFailedAttempt(canonicalId);
+            auditIndependent(
+                    usuario.getIdUsuario(),
+                    usuario.getUsername(),
+                    "LOGIN_FALLIDO",
+                    "autenticacion",
+                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                    Map.of("motivo", "credenciales_invalidas", "bloqueadoPorIntento", locked),
+                    ipAddress
+            );
             if (locked) {
                 // H-ID11-02: Si se alcanza el umbral de bloqueo, propagar el bloqueo al correo
+                boolean aliasPropagado = false;
                 if (usuario.getCorreo() != null && !usuario.getCorreo().isBlank()) {
                     String canonicalEmail = usuario.getCorreo().trim().toLowerCase(Locale.ROOT);
                     if (!canonicalEmail.equals(canonicalId)) {
                         bruteForceProtectionService.block(canonicalEmail);
+                        aliasPropagado = true;
                     }
                 }
+                auditIndependent(
+                        usuario.getIdUsuario(),
+                        usuario.getUsername(),
+                        "LOGIN_BLOQUEADO",
+                        "autenticacion",
+                        usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                        Map.of("motivo", "umbral_intentos_alcanzado", "aliasPropagado", aliasPropagado),
+                        ipAddress
+                );
                 throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
             }
             throw new InvalidCredentialsException(INVALID_CREDENTIALS_MESSAGE);
@@ -147,6 +240,15 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 
         // Paso 6: Cuenta inactiva (evaluada exclusivamente tras verificar la contraseña correcta)
         if (!usuario.isEstado()) {
+            auditIndependent(
+                    usuario.getIdUsuario(),
+                    usuario.getUsername(),
+                    "LOGIN_CUENTA_INACTIVA",
+                    "usuario",
+                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                    Map.of("motivo", "cuenta_inactiva"),
+                    ipAddress
+            );
             throw new AccountDisabledException(ACCOUNT_DISABLED_MESSAGE);
         }
 
@@ -154,17 +256,69 @@ public class AuthenticationServiceImpl implements AuthenticationService {
         validateUserAttributesForTokenIssuance(usuario);
 
         // Paso 7/8 unificado (H-ID11-01): comprobación de bloqueo y reinicio de intentos atómicos en Redis.
-        // Límite de la garantía: el script Lua garantiza atomicidad únicamente entre la verificación de
-        // 'auth:blocked:{id}' y la eliminación de 'auth:attempts:{id}' dentro de Redis. No hace atómico
-        // el flujo completo entre Redis y PostgreSQL: subsiste una ventana residual entre la finalización
-        // de esta operación Lua y la persistencia del refresh token en PostgreSQL.
         if (!bruteForceProtectionService.checkNotBlockedAndResetAttempts(canonicalId)) {
+            auditIndependent(
+                    usuario.getIdUsuario(),
+                    usuario.getUsername(),
+                    "LOGIN_BLOQUEADO",
+                    "autenticacion",
+                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                    Map.of("motivo", "bloqueo_concurrente"),
+                    ipAddress
+            );
             throw new AccountLockedException(ACCOUNT_LOCKED_MESSAGE);
         }
 
-        // Paso 9: Emisión de tokens delegada íntegramente en TokenService
+        // Paso 9: Emisión de tokens delegada íntegramente en TokenService y auditoría de sesión
         TokenResponse tokenResponse = tokenService.generateTokens(usuario, ipAddress, userAgent);
+        int rolesCount = usuario.getRoles() != null ? usuario.getRoles().size() : 0;
+        if (auditoriaIdentityService != null) {
+            auditoriaIdentityService.registrarEvento(
+                    usuario.getIdUsuario(),
+                    usuario.getUsername(),
+                    "LOGIN_EXITOSO",
+                    "sesion",
+                    usuario.getIdUsuario() != null ? usuario.getIdUsuario().toString() : null,
+                    Map.of("metodo", "password", "rolesCount", rolesCount),
+                    ipAddress
+            );
+        }
         return buildLoginResponse(usuario, tokenResponse);
+    }
+
+    private void auditIndependent(
+            java.util.UUID idUsuarioOperacion,
+            String nombreUsuarioOperacion,
+            String operacion,
+            String entidad,
+            String idEntidad,
+            Object detalles,
+            String ipAddress) {
+        if (auditoriaIdentityService != null) {
+            auditoriaIdentityService.registrarEventoIndependiente(
+                    idUsuarioOperacion,
+                    nombreUsuarioOperacion,
+                    operacion,
+                    entidad,
+                    idEntidad,
+                    detalles,
+                    ipAddress
+            );
+        }
+    }
+
+    private String maskIdentifier(String normalizedInput) {
+        if (normalizedInput == null || normalizedInput.isBlank()) {
+            return "***";
+        }
+        int atIndex = normalizedInput.indexOf('@');
+        if (atIndex > 1) {
+            return normalizedInput.charAt(0) + "***" + normalizedInput.substring(atIndex);
+        }
+        if (normalizedInput.length() <= 2) {
+            return "*".repeat(normalizedInput.length());
+        }
+        return normalizedInput.charAt(0) + "***" + normalizedInput.charAt(normalizedInput.length() - 1);
     }
 
     @Override
