@@ -52,6 +52,7 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
     expect(screen.getByRole('link', { name: 'Mis Expedientes' })).toBeInTheDocument()
     const depositosLink = screen.getByRole('link', { name: 'Mis Depósitos' })
     expect(depositosLink).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Mi Perfil y Seguridad' })).toBeInTheDocument()
 
     // No deben exponerse áreas internas ni Bloque B
     expect(screen.queryByText('Área Judicial')).not.toBeInTheDocument()
@@ -60,6 +61,60 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
     expect(screen.queryByText(/Constancias/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Notificaciones/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reportes PDF/i)).not.toBeInTheDocument()
+  })
+
+  it('H-B4 Parte B: marca aria-current="page" en Mi Perfil y Seguridad del Header desktop y oculta enlace al público y staff', () => {
+    const spy = vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.perfil.nav',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/portal/perfil']}>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('link', { name: 'Mi Perfil y Seguridad' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    unmount()
+
+    spy.mockReturnValue({
+      id: '22222222-2222-4222-8222-222222222222',
+      username: 'admin.test',
+      correo: 'admin@example.invalid',
+      roles: ['ADMINISTRADOR'],
+      authorities: ['USUARIO_CREAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const { unmount: unmountAdmin } = render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+    expect(screen.queryByRole('link', { name: 'Mi Perfil y Seguridad' })).not.toBeInTheDocument()
+    unmountAdmin()
+
+    spy.mockReturnValue(null)
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <Header />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+    expect(screen.queryByRole('link', { name: 'Mi Perfil y Seguridad' })).not.toBeInTheDocument()
   })
 
   it('PERSONAL_JUDICIAL y ADMINISTRADOR reciben 403 en /portal sin invocar /mis-* ni mostrar navegación de beneficiario', () => {

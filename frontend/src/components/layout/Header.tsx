@@ -12,6 +12,7 @@ import {
   FolderOpen,
   Banknote,
   UserCheck,
+  UserCog,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
@@ -252,6 +253,25 @@ export const Header: React.FC = () => {
               >
                 <Banknote size={16} aria-hidden="true" />
                 <span>Mis Depósitos</span>
+              </Link>
+            )}
+
+            {isBeneficiary && (
+              <Link
+                to="/portal/perfil"
+                aria-current={pathname.startsWith('/portal/perfil') ? 'page' : undefined}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--pj-slate)',
+                  textDecoration: 'none',
+                }}
+              >
+                <UserCog size={16} aria-hidden="true" />
+                <span>Mi Perfil y Seguridad</span>
               </Link>
             )}
 

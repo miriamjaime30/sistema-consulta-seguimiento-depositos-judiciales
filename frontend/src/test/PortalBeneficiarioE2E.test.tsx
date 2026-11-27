@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../context/AuthContext'
 import { MainLayout } from '../components/layout/MainLayout'
@@ -216,8 +216,9 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
       expect(screen.getByText('Registro inicial →')).toBeInTheDocument()
     })
 
-    // 6. Ir a Mi Perfil y Seguridad y cerrar sesión
-    fireEvent.click(screen.getByRole('link', { name: 'Mi Perfil y Seguridad' }))
+    // 6. Ir a Mi Perfil y Seguridad desde la barra principal y cerrar sesión
+    const headerNav = screen.getByRole('navigation', { name: /Navegación principal/i })
+    fireEvent.click(within(headerNav).getByRole('link', { name: 'Mi Perfil y Seguridad' }))
     await waitFor(() => {
       expect(screen.getByText('benef.ayacucho@example.invalid')).toBeInTheDocument()
     })
