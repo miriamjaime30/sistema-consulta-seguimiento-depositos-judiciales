@@ -14,18 +14,14 @@ import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfWriter;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem;
+import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfManifest;
 import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
-import java.math.BigDecimal;
-import java.text.DecimalFormat;
-import java.text.DecimalFormatSymbols;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Locale;
 
 /**
  * Componente stateless encargado del renderizado en memoria de reportes informativos en formato PDF
@@ -34,9 +30,8 @@ import java.util.Locale;
 @Component
 public class PdfReportGenerator {
 
-    private static final ZoneId ZONA_HORARIA_PERU = ZoneId.of("America/Lima");
-    private static final DateTimeFormatter FORMATO_FECHA_HORA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
-    private static final DateTimeFormatter FORMATO_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private final WatermarkPainter watermarkPainter;
+    private final int maxPdfBytes;
 
     private static final Color COLOR_PRIMARIO = new Color(24, 43, 73);      // Azul institucional oscuro
     private static final Color COLOR_SECUNDARIO = new Color(51, 65, 85);    // Slate oscuro
@@ -56,14 +51,34 @@ public class PdfReportGenerator {
     private static final Font FONT_TABLA_MONTO = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 7.5f, COLOR_PRIMARIO);
     private static final Font FONT_AVISO_LEGAL = FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 6.5f, Color.DARK_GRAY);
 
+    public PdfReportGenerator() {
+        this(PdfReportGenerator::paintWatermark, 10 * 1024 * 1024);
+    }
+
+    PdfReportGenerator(WatermarkPainter watermarkPainter) {
+        this(watermarkPainter, 10 * 1024 * 1024);
+    }
+
+    @Autowired
+    public PdfReportGenerator(@Value("${app.reportes.pdf.max-bytes:10485760}") int maxPdfBytes) {
+        this(PdfReportGenerator::paintWatermark, maxPdfBytes);
+    }
+
+    PdfReportGenerator(WatermarkPainter watermarkPainter, int maxPdfBytes) {
+        this.watermarkPainter = watermarkPainter;
+        this.maxPdfBytes = maxPdfBytes;
+    }
+
     public byte[] generarPdf(ReportePdfData data) {
+        ReportePdfManifest manifest = ReportePdfManifest.from(data);
         Document document = new Document(PageSize.A4, 36, 36, 48, 48);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        LimitedPdfOutputStream out = new LimitedPdfOutputStream(maxPdfBytes);
+        RenderState renderState = new RenderState();
 
         try {
             PdfWriter writer = PdfWriter.getInstance(document, out);
-            String manifestHash = data.calcularHashManifiestoDatos();
-            writer.setPageEvent(new ReportePageEventHelper(manifestHash));
+            String manifestHash = manifest.sha256();
+            writer.setPageEvent(new ReportePageEventHelper(manifestHash, renderState, watermarkPainter));
 
             document.open();
 
@@ -71,21 +86,31 @@ public class PdfReportGenerator {
             agregarEncabezado(document);
 
             // 2. Ficha de Datos del Beneficiario y Ámbito
-            agregarFichaBeneficiario(document, data);
+            agregarFichaBeneficiario(document, manifest);
 
             // 3. Tabla de Depósitos Judiciales
-            agregarTablaDepositos(document, data);
+            agregarTablaDepositos(document, manifest);
 
             // 4. Resumen de Totales por Moneda
-            agregarResumenTotales(document, data);
+            agregarResumenTotales(document, manifest);
 
             // 5. Manifiesto Criptográfico y Aviso Legal
-            agregarAvisoIntegridadYLegal(document, manifestHash);
+            agregarAvisoIntegridadYLegal(document, manifest, manifestHash);
 
             document.close();
+            renderState.assertComplete();
             return out.toByteArray();
-        } catch (DocumentException e) {
-            throw new IllegalStateException("Error al construir el documento PDF de reporte informativo", e);
+        } catch (Exception e) {
+            if (document.isOpen()) {
+                try {
+                    document.close();
+                } catch (Exception closeFailure) {
+                    e.addSuppressed(closeFailure);
+                }
+            }
+            ReporteLimiteExcedidoException limit = findLimitException(e);
+            if (limit != null) throw limit;
+            throw new IllegalStateException("No se pudo completar de forma segura el reporte PDF", e);
         }
     }
 
@@ -105,18 +130,16 @@ public class PdfReportGenerator {
         document.add(pTitulo);
     }
 
-    private void agregarFichaBeneficiario(Document document, ReportePdfData data) throws DocumentException {
+    private void agregarFichaBeneficiario(Document document, ReportePdfManifest manifest) throws DocumentException {
         PdfPTable table = new PdfPTable(2);
         table.setWidthPercentage(100);
         table.setWidths(new float[]{50f, 50f});
         table.setSpacingAfter(10);
 
-        String fechaEmisionStr = FORMATO_FECHA_HORA.format(data.fechaEmision().atZone(ZONA_HORARIA_PERU)) + " (UTC-5)";
-
-        table.addCell(crearCeldaDato("BENEFICIARIO:", data.beneficiarioNombreCompleto()));
-        table.addCell(crearCeldaDato("DOCUMENTO:", data.beneficiarioTipoDocumento() + " " + data.beneficiarioNumeroDocumento()));
-        table.addCell(crearCeldaDato("ÁMBITO:", data.ambitoConsulta()));
-        table.addCell(crearCeldaDato("EMISIÓN:", fechaEmisionStr));
+        table.addCell(crearCeldaDato("BENEFICIARIO:", manifest.beneficiarioNombre()));
+        table.addCell(crearCeldaDato("DOCUMENTO:", display(manifest.tipoDocumento()) + " " + display(manifest.numeroDocumento())));
+        table.addCell(crearCeldaDato("ÁMBITO:", manifest.ambito()));
+        table.addCell(crearCeldaDato("EMISIÓN:", manifest.fechaEmision()));
 
         document.add(table);
     }
@@ -133,7 +156,7 @@ public class PdfReportGenerator {
         return cell;
     }
 
-    private void agregarTablaDepositos(Document document, ReportePdfData data) throws DocumentException {
+    private void agregarTablaDepositos(Document document, ReportePdfManifest manifest) throws DocumentException {
         PdfPTable table = new PdfPTable(6);
         table.setWidthPercentage(100);
         table.setWidths(new float[]{18f, 22f, 22f, 13f, 8f, 17f});
@@ -148,9 +171,9 @@ public class PdfReportGenerator {
         agregarCeldaCabecera(table, "MONEDA");
         agregarCeldaCabecera(table, "MONTO");
 
-        if (data.items() == null || data.items().isEmpty()) {
+        if (manifest.filas().isEmpty()) {
             PdfPCell cellEmpty = new PdfPCell(new Phrase(
-                    "A la fecha de emisión de este reporte, no se registran depósitos judiciales autorizados y publicados para el beneficiario en el ámbito consultado.",
+                    manifest.mensajeSinDepositos(),
                     FONT_TABLA_BODY));
             cellEmpty.setColspan(6);
             cellEmpty.setPadding(10);
@@ -159,19 +182,15 @@ public class PdfReportGenerator {
             table.addCell(cellEmpty);
         } else {
             int rowIndex = 0;
-            DecimalFormat df = new DecimalFormat("#,##0.00", new DecimalFormatSymbols(Locale.US));
-
-            for (ReporteDepositoItem item : data.items()) {
+            for (ReportePdfManifest.Fila item : manifest.filas()) {
                 Color bg = (rowIndex % 2 == 0) ? COLOR_FILA_IMPAR : COLOR_FILA_PAR;
-                String fechaBancoStr = item.fechaEmision() != null ? FORMATO_FECHA.format(item.fechaEmision().atZone(ZONA_HORARIA_PERU)) : "-";
-                String montoStr = item.monto() != null ? df.format(item.monto()) : "0.00";
 
                 agregarCeldaFila(table, item.numeroDeposito(), bg, Element.ALIGN_CENTER, FONT_TABLA_BODY);
                 agregarCeldaFila(table, item.numeroExpediente(), bg, Element.ALIGN_LEFT, FONT_TABLA_BODY);
                 agregarCeldaFila(table, item.organoJurisdiccional(), bg, Element.ALIGN_LEFT, FONT_TABLA_BODY);
-                agregarCeldaFila(table, fechaBancoStr, bg, Element.ALIGN_CENTER, FONT_TABLA_BODY);
+                agregarCeldaFila(table, item.fechaDeposito(), bg, Element.ALIGN_CENTER, FONT_TABLA_BODY);
                 agregarCeldaFila(table, item.moneda(), bg, Element.ALIGN_CENTER, FONT_TABLA_BODY);
-                agregarCeldaFila(table, montoStr, bg, Element.ALIGN_RIGHT, FONT_TABLA_MONTO);
+                agregarCeldaFila(table, item.monto(), bg, Element.ALIGN_RIGHT, FONT_TABLA_MONTO);
 
                 rowIndex++;
             }
@@ -200,8 +219,8 @@ public class PdfReportGenerator {
         table.addCell(cell);
     }
 
-    private void agregarResumenTotales(Document document, ReportePdfData data) throws DocumentException {
-        if (data.totalesPorMoneda() == null || data.totalesPorMoneda().isEmpty()) {
+    private void agregarResumenTotales(Document document, ReportePdfManifest manifest) throws DocumentException {
+        if (manifest.totales().isEmpty()) {
             return;
         }
 
@@ -211,11 +230,8 @@ public class PdfReportGenerator {
         table.setWidths(new float[]{50f, 50f});
         table.setSpacingAfter(10);
 
-        DecimalFormat df = new DecimalFormat("#,##0.00", new DecimalFormatSymbols(Locale.US));
-
-        for (var entry : data.totalesPorMoneda().entrySet()) {
-            String moneda = entry.getKey();
-            BigDecimal total = entry.getValue();
+        for (ReportePdfManifest.Total total : manifest.totales()) {
+            String moneda = total.moneda();
 
             PdfPCell cellLabel = new PdfPCell(new Phrase("TOTAL " + moneda + ":", FONT_ETIQUETA));
             cellLabel.setBorderColor(COLOR_BORDE);
@@ -223,7 +239,7 @@ public class PdfReportGenerator {
             cellLabel.setPadding(4);
             table.addCell(cellLabel);
 
-            PdfPCell cellVal = new PdfPCell(new Phrase((moneda.equals("USD") ? "$ " : "S/ ") + df.format(total), FONT_TABLA_MONTO));
+            PdfPCell cellVal = new PdfPCell(new Phrase(display(moneda) + " " + display(total.monto()), FONT_TABLA_MONTO));
             cellVal.setBorderColor(COLOR_BORDE);
             cellVal.setBackgroundColor(COLOR_FILA_PAR);
             cellVal.setHorizontalAlignment(Element.ALIGN_RIGHT);
@@ -234,7 +250,8 @@ public class PdfReportGenerator {
         document.add(table);
     }
 
-    private void agregarAvisoIntegridadYLegal(Document document, String manifestHash) throws DocumentException {
+    private void agregarAvisoIntegridadYLegal(Document document, ReportePdfManifest manifest,
+                                               String manifestHash) throws DocumentException {
         PdfPTable table = new PdfPTable(1);
         table.setWidthPercentage(100);
         table.setSpacingBefore(12);
@@ -242,7 +259,7 @@ public class PdfReportGenerator {
         Phrase p = new Phrase();
         p.add(new Phrase("INTEGRIDAD TÉCNICA DEL MANIFIESTO DE DATOS (SHA-256):\n", FONT_ETIQUETA));
         p.add(new Phrase(manifestHash + "\n\n", FontFactory.getFont(FontFactory.COURIER, 7, Color.BLACK)));
-        p.add(new Phrase("AVISO OBLIGATORIO: Este documento es un REPORTE INFORMATIVO emitido exclusivamente para consulta del beneficiario a través del sistema web. NO constituye constancia judicial oficial, NO cuenta con firma digital en los términos de la Ley N° 27269, y NO autoriza el cobro, endoso ni disposición de los fondos judiciales consignados. El hash SHA-256 definitivo de los bytes del PDF es entregado en la cabecera HTTP X-Report-SHA256 y registrado en los libros de auditoría del sistema.", FONT_AVISO_LEGAL));
+        p.add(new Phrase(manifest.avisoLegal(), FONT_AVISO_LEGAL));
 
         PdfPCell cell = new PdfPCell(p);
         cell.setPadding(8);
@@ -259,31 +276,30 @@ public class PdfReportGenerator {
     private static class ReportePageEventHelper extends PdfPageEventHelper {
 
         private final String manifestHash;
+        private final RenderState state;
+        private final WatermarkPainter painter;
 
-        public ReportePageEventHelper(String manifestHash) {
+        ReportePageEventHelper(String manifestHash, RenderState state, WatermarkPainter painter) {
             this.manifestHash = manifestHash;
+            this.state = state;
+            this.painter = painter;
         }
 
         @Override
         public void onEndPage(PdfWriter writer, Document document) {
+            state.pages++;
             try {
                 // 1. Marca de agua diagonal en bajo relieve
                 PdfContentByte cbUnder = writer.getDirectContentUnder();
                 cbUnder.saveState();
                 cbUnder.beginText();
                 BaseFont bfWatermark = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
-                cbUnder.setFontAndSize(bfWatermark, 14);
-                cbUnder.setColorFill(COLOR_MARCA_AGUA);
-
                 float x = (document.right() + document.left()) / 2f;
                 float y = (document.top() + document.bottom()) / 2f;
-
-                cbUnder.showTextAligned(
-                        PdfContentByte.ALIGN_CENTER,
-                        "REPORTE INFORMATIVO — SIN VALOR DE CONSTANCIA OFICIAL — NO AUTORIZA COBRO NI ENDOSO",
-                        x, y, 45f);
+                painter.paint(cbUnder, bfWatermark, x, y, ReportePdfManifest.MARCA_AGUA);
                 cbUnder.endText();
                 cbUnder.restoreState();
+                state.watermarkedPages++;
 
                 // 2. Pie de página con numeración y aviso
                 PdfContentByte cbOver = writer.getDirectContent();
@@ -299,8 +315,74 @@ public class PdfReportGenerator {
                 cbOver.endText();
                 cbOver.restoreState();
             } catch (Exception e) {
-                // Ignorar excepción en renderizado de marcas decorativas
+                state.failure = e;
+                throw new IllegalStateException("No se pudo aplicar la marca de agua al PDF", e);
             }
+        }
+    }
+
+    private static void paintWatermark(PdfContentByte canvas, BaseFont font, float x, float y, String text) {
+        canvas.setFontAndSize(font, 14);
+        canvas.setColorFill(COLOR_MARCA_AGUA);
+        canvas.showTextAligned(PdfContentByte.ALIGN_CENTER, text, x, y, 45f);
+    }
+
+    private static String display(String value) {
+        return value == null || value.isBlank() ? "-" : value;
+    }
+
+    private static ReporteLimiteExcedidoException findLimitException(Throwable error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof ReporteLimiteExcedidoException limit) return limit;
+        }
+        return null;
+    }
+
+    @FunctionalInterface
+    interface WatermarkPainter {
+        void paint(PdfContentByte canvas, BaseFont font, float x, float y, String text);
+    }
+
+    private static final class RenderState {
+        private int pages;
+        private int watermarkedPages;
+        private Exception failure;
+
+        private void assertComplete() {
+            if (failure != null || pages == 0 || watermarkedPages != pages) {
+                throw new IllegalStateException("El PDF no contiene una marca de agua confirmada en cada página", failure);
+            }
+        }
+    }
+
+    private static final class LimitedPdfOutputStream extends java.io.OutputStream {
+        private final int maximum;
+        private final ByteArrayOutputStream delegate = new ByteArrayOutputStream();
+
+        private LimitedPdfOutputStream(int maximum) {
+            this.maximum = maximum;
+        }
+
+        @Override
+        public void write(int value) {
+            ensureCapacityFor(1);
+            delegate.write(value);
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) {
+            if (bytes == null) throw new NullPointerException("bytes");
+            if (offset < 0 || length < 0 || length > bytes.length - offset) throw new IndexOutOfBoundsException();
+            ensureCapacityFor(length);
+            delegate.write(bytes, offset, length);
+        }
+
+        private void ensureCapacityFor(int length) {
+            if (length > maximum - delegate.size()) throw new ReporteLimiteExcedidoException();
+        }
+
+        private byte[] toByteArray() {
+            return delegate.toByteArray();
         }
     }
 }
