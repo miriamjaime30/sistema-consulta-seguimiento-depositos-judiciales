@@ -3,6 +3,8 @@ package pe.gob.pj.ayacucho.judicial.beneficiary.repository;
 import jakarta.persistence.LockModeType;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -74,6 +76,47 @@ public interface BeneficiarioExpedienteRepository extends JpaRepository<Benefici
         @Param("idExpediente") Long idExpediente,
         @Param("idBeneficiario") Long idBeneficiario,
         @Param("estado") EstadoAsociacion estado,
+        @Param("ahora") Instant ahora
+    );
+
+    @Query(
+        value = """
+            SELECT be FROM BeneficiarioExpediente be
+            JOIN FETCH be.expediente e
+            WHERE be.beneficiario.idBeneficiario = :idBeneficiario
+              AND be.estadoAsociacion = pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion.ACTIVO
+              AND be.autorizado = true
+              AND be.fechaInicio <= :ahora
+              AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
+        """,
+        countQuery = """
+            SELECT COUNT(be) FROM BeneficiarioExpediente be
+            WHERE be.beneficiario.idBeneficiario = :idBeneficiario
+              AND be.estadoAsociacion = pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion.ACTIVO
+              AND be.autorizado = true
+              AND be.fechaInicio <= :ahora
+              AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
+        """
+    )
+    Page<BeneficiarioExpediente> findExpedientesVigentesParaBeneficiario(
+        @Param("idBeneficiario") Long idBeneficiario,
+        @Param("ahora") Instant ahora,
+        Pageable pageable
+    );
+
+    @Query("""
+        SELECT be FROM BeneficiarioExpediente be
+        JOIN FETCH be.expediente e
+        WHERE be.beneficiario.idBeneficiario = :idBeneficiario
+          AND e.idExpediente = :idExpediente
+          AND be.estadoAsociacion = pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion.ACTIVO
+          AND be.autorizado = true
+          AND be.fechaInicio <= :ahora
+          AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
+    """)
+    Optional<BeneficiarioExpediente> findExpedienteVigenteParaDetalle(
+        @Param("idBeneficiario") Long idBeneficiario,
+        @Param("idExpediente") Long idExpediente,
         @Param("ahora") Instant ahora
     );
 }

@@ -64,4 +64,17 @@ public interface SolicitudCambioRepository extends JpaRepository<SolicitudCambio
         Collection<TipoCambio> tiposCambio,
         Collection<EstadoSolicitud> estados
     );
+
+    @Query("""
+        SELECT s FROM SolicitudCambio s
+        WHERE s.deposito.idDeposito IN :depositoIds
+          AND s.estadoSolicitud = :estado
+          AND s.tipoCambio IN :tipos
+        ORDER BY s.fechaValidacion DESC, s.idSolicitudCambio DESC
+    """)
+    List<SolicitudCambio> findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+        @Param("depositoIds") Collection<Long> depositoIds,
+        @Param("estado") EstadoSolicitud estado,
+        @Param("tipos") Collection<TipoCambio> tipos
+    );
 }

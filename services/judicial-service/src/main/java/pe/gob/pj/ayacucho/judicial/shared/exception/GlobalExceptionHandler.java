@@ -46,7 +46,8 @@ public class GlobalExceptionHandler {
         BeneficiarioNotFoundException.class,
         AsociacionNotFoundException.class,
         SolicitudNotFoundException.class,
-        DepositoNotFoundException.class
+        DepositoNotFoundException.class,
+        RecursoBeneficiarioNotFoundException.class
     })
     public ResponseEntity<ProblemDetail> handleNotFound(RuntimeException ex, HttpServletRequest req) {
         log.debug("Recurso no encontrado: {}", ex.getMessage());
@@ -206,6 +207,22 @@ public class GlobalExceptionHandler {
             "El cuerpo de la solicitud JSON es inválido o incompleto.", req);
     }
 
+    @ExceptionHandler(InvalidQueryParameterException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidQueryParameter(InvalidQueryParameterException ex,
+                                                                     HttpServletRequest req) {
+        String msg = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : "Parámetro de consulta inválido.";
+        return badRequestValidation(
+            "Parámetro de consulta inválido",
+            "invalid-parameter",
+            msg,
+            msg,
+            List.of(msg),
+            req
+        );
+    }
+
     // ── 401 Unauthorized ──────────────────────────────────────────────────────
 
     @ExceptionHandler(BadCredentialsException.class)
@@ -221,6 +238,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex, HttpServletRequest req) {
         return problem(HttpStatus.FORBIDDEN, "Acceso denegado", "forbidden",
             "No tiene permiso para realizar esta operación", req);
+    }
+
+    @ExceptionHandler(BeneficiarioNoVinculadoException.class)
+    public ResponseEntity<ProblemDetail> handleBeneficiarioNoVinculado(BeneficiarioNoVinculadoException ex,
+                                                                        HttpServletRequest req) {
+        return problem(HttpStatus.FORBIDDEN, "Acceso denegado", "forbidden", ex.getMessage(), req);
     }
 
     // ── 503 Service Unavailable ───────────────────────────────────────────────
