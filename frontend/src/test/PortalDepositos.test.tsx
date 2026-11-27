@@ -1,0 +1,230 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { AuthProvider } from '../context/AuthContext'
+import { AppRoutes } from '../routes/AppRoutes'
+import { authService } from '../services/auth.service'
+
+const jsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico', () => {
+  const originalFetch = globalThis.fetch
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    sessionStorage.clear()
+  })
+
+  it('MisDepositosPage filtra por estado/expediente y nunca marca verificado si fechaUltimaVerificacion falta o es null', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.depositos',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR', 'BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/mis-expedientes')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            content: [
+              { idExpediente: 77, numeroExpediente: '00077-2026-0-0501-JR-FC-01' },
+            ],
+            page: 0,
+            size: 50,
+            totalElements: 1,
+            totalPages: 1,
+            first: true,
+            last: true,
+          })
+        )
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          content: [
+            {
+              idDeposito: 501,
+              idExpediente: 77,
+              numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+              numeroDeposito: 'DEP-SIN-VERIF',
+              moneda: 'PEN',
+              monto: 300,
+              estadoDeposito: 'DISPONIBLE_COBRO',
+              fechaEmision: '2026-11-10',
+              fechaPublicacionVersion: '2026-11-12T10:00:00Z',
+              fechaUltimaAprobacion: '2026-11-12T09:50:00Z',
+              verificado: true,
+              fechaUltimaVerificacion: null,
+            },
+            {
+              idDeposito: 502,
+              idExpediente: 77,
+              numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+              numeroDeposito: 'DEP-VERIFICADO',
+              moneda: 'PEN',
+              monto: 520.75,
+              estadoDeposito: 'PENDIENTE_PROVEIDO',
+              fechaEmision: '2026-11-14',
+              verificado: true,
+              fechaUltimaVerificacion: '2026-11-20T14:00:00Z',
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 2,
+          totalPages: 1,
+          first: true,
+          last: true,
+        })
+      )
+    })
+
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos?idExpediente=77']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('DEP-SIN-VERIF')).toBeInTheDocument()
+      expect(screen.getByText('DEP-VERIFICADO')).toBeInTheDocument()
+    })
+
+    expect(screen.getByText('Sin verificación registrada')).toBeInTheDocument()
+    expect(screen.getByText('Verificado')).toBeInTheDocument()
+
+    // Cambiar filtro de estado debe incluir estado en query
+    fireEvent.change(screen.getByLabelText(/Estado del depósito/i), {
+      target: { value: 'DISPONIBLE_COBRO' },
+    })
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) => String(c[0]).includes('estado=DISPONIBLE_COBRO'))
+      ).toBe(true)
+    })
+  })
+
+  it('MiDepositoDetailPage renderiza detalle, alerta honesta sin fechaUltimaVerificacion e historial cronológico', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.deposito.detalle',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR', 'BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          idDeposito: 610,
+          idExpediente: 77,
+          numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+          numeroDeposito: 'DEP-610',
+          depositante: 'Juan Pérez',
+          moneda: 'PEN',
+          monto: 890,
+          estadoDeposito: 'DISPONIBLE_COBRO',
+          fechaEmision: '2026-11-10',
+          fechaRegistro: '2026-11-11T08:00:00Z',
+          idVersionVigente: 3,
+          fechaPublicacionVersion: '2026-11-15T11:00:00Z',
+          fechaUltimaAprobacion: '2026-11-15T10:55:00Z',
+          verificado: false,
+          organoJurisdiccional: '1° Juzgado de Familia',
+          secretario: 'Sec. Ramos',
+          demandante: 'María Gómez',
+          demandado: 'Juan Pérez',
+          motivoDeposito: 'Pensión alimenticia noviembre',
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, [
+          {
+            idHistorial: 1,
+            estadoAnterior: null,
+            estadoNuevo: 'PENDIENTE_PROVEIDO',
+            fechaCambio: '2026-11-11T08:00:00Z',
+          },
+          {
+            idHistorial: 2,
+            estadoAnterior: 'PENDIENTE_PROVEIDO',
+            estadoNuevo: 'DISPONIBLE_COBRO',
+            fechaCambio: '2026-11-15T11:00:00Z',
+          },
+        ])
+      )
+
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos/610/historial']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Pensión alimenticia noviembre')).toBeInTheDocument()
+      expect(screen.getByText(/No existe una verificación registrada/i)).toBeInTheDocument()
+      expect(screen.getByText('Sin verificación registrada')).toBeInTheDocument()
+      expect(screen.getByText('Registro inicial →')).toBeInTheDocument()
+      expect(screen.getAllByText('Disponible para cobro').length).toBeGreaterThanOrEqual(2)
+    })
+
+    // No deben existir controles del Bloque B
+    expect(screen.queryByText(/Constancia/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Descargar PDF/i)).not.toBeInTheDocument()
+  })
+
+  it('MiDepositoDetailPage maneja HTTP 404 y limpia vista', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.deposito.404',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    globalThis.fetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ status: 404, detail: 'Depósito no encontrado' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      )
+    ) as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos/9999']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/no existe, no ha sido publicado/i)
+    })
+  })
+})
