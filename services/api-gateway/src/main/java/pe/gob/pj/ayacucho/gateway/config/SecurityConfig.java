@@ -43,8 +43,11 @@ public class SecurityConfig {
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .cors(Customizer.withDefaults())
                 .authorizeExchange(exchanges -> exchanges
-                        // Endpoints públicos de diagnóstico
-                        .pathMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        // Endpoints públicos mínimos de salud operativa (sin exponer /actuator/info ni detalles internos)
+                        .pathMatchers(HttpMethod.GET,
+                                "/actuator/health",
+                                "/actuator/health/liveness",
+                                "/actuator/health/readiness").permitAll()
                         // Endpoints públicos de identidad y recuperación (únicamente POST explícitos)
                         .pathMatchers(HttpMethod.POST,
                                 "/api/v1/auth/login",

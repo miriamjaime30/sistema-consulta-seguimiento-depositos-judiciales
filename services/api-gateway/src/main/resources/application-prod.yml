@@ -1,0 +1,29 @@
+# ═══════════════════════════════════════════════════════════════════
+# API Gateway — Perfil de Producción (prod)
+# ═══════════════════════════════════════════════════════════════════
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+    java:
+      enabled: false
+    os:
+      enabled: false
+
+logging:
+  level:
+    root: WARN
+    pe.gob.pj.ayacucho.gateway: INFO
+    org.springframework.cloud.gateway: WARN
+    org.springframework.security: WARN
+    org.springframework.web.cors: WARN

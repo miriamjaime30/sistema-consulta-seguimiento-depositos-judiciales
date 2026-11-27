@@ -79,15 +79,22 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: always
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
   info:
     env:
-      enabled: true
+      enabled: false
+    java:
+      enabled: false
+    os:
+      enabled: false
 
 logging:
   level:
     root: INFO
-    pe.gob.pj.ayacucho.gateway: DEBUG
-    org.springframework.cloud.gateway: DEBUG
-    org.springframework.security: DEBUG
-    org.springframework.web.cors: DEBUG
+    pe.gob.pj.ayacucho.gateway: INFO
+    org.springframework.cloud.gateway: WARN
+    org.springframework.security: WARN
+    org.springframework.web.cors: WARN

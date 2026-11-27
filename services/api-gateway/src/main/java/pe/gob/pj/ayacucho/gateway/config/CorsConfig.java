@@ -12,26 +12,54 @@ import java.util.List;
 
 /**
  * Configuración centralizada de Cross-Origin Resource Sharing (CORS) para el API Gateway.
+ *
+ * <p>Reglas perimetrales de endurecimiento:</p>
+ * <ul>
+ *   <li>Orígenes explícitos sin comodines ({@code *}) al emplear {@code allowCredentials(true)}.</li>
+ *   <li>Encabezados permitidos acotados a los requeridos por autenticación, correlación y HTTP.</li>
+ *   <li>Exposición controlada de {@code X-Correlation-Id} y {@code Content-Disposition} (descargas PDF).</li>
+ * </ul>
  */
 @Configuration
 public class CorsConfig {
 
-    @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173}")
-    private String allowedOrigins;
+    private final String allowedOrigins;
+
+    public CorsConfig(@Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173}") String allowedOrigins) {
+        this.allowedOrigins = allowedOrigins;
+    }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
-        CorsConfiguration config = new CorsConfiguration();
-        List<String> origins = Arrays.stream(allowedOrigins.split(","))
+        List<String> origins = Arrays.stream((allowedOrigins == null ? "" : allowedOrigins).split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
 
+        if (origins.isEmpty()) {
+            throw new IllegalStateException("app.cors.allowed-origins debe especificar al menos un origen explícito.");
+        }
+        if (origins.stream().anyMatch(origin -> origin.contains("*"))) {
+            throw new IllegalStateException(
+                    "No se permiten orígenes con comodín (*) en app.cors.allowed-origins cuando allowCredentials=true.");
+        }
+
+        CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Correlation-Id", "X-Diagnostic-Key", "Origin", "Accept"));
-        config.addAllowedHeader("*");
-        config.setExposedHeaders(List.of("X-Correlation-Id"));
+        config.setAllowedHeaders(List.of(
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "Origin",
+                "X-Correlation-Id",
+                "X-Requested-With",
+                "Cache-Control"
+        ));
+        config.setExposedHeaders(List.of(
+                "X-Correlation-Id",
+                "Content-Disposition"
+        ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 
