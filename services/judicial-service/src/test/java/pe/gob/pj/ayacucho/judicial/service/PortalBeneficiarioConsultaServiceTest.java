@@ -393,4 +393,48 @@ class PortalBeneficiarioConsultaServiceTest {
         assertThat(res.content().get(0).verificado()).isFalse();
         assertThat(res.content().get(0).fechaUltimaVerificacion()).isNull();
     }
+
+    @Test
+    @DisplayName("prepararDatosReporte: genera ReportePdfData con depósitos publicados y totales calculados por moneda")
+    void prepararDatosReporte_exitoso() {
+        when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
+
+        DepositoJudicial depValido = buildDeposito(71L, null);
+        DepositoVersion verValida = buildVersion(711L, depValido, true);
+
+        Instant fechaAprob = Instant.parse("2026-11-24T12:00:00Z");
+        SolicitudCambio scMod = new SolicitudCambio(
+                101L, depValido, expediente, staffRegistrador, staffValidador,
+                TipoCambio.MODIFICACION_DEPOSITO, null, modPayload(verValida),
+                EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(120), fechaAprob, null, null, null);
+
+        when(versionRepository.findCandidatosPublicablesParaBeneficiario(
+                eq(7L), eq(null), eq(null), any(Instant.class), any(Sort.class)))
+                .thenReturn(List.of(verValida));
+        when(versionRepository.countVersionesPorDepositoIds(List.of(71L)))
+                .thenReturn(List.<Object[]>of(new Object[]{71L, 2L}));
+        when(solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+                eq(List.of(71L)), eq(EstadoSolicitud.APROBADA), any()))
+                .thenReturn(List.of(scMod));
+        when(historialRepository.findByDeposito_IdDepositoIn(List.of(71L)))
+                .thenReturn(List.of(HistorialDeposito.builder().deposito(depValido).idSolicitudCambio(101L).build()));
+        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
+                eq("deposito_judicial"), eq(List.of("71")), any()))
+                .thenReturn(List.of(new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
+                        fechaAprob, "{\"idVersion\":711,\"idSolicitudCambio\":101}", "10.0.0.1")));
+
+        pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData data = service.prepararDatosReporte(authUserId, null);
+
+        assertThat(data).isNotNull();
+        assertThat(data.beneficiarioNombreCompleto()).isEqualTo(beneficiario.getNombres() + " " + beneficiario.getApellidos());
+        assertThat(data.beneficiarioTipoDocumento()).isEqualTo("DNI");
+        assertThat(data.beneficiarioNumeroDocumento()).isEqualTo(beneficiario.getDni());
+        assertThat(data.ambitoConsulta()).isEqualTo("Todos los expedientes asignados");
+        assertThat(data.items()).hasSize(1);
+        assertThat(data.items().get(0).idDeposito()).isEqualTo(71L);
+        assertThat(data.items().get(0).numeroDeposito()).isEqualTo(depValido.getNumeroDeposito());
+        assertThat(data.items().get(0).moneda()).isEqualTo("PEN");
+        assertThat(data.items().get(0).monto()).isEqualByComparingTo(depValido.getMonto());
+        assertThat(data.totalesPorMoneda()).containsEntry("PEN", depValido.getMonto());
+    }
 }
