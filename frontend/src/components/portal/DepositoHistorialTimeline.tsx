@@ -3,16 +3,21 @@ import { History, ArrowRight } from 'lucide-react'
 import { MiHistorialDepositoResponse } from '../../types/portalBeneficiario.types'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
 import { Alert } from '../common/Alert'
+import { Button } from '../common/Button'
 import { formatEstadoLegible, formatFechaPortal } from '../../utils/portalBeneficiarioFormat'
 
 export interface DepositoHistorialTimelineProps {
   historial: MiHistorialDepositoResponse[]
   highlighted?: boolean
+  error?: string | null
+  onRetry?: () => void
 }
 
 export const DepositoHistorialTimeline: React.FC<DepositoHistorialTimelineProps> = ({
   historial,
   highlighted = false,
+  error = null,
+  onRetry,
 }) => {
   return (
     <section
@@ -28,7 +33,18 @@ export const DepositoHistorialTimeline: React.FC<DepositoHistorialTimelineProps>
         </h2>
       </div>
 
-      {historial.length === 0 ? (
+      {error ? (
+        <Alert variant="danger" title="Historial cronológico no disponible">
+          <p style={{ margin: 0, lineHeight: 1.5 }}>{error}</p>
+          {onRetry && (
+            <div style={{ marginTop: '0.75rem' }}>
+              <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
+                Reintentar consulta
+              </Button>
+            </div>
+          )}
+        </Alert>
+      ) : historial.length === 0 ? (
         <Alert variant="info">
           Este depósito aún no registra transiciones históricas adicionales.
         </Alert>

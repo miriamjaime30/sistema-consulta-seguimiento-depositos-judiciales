@@ -38,6 +38,7 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
   const [loading, setLoading] = useState(() => isValidId)
   const [deposito, setDeposito] = useState<MiDepositoDetalleResponse | null>(null)
   const [historial, setHistorial] = useState<MiHistorialDepositoResponse[]>([])
+  const [historialError, setHistorialError] = useState<string | null>(null)
   const [errorState, setErrorState] = useState<{ status?: number; message: string } | null>(null)
 
   useEffect(() => {
@@ -49,29 +50,57 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
 
     const loadDeposito = async () => {
       try {
-        const [detalleRes, historialRes] = await Promise.all([
+        const [detalleRes, historialRes] = await Promise.allSettled([
           portalBeneficiarioService.obtenerMiDeposito(parsedId, controller.signal),
           portalBeneficiarioService.obtenerHistorialMiDeposito(parsedId, controller.signal),
         ])
         if (!active) return
-        setDeposito(detalleRes)
-        setHistorial(historialRes)
-        setErrorState(null)
-      } catch (err) {
-        if (!active || (err instanceof Error && err.name === 'AbortError')) return
-        setDeposito(null)
-        setHistorial([])
-        if (err instanceof ApiError) {
-          setErrorState({
-            status: err.status,
-            message:
-              err.status === 404
-                ? 'El depósito solicitado no existe, no ha sido publicado o no pertenece a un expediente con asociación activa.'
-                : err.message,
-          })
-        } else {
-          setErrorState({ message: 'No fue posible consultar el detalle del depósito.' })
+
+        if (detalleRes.status === 'rejected') {
+          const err = detalleRes.reason
+          if (err instanceof Error && err.name === 'AbortError') return
+          setDeposito(null)
+          setHistorial([])
+          setHistorialError(null)
+          if (err instanceof ApiError) {
+            setErrorState({
+              status: err.status,
+              message:
+                err.status === 404
+                  ? 'El depósito solicitado no existe, no ha sido publicado o no pertenece a un expediente con asociación activa.'
+                  : err.message,
+            })
+          } else {
+            setErrorState({ message: 'No fue posible consultar el detalle del depósito.' })
+          }
+          return
         }
+
+        if (historialRes.status === 'rejected') {
+          const histErr = historialRes.reason
+          if (histErr instanceof Error && histErr.name === 'AbortError') return
+          if (histErr instanceof ApiError && (histErr.status === 401 || histErr.status === 403)) {
+            setDeposito(null)
+            setHistorial([])
+            setHistorialError(null)
+            setErrorState({ status: histErr.status, message: histErr.message })
+            return
+          }
+          setDeposito(detalleRes.value)
+          setErrorState(null)
+          setHistorial([])
+          setHistorialError(
+            histErr instanceof ApiError
+              ? histErr.message
+              : 'No se pudo cargar el historial cronológico del depósito.'
+          )
+          return
+        }
+
+        setDeposito(detalleRes.value)
+        setHistorial(historialRes.value)
+        setHistorialError(null)
+        setErrorState(null)
       } finally {
         if (active) {
           setLoading(false)
@@ -88,6 +117,7 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
 
   const handleRetry = () => {
     setErrorState(null)
+    setHistorialError(null)
     setLoading(true)
     setReloadKey((k) => k + 1)
   }
@@ -241,6 +271,8 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
           <DepositoHistorialTimeline
             historial={historial}
             highlighted={initialSection === 'historial'}
+            error={historialError}
+            onRetry={handleRetry}
           />
         </>
       )}

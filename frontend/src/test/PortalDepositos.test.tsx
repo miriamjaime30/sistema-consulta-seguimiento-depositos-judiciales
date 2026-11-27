@@ -431,4 +431,100 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
       expect(screen.queryByText('Datos previos — No corresponden a la consulta actual')).not.toBeInTheDocument()
     })
   })
+
+  it('H-B4 Parte A: fallo aislado de /historial conserva detalle y verificación del depósito mostrando error del historial', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.parcial.hist',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    globalThis.fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/mis-depositos/610/historial')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ status: 500, detail: 'Fallo temporal del historial' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/problem+json' },
+          })
+        )
+      }
+      if (url.endsWith('/mis-depositos/610')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            idDeposito: 610,
+            idExpediente: 77,
+            numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+            numeroDeposito: 'DEP-610-PARCIAL',
+            moneda: 'PEN',
+            monto: 890,
+            estadoDeposito: 'DISPONIBLE_COBRO',
+            verificado: false,
+            motivoDeposito: 'Depósito conservado ante fallo de historial',
+          })
+        )
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    }) as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos/610']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Depósito conservado ante fallo de historial')).toBeInTheDocument()
+      expect(screen.getByText('Sin verificación registrada')).toBeInTheDocument()
+      expect(screen.getByText(/Historial cronológico no disponible/i)).toBeInTheDocument()
+      expect(screen.getByText(/Fallo temporal del historial/i)).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/no registra transiciones históricas adicionales/i)).not.toBeInTheDocument()
+  })
+
+  it('H-B4 Parte A: fallo total o del recurso principal de depósito muestra error completo sin mostrar historial huérfano', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.total.fail',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    globalThis.fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/mis-depositos/610/historial')) {
+        return Promise.resolve(
+          jsonResponse(200, [
+            { idHistorial: 1, estadoAnterior: null, estadoNuevo: 'DISPONIBLE_COBRO', fechaCambio: '2026-11-19T12:00:00Z' },
+          ])
+        )
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ status: 500, detail: 'Fallo al obtener detalle del depósito' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      )
+    }) as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos/610']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo al obtener detalle del depósito/i)
+    })
+    expect(screen.queryByText('Registro inicial →')).not.toBeInTheDocument()
+  })
 })
