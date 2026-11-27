@@ -93,6 +93,24 @@ class AuditoriaReporteV12PostgresIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("Permite auditar fallos sin PDF/hash y rechaza éxito sin hash")
+    void errorAuditMayHaveNoPdfHashButSuccessfulResultMustHaveHash() throws SQLException {
+        try (Connection connection = adminConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    INSERT INTO public.auditoria_reporte_descarga
+                        (id_usuario, tipo_reporte, sha256_hash, resultado, total_registros)
+                    VALUES ('%s', 'MIS_DEPOSITOS_CONSOLIDADO', NULL, 'ERROR_GENERACION', 1)
+                    """.formatted(UUID.randomUUID()));
+            assertThatThrownBy(() -> statement.execute("""
+                    INSERT INTO public.auditoria_reporte_descarga
+                        (id_usuario, tipo_reporte, sha256_hash, resultado, total_registros)
+                    VALUES ('%s', 'MIS_DEPOSITOS_CONSOLIDADO', NULL, 'EXITOSO', 1)
+                    """.formatted(UUID.randomUUID())))
+                    .isInstanceOf(SQLException.class);
+        }
+    }
+
     private static void insertAuditAsOwner() throws SQLException {
         try (Connection connection = adminConnection(); Statement statement = connection.createStatement()) {
             statement.execute("""

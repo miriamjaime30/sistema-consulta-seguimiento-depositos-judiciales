@@ -29,7 +29,7 @@ public class AuditoriaReporteDescarga {
     @Column(name = "tipo_reporte", nullable = false, length = 60)
     private String tipoReporte;
 
-    @Column(name = "sha256_hash", nullable = false, length = 64)
+    @Column(name = "sha256_hash", length = 64)
     private String sha256Hash;
 
     @Column(name = "resultado", nullable = false, length = 30)
@@ -63,8 +63,14 @@ public class AuditoriaReporteDescarga {
                                    String userAgent) {
         this.idUsuario = Objects.requireNonNull(idUsuario, "idUsuario no puede ser nulo");
         this.tipoReporte = Objects.requireNonNull(tipoReporte, "tipoReporte no puede ser nulo");
-        this.sha256Hash = Objects.requireNonNull(sha256Hash, "sha256Hash no puede ser nulo");
         this.resultado = Objects.requireNonNull(resultado, "resultado no puede ser nulo");
+        if (("EXITOSO".equals(resultado) || "SIN_DATOS".equals(resultado)) && sha256Hash == null) {
+            throw new IllegalArgumentException("Un PDF completado requiere su hash SHA-256");
+        }
+        if (sha256Hash != null && !sha256Hash.matches("^[0-9a-f]{64}$")) {
+            throw new IllegalArgumentException("El hash del PDF debe ser SHA-256 hexadecimal en minúsculas");
+        }
+        this.sha256Hash = sha256Hash;
         this.totalRegistros = totalRegistros != null ? totalRegistros : 0;
         this.idExpediente = idExpediente;
         this.fechaDescarga = Instant.now();

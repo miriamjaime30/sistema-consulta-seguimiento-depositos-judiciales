@@ -5,6 +5,7 @@ DECLARE
     app_role_exists BOOLEAN;
     app_role_is_superuser BOOLEAN;
     table_owner TEXT;
+    column_name TEXT;
 BEGIN
     IF to_regclass('public.auditoria_reporte_descarga') IS NULL THEN
         RAISE EXCEPTION 'V12 precondition failed: public.auditoria_reporte_descarga does not exist';
@@ -50,6 +51,22 @@ BEGIN
            OR NOT has_table_privilege('judicial_app', 'public.auditoria_reporte_descarga', 'INSERT') THEN
             RAISE EXCEPTION 'V12 security precondition failed: judicial_app effective privileges are not INSERT-only on auditoria_reporte_descarga';
         END IF;
+
+        -- Table-level privilege checks do not expose column-only grants. Check
+        -- every column as well, including privileges inherited through roles.
+        FOR column_name IN
+            SELECT a.attname
+              FROM pg_attribute a
+             WHERE a.attrelid = 'public.auditoria_reporte_descarga'::regclass
+               AND a.attnum > 0
+               AND NOT a.attisdropped
+        LOOP
+            IF has_column_privilege('judicial_app', 'public.auditoria_reporte_descarga', column_name, 'SELECT')
+               OR has_column_privilege('judicial_app', 'public.auditoria_reporte_descarga', column_name, 'UPDATE')
+               OR has_column_privilege('judicial_app', 'public.auditoria_reporte_descarga', column_name, 'REFERENCES') THEN
+                RAISE EXCEPTION 'V12 security precondition failed: judicial_app has an effective column privilege on auditoria_reporte_descarga.%, expected INSERT-only', column_name;
+            END IF;
+        END LOOP;
     END IF;
 END $$;
 
@@ -74,3 +91,10 @@ ALTER TABLE auditoria_reporte_descarga
 ALTER TABLE auditoria_reporte_descarga
     ADD CONSTRAINT ck_auditoria_reporte_sha256_format
     CHECK (sha256_hash IS NULL OR sha256_hash ~ '^[0-9a-f]{64}$');
+
+ALTER TABLE auditoria_reporte_descarga
+    ADD CONSTRAINT ck_auditoria_reporte_hash_resultado
+    CHECK (
+        (resultado IN ('EXITOSO', 'SIN_DATOS') AND sha256_hash IS NOT NULL)
+        OR (resultado LIKE 'ERROR_%' AND sha256_hash IS NULL)
+    );
