@@ -85,15 +85,23 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
-  it('ForgotPasswordPage valida correo tras interacción, muestra aviso honesto de NoOp y responde HTTP 202', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          mensaje: 'Si el correo está asociado a una cuenta activa, se registró la solicitud.',
-        }),
-        { status: 202, headers: { 'Content-Type': 'application/json' } }
+  it('H-B2: ForgotPasswordPage valida correo tras interacción, muestra aviso institucional sin exponer clases internas y maneja 202 y errores', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ status: 503, detail: 'Servicio de identidad temporalmente no disponible.' }),
+          { status: 503, headers: { 'Content-Type': 'application/problem+json' } }
+        )
       )
-    )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            mensaje: 'Si el correo está asociado a una cuenta activa, se registró la solicitud.',
+          }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
     globalThis.fetch = fetchMock as typeof fetch
 
     render(
@@ -108,15 +116,26 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     const emailInput = screen.getByLabelText(/Correo electrónico registrado/i)
     expect(emailInput).toHaveAttribute('aria-invalid', 'false')
 
-    expect(screen.getByText(/NoOpPasswordRecoveryDeliveryAdapter/i)).toBeInTheDocument()
+    // No debe exponer nombres internos de adaptadores Java
+    expect(screen.queryByText(/NoOpPasswordRecoveryDeliveryAdapter/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/sin confirmar ni revelar si el correo electrónico está registrado/i)).toBeInTheDocument()
+    expect(screen.getByText(/envío automático de correos no se encuentra habilitado/i)).toBeInTheDocument()
 
     // Error tras blur inválido
     fireEvent.change(emailInput, { target: { value: 'correo-invalido' } })
     fireEvent.blur(emailInput)
     expect(emailInput).toHaveAttribute('aria-invalid', 'true')
 
-    // Corrección y envío válido
+    // Error de servidor (503) visible sin afirmar envío de correo
     fireEvent.change(emailInput, { target: { value: 'beneficiario@pj.gob.pe' } })
+    fireEvent.click(screen.getByRole('button', { name: /Solicitar Recuperación/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Error en la Solicitud/i)).toBeInTheDocument()
+      expect(screen.getByText(/temporalmente no disponible/i)).toBeInTheDocument()
+    })
+
+    // Reintento exitoso HTTP 202 con mensaje neutro
     fireEvent.click(screen.getByRole('button', { name: /Solicitar Recuperación/i }))
 
     await waitFor(() => {

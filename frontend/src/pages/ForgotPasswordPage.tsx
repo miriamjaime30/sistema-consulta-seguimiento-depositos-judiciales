@@ -107,9 +107,9 @@ export const ForgotPasswordPage: React.FC = () => {
         )}
 
         <Alert variant="info" title="Canal de Entrega Institucional" style={{ marginBottom: '1.5rem' }}>
-          La generación del token de recuperación se ejecuta en el servicio de identidad; en entornos con adaptador de
-          entrega deshabilitado (<code>NoOpPasswordRecoveryDeliveryAdapter</code>), el token no se envía por correo
-          automático y debe gestionarse mediante el canal institucional autorizado.
+          La solicitud se procesa en el servicio de identidad sin confirmar ni revelar si el correo electrónico está
+          registrado. En este entorno el envío automático de correos no se encuentra habilitado; si requiere asistencia
+          con su token de recuperación, utilice los canales de soporte autorizados de la Corte.
         </Alert>
 
         {submitError && (
