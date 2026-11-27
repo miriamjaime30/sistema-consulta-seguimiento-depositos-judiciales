@@ -261,40 +261,11 @@
   }
 
   .pj-portal-table tbody td::before {
-    content: attr(data-label);
+    content: attr(data-label) ": ";
     font-size: 0.78rem;
     font-weight: 600;
     color: var(--pj-slate-muted);
     text-align: left;
-  }
-
-  .pj-portal-table--expedientes td:nth-child(2)::before {
-    content: var(--col-2, "Materia / Órgano") ": ";
-  }
-  .pj-portal-table--expedientes td:nth-child(3)::before {
-    content: var(--col-3, "Estado") ": ";
-  }
-  .pj-portal-table--expedientes td:nth-child(4)::before {
-    content: var(--col-4, "Asociación") ": ";
-  }
-  .pj-portal-table--expedientes td:nth-child(5)::before {
-    content: var(--col-5, "Acción") ": ";
-  }
-
-  .pj-portal-table--depositos td:nth-child(2)::before {
-    content: var(--col-2, "Expediente") ": ";
-  }
-  .pj-portal-table--depositos td:nth-child(3)::before {
-    content: var(--col-3, "Monto") ": ";
-  }
-  .pj-portal-table--depositos td:nth-child(4)::before {
-    content: var(--col-4, "Estado") ": ";
-  }
-  .pj-portal-table--depositos td:nth-child(5)::before {
-    content: var(--col-5, "Verificación") ": ";
-  }
-  .pj-portal-table--depositos td:nth-child(6)::before {
-    content: var(--col-6, "Acción") ": ";
   }
 }
 
