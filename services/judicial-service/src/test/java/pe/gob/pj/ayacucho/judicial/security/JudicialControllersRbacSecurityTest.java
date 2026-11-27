@@ -18,6 +18,7 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.RegistrarBeneficiarioRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.AsociacionService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.BeneficiarioService;
+import pe.gob.pj.ayacucho.judicial.beneficiary.service.BeneficiarioVinculacionService;
 import pe.gob.pj.ayacucho.judicial.change_request.controller.SolicitudCambioController;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
@@ -104,6 +105,9 @@ class JudicialControllersRbacSecurityTest {
 
     @MockBean
     private BeneficiarioService beneficiarioService;
+
+    @MockBean
+    private BeneficiarioVinculacionService beneficiarioVinculacionService;
 
     @MockBean
     private AsociacionService asociacionService;
