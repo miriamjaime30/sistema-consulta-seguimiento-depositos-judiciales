@@ -335,4 +335,100 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
     const expSelect = screen.getByLabelText(/Expediente asociado/i) as HTMLSelectElement
     expect(expSelect.value).toBe('')
   })
+
+  it('H-B1: ante HTTP 500 o error de red tras una consulta previa marca datos como previos y muestra error inequívoco', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.stale.dep',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          content: [
+            {
+              idDeposito: 501,
+              idExpediente: 77,
+              numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+              numeroDeposito: 'DEP-PREVIO-501',
+              moneda: 'PEN',
+              monto: 300,
+              estadoDeposito: 'DISPONIBLE_COBRO',
+              verificado: false,
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 1,
+          totalPages: 1,
+          first: true,
+          last: true,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: 500, detail: 'Fallo temporal de consulta' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/problem+json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          content: [
+            {
+              idDeposito: 502,
+              idExpediente: 77,
+              numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+              numeroDeposito: 'DEP-ACTUALIZADO-502',
+              moneda: 'PEN',
+              monto: 450,
+              estadoDeposito: 'COBRADO_TOTAL',
+              verificado: false,
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 1,
+          totalPages: 1,
+          first: true,
+          last: true,
+        })
+      )
+
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('DEP-PREVIO-501')).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText(/Estado del depósito/i), {
+      target: { value: 'COBRADO_TOTAL' },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo temporal de consulta/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/última consulta exitosa previa/i)
+      expect(screen.getByText('Datos previos — No corresponden a la consulta actual')).toBeInTheDocument()
+      expect(screen.getByText('DEP-PREVIO-501')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Reintentar consulta/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('DEP-ACTUALIZADO-502')).toBeInTheDocument()
+      expect(screen.queryByText('Datos previos — No corresponden a la consulta actual')).not.toBeInTheDocument()
+    })
+  })
 })

@@ -254,4 +254,60 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/no existe o no cuenta con una asociación activa/i)
     })
   })
+
+  it('H-B1: ante HTTP 400 o fallo de red en MisExpedientesPage etiqueta datos previos explícitamente y no los confunde con respuesta actual', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.stale.exp',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          content: [
+            {
+              idExpediente: 101,
+              numeroExpediente: '00101-PREVIO',
+              anio: 2026,
+              estado: 'EN_TRAMITE',
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 1,
+          totalPages: 1,
+          first: true,
+          last: true,
+        })
+      )
+      .mockRejectedValueOnce(new Error('Fallo de conexión temporal'))
+
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/expedientes']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('00101-PREVIO')).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText(/Ordenar por:/i), { target: { value: 'anio,desc' } })
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo de conexión temporal/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/última consulta exitosa previa/i)
+      expect(screen.getByText('Datos previos — No corresponden a la consulta actual')).toBeInTheDocument()
+      expect(screen.getByText('00101-PREVIO')).toBeInTheDocument()
+    })
+  })
 })

@@ -40,6 +40,7 @@ export const MisDepositosPage: React.FC = () => {
 
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<PageResponse<MiDepositoResumenResponse> | null>(null)
+  const [isStaleData, setIsStaleData] = useState(false)
   const [errorState, setErrorState] = useState<{ status?: number; message: string } | null>(null)
   const [expedientesFiltro, setExpedientesFiltro] = useState<MiExpedienteResponse[]>([])
 
@@ -95,15 +96,20 @@ export const MisDepositosPage: React.FC = () => {
         })
         if (!active) return
         setData(res)
+        setIsStaleData(false)
         setErrorState(null)
       } catch (err) {
         if (!active || (err instanceof Error && err.name === 'AbortError')) return
         if (err instanceof ApiError) {
           if (err.status === 401 || err.status === 403) {
             setData(null)
+            setIsStaleData(false)
+          } else {
+            setIsStaleData(true)
           }
           setErrorState({ status: err.status, message: err.message })
         } else {
+          setIsStaleData(true)
           setErrorState({ message: 'No fue posible consultar sus depósitos judiciales.' })
         }
       } finally {
@@ -288,6 +294,7 @@ export const MisDepositosPage: React.FC = () => {
         <PortalErrorAlert
           status={errorState.status}
           message={errorState.message}
+          hasStaleData={isStaleData && items.length > 0}
           onRetry={handleRetry}
         />
       )}
@@ -303,18 +310,28 @@ export const MisDepositosPage: React.FC = () => {
           No se encontraron depósitos judiciales publicados que coincidan con los filtros seleccionados.
         </Alert>
       ) : items.length > 0 ? (
-        <div>
+        <div data-stale={isStaleData ? 'true' : undefined}>
+          {isStaleData && (
+            <div style={{ marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Badge variant="warning">Datos previos — No corresponden a la consulta actual</Badge>
+            </div>
+          )}
           <div
             tabIndex={0}
             role="region"
             aria-labelledby="tabla-depositos-caption"
             className="pj-portal-table-wrapper"
+            style={isStaleData ? { opacity: 0.78, borderColor: 'var(--pj-warning)' } : undefined}
           >
             <table className="pj-portal-table pj-portal-table--depositos">
               <caption id="tabla-depositos-caption">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                   <Banknote size={16} aria-hidden="true" />
-                  <span>Depósitos judiciales consultables ({data?.totalElements ?? items.length})</span>
+                  <span>
+                    {isStaleData
+                      ? `Resultados previos almacenados temporalmente (${data?.totalElements ?? items.length}) — no actualizados por error en la última consulta`
+                      : `Depósitos judiciales consultables (${data?.totalElements ?? items.length})`}
+                  </span>
                 </span>
               </caption>
               <thead>
