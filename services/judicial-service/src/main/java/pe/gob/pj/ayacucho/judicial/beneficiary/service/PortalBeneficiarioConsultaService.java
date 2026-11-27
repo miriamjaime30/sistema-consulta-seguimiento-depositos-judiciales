@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
@@ -29,6 +30,7 @@ import pe.gob.pj.ayacucho.judicial.deposit.domain.EstadoDeposito;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.HistorialDeposito;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
 import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
+import pe.gob.pj.ayacucho.judicial.report.service.ReporteLimiteExcedidoException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNoVinculadoException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.InvalidQueryParameterException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.RecursoBeneficiarioNotFoundException;
@@ -64,6 +66,12 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class PortalBeneficiarioConsultaService {
 
+    @Value("${app.reportes.pdf.max-candidatos:2500}")
+    private int maxReporteCandidatos = 2500;
+
+    @Value("${app.reportes.pdf.max-registros:500}")
+    private int maxReporteRegistros = 500;
+
     private static final String ENTIDAD_DEPOSITO = "deposito_judicial";
     private static final String ACCION_DEPOSITO_REGISTRADO = "DEPOSITO_REGISTRADO";
     private static final String ACCION_DEPOSITO_VERSIONADO = "DEPOSITO_VERSIONADO";
@@ -74,6 +82,9 @@ public class PortalBeneficiarioConsultaService {
     private static final Set<String> ACCIONES_AUDITORIA_PUBLICACION = Set.of(
             ACCION_DEPOSITO_REGISTRADO,
             ACCION_DEPOSITO_VERSIONADO);
+    private static final Set<String> CAMPOS_MODIFICACION_PUBLICABLES = Set.of(
+            "accion", "organoJurisdiccional", "secretario", "demandante", "demandado",
+            "motivoDeposito", "motivoCambio", "proveidoArchivoUuid", "proveidoHashSha256");
 
     private static final Map<String, String> EXPEDIENTE_SORT_FIELDS = Map.of(
             "fechaAsociacion", "fechaAsociacion",
@@ -204,15 +215,21 @@ public class PortalBeneficiarioConsultaService {
             ambitoConsulta = "Expediente N° " + asociacion.getExpediente().getNumeroExpediente();
         }
 
-        Sort sort = Sort.by(Sort.Direction.DESC, "creadoEn");
-        List<DepositoVersion> candidatos = versionRepository.findCandidatosPublicablesParaBeneficiario(
+        Sort sort = Sort.by(Sort.Direction.DESC, "creadoEn")
+                .and(Sort.by(Sort.Direction.DESC, "idVersion"));
+        List<DepositoVersion> candidatos = versionRepository.findCandidatosReportePaginados(
                 beneficiario.getIdBeneficiario(),
                 idExpedienteFiltro,
-                null,
                 Instant.now(),
-                sort);
+                PageRequest.of(0, maxReporteCandidatos + 1, sort));
+        if (candidatos.size() > maxReporteCandidatos) {
+            throw new ReporteLimiteExcedidoException();
+        }
 
         List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(candidatos);
+        if (acreditados.size() > maxReporteRegistros) {
+            throw new ReporteLimiteExcedidoException();
+        }
 
         Map<String, BigDecimal> totales = new HashMap<>();
         List<pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem> items = new ArrayList<>();
@@ -372,7 +389,9 @@ public class PortalBeneficiarioConsultaService {
             boolean auditVersionVinculada = auditorias.stream().anyMatch(aud ->
                     ACCION_DEPOSITO_VERSIONADO.equals(aud.getAccion())
                             && jsonContieneId(aud.getDetalle(), "idVersion", version.getIdVersion())
-                            && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio()));
+                            && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio())
+                            && idVersionBaseSolicitud(sc) != null
+                            && jsonContieneId(aud.getDetalle(), "idVersionAnterior", idVersionBaseSolicitud(sc)));
             if (auditVersionVinculada && payloadModificacionCoincide(sc.getDatosPropuestos(), version)) {
                 return Optional.ofNullable(sc.getFechaValidacion());
             }
@@ -419,6 +438,7 @@ public class PortalBeneficiarioConsultaService {
         if (root == null || !root.isObject()) {
             return false;
         }
+        if (!tieneSoloCamposAlta(root)) return false;
         String monedaPayload = textOrNull(root, "moneda");
         String monedaNorm = (monedaPayload == null || monedaPayload.isBlank()) ? "PEN" : monedaPayload.trim();
         BigDecimal montoPayload = decimalOrNull(root, "monto");
@@ -429,21 +449,64 @@ public class PortalBeneficiarioConsultaService {
                 && montoPayload != null && version.getMonto() != null
                 && montoPayload.compareTo(version.getMonto()) == 0;
 
-        boolean beneficioOk = !root.hasNonNull("idBeneficiario")
-                || (deposito.getBeneficiario() != null
-                && Objects.equals(root.get("idBeneficiario").asLong(-1L), deposito.getBeneficiario().getIdBeneficiario()));
+        boolean beneficioOk = deposito.getBeneficiario() != null
+                && root.hasNonNull("idBeneficiario")
+                && root.get("idBeneficiario").canConvertToLong()
+                && Objects.equals(root.get("idBeneficiario").asLong(-1L), deposito.getBeneficiario().getIdBeneficiario());
+        boolean expedienteOk = deposito.getExpediente() != null && root.hasNonNull("idExpediente")
+                && root.get("idExpediente").canConvertToLong()
+                && Objects.equals(root.get("idExpediente").asLong(-1L), deposito.getExpediente().getIdExpediente());
+        boolean fechaOk = fechaAltaCoincide(root, deposito);
 
         return financieroOk
                 && beneficioOk
+                && expedienteOk
+                && fechaOk
                 && camposAdministrativosCoinciden(root, version, false);
     }
 
     private boolean payloadModificacionCoincide(String rawDatosPropuestos, DepositoVersion version) {
         JsonNode root = parseJsonSafely(rawDatosPropuestos);
-        if (root == null || !root.isObject()) {
+        if (root == null || !root.isObject() || !tieneSoloCamposModificacion(root)) {
             return false;
         }
         return camposAdministrativosCoinciden(root, version, true);
+    }
+
+    private boolean tieneSoloCamposModificacion(JsonNode root) {
+        var names = root.fieldNames();
+        while (names.hasNext()) {
+            if (!CAMPOS_MODIFICACION_PUBLICABLES.contains(names.next())) return false;
+        }
+        return root.hasNonNull("accion") && "MODIFICACION_DEPOSITO".equals(textOrNull(root, "accion"));
+    }
+
+    private boolean tieneSoloCamposAlta(JsonNode root) {
+        Set<String> permitted = Set.of("accion", "idExpediente", "idBeneficiario", "numeroDeposito",
+                "depositante", "moneda", "monto", "fechaEmision", "organoJurisdiccional", "secretario",
+                "demandante", "demandado", "motivoDeposito", "proveidoArchivoUuid", "proveidoHashSha256");
+        var names = root.fieldNames();
+        while (names.hasNext()) {
+            if (!permitted.contains(names.next())) return false;
+        }
+        return root.hasNonNull("accion") && "ALTA_DEPOSITO".equals(textOrNull(root, "accion"));
+    }
+
+    private boolean fechaAltaCoincide(JsonNode root, DepositoJudicial deposito) {
+        if (deposito.getFechaEmision() == null || !root.hasNonNull("fechaEmision")
+                || !root.get("fechaEmision").isTextual()) return false;
+        try {
+            return deposito.getFechaEmision().equals(Instant.parse(root.get("fechaEmision").asText()));
+        } catch (RuntimeException invalidDate) {
+            return false;
+        }
+    }
+
+    private Long idVersionBaseSolicitud(SolicitudCambio solicitud) {
+        JsonNode snapshot = parseJsonSafely(solicitud.getDatosAnteriores());
+        if (snapshot == null || !snapshot.hasNonNull("idVersionVigente")) return null;
+        JsonNode id = snapshot.get("idVersionVigente");
+        return id.isIntegralNumber() && id.canConvertToLong() && id.longValue() > 0 ? id.longValue() : null;
     }
 
     private boolean camposAdministrativosCoinciden(JsonNode root, DepositoVersion version, boolean motivoOpcionalHeredado) {

@@ -199,6 +199,10 @@ class PortalBeneficiarioConsultaServiceTest {
                 v.getMotivoDeposito());
     }
 
+    private String versionSnapshot(Long versionId) {
+        return "{\"idVersionVigente\":" + versionId + "}";
+    }
+
     @Test
     @DisplayName("Usuario autenticado sin vínculo en beneficiario lanza BeneficiarioNoVinculadoException (403) sin tocar datos")
     void sinVinculo_lanza403SinConsultarRepositorios() {
@@ -321,12 +325,12 @@ class PortalBeneficiarioConsultaServiceTest {
         // También existe una modificación aprobada, pero su DEPOSITO_VERSIONADO apunta a idVersion=601 (no a 602!)
         SolicitudCambio scModV1 = new SolicitudCambio(
                 91L, deposito, expediente, staffRegistrador, staffValidador,
-                TipoCambio.MODIFICACION_DEPOSITO, null, modPayload(v2SinAprobar),
+                TipoCambio.MODIFICACION_DEPOSITO, versionSnapshot(601L), modPayload(v2SinAprobar),
                 EstadoSolicitud.APROBADA, Instant.now().minusSeconds(800), Instant.now().minusSeconds(700),
                 null, null, null);
         AuditoriaJudicial audModV1 = new AuditoriaJudicial(
                 4L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "60",
-                Instant.now().minusSeconds(700), "{\"idVersion\":601,\"idSolicitudCambio\":91}", "10.0.0.1");
+                Instant.now().minusSeconds(700), "{\"idVersion\":601,\"idVersionAnterior\":601,\"idSolicitudCambio\":91}", "10.0.0.1");
 
         when(versionRepository.findVersionVigenteParaBeneficiarioYDeposito(eq(7L), eq(60L), any(Instant.class)))
                 .thenReturn(Optional.of(v2SinAprobar));
@@ -358,11 +362,11 @@ class PortalBeneficiarioConsultaServiceTest {
         Instant fechaAprob = Instant.parse("2026-11-24T12:00:00Z");
         SolicitudCambio scMod = new SolicitudCambio(
                 101L, depValido, expediente, staffRegistrador, staffValidador,
-                TipoCambio.MODIFICACION_DEPOSITO, null, modPayload(verValida),
+                TipoCambio.MODIFICACION_DEPOSITO, versionSnapshot(710L), modPayload(verValida),
                 EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(120), fechaAprob, null, null, null);
         SolicitudCambio scModOtro = new SolicitudCambio(
                 102L, depManipulado, expediente, staffRegistrador, staffValidador,
-                TipoCambio.MODIFICACION_DEPOSITO, null, modPayload(verManipulada),
+                TipoCambio.MODIFICACION_DEPOSITO, versionSnapshot(721L), modPayload(verManipulada),
                 EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(120), fechaAprob, null, null, null);
 
         when(versionRepository.findCandidatosPublicablesParaBeneficiario(
@@ -381,10 +385,10 @@ class PortalBeneficiarioConsultaServiceTest {
                 eq("deposito_judicial"), eq(List.of("71", "72")), any()))
                 .thenReturn(List.of(
                         new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
-                                fechaAprob, "{\"idVersion\":711,\"idSolicitudCambio\":101}", "10.0.0.1"),
+                                fechaAprob, "{\"idVersion\":711,\"idVersionAnterior\":710,\"idSolicitudCambio\":101}", "10.0.0.1"),
                         // Apunta a versión anterior 721 y NO a 722
                         new AuditoriaJudicial(2L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "72",
-                                fechaAprob, "{\"idVersion\":721,\"idSolicitudCambio\":102}", "10.0.0.1")));
+                                fechaAprob, "{\"idVersion\":721,\"idVersionAnterior\":721,\"idSolicitudCambio\":102}", "10.0.0.1")));
 
         PageResponse<MiDepositoResumenResponse> res = service.listarMisDepositos(authUserId, null, null, 0, 10, null);
         assertThat(res.totalElements()).isEqualTo(1L);
@@ -405,11 +409,11 @@ class PortalBeneficiarioConsultaServiceTest {
         Instant fechaAprob = Instant.parse("2026-11-24T12:00:00Z");
         SolicitudCambio scMod = new SolicitudCambio(
                 101L, depValido, expediente, staffRegistrador, staffValidador,
-                TipoCambio.MODIFICACION_DEPOSITO, null, modPayload(verValida),
+                TipoCambio.MODIFICACION_DEPOSITO, versionSnapshot(710L), modPayload(verValida),
                 EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(120), fechaAprob, null, null, null);
 
-        when(versionRepository.findCandidatosPublicablesParaBeneficiario(
-                eq(7L), eq(null), eq(null), any(Instant.class), any(Sort.class)))
+        when(versionRepository.findCandidatosReportePaginados(
+                eq(7L), eq(null), any(Instant.class), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(List.of(verValida));
         when(versionRepository.countVersionesPorDepositoIds(List.of(71L)))
                 .thenReturn(List.<Object[]>of(new Object[]{71L, 2L}));
@@ -421,7 +425,7 @@ class PortalBeneficiarioConsultaServiceTest {
         when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
                 eq("deposito_judicial"), eq(List.of("71")), any()))
                 .thenReturn(List.of(new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
-                        fechaAprob, "{\"idVersion\":711,\"idSolicitudCambio\":101}", "10.0.0.1")));
+                        fechaAprob, "{\"idVersion\":711,\"idVersionAnterior\":710,\"idSolicitudCambio\":101}", "10.0.0.1")));
 
         pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData data = service.prepararDatosReporte(authUserId, null);
 

@@ -99,7 +99,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * TASK-JUD-DEP-05-IMPLEMENT: Integración real PostgreSQL 16 (Flyway V1–V10)
+ * TASK-JUD-DEP-05-IMPLEMENT: Integración real PostgreSQL 16 (Flyway V1–V12)
  * verificando aprobación transaccional de MODIFICACION_DEPOSITO con inmutabilidad financiera,
  * preservación íntegra de DepositoJudicial (incluidos versionControl y actualizadoEn),
  * semántica tri-estado sobre JSONB, consistencia financiera, comparación estricta de versión base,
@@ -232,12 +232,12 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
 
     @Test
     @Order(1)
-    @DisplayName("01. Flyway V1–V10 íntegro sin V11 y preparación de datos base")
+    @DisplayName("01. Flyway V1–V12 íntegro y preparación de datos base")
     void flywayV10IntegroYPreparacionBase() {
         Integer maxVersion = jdbcTemplate.queryForObject(
                 "SELECT MAX(version::int) FROM flyway_schema_history WHERE success = TRUE",
                 Integer.class);
-        assertThat(maxVersion).isEqualTo(10);
+        assertThat(maxVersion).isEqualTo(12);
 
         Expediente exp = expedienteRepository.save(Expediente.builder()
                 .numeroExpediente("00955-2026-0-AYAC-JR-FA-01")
