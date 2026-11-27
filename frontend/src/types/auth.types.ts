@@ -31,3 +31,21 @@ export interface UserPrincipal {
   authorities: string[]
   exp?: number
 }
+
+export interface PasswordRecoveryRequestPayload {
+  correo: string
+}
+
+export interface PasswordRecoveryRequestResponse {
+  mensaje: string
+}
+
+export interface PasswordRecoveryConfirmPayload {
+  token: string
+  newPassword: string
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string
+  newPassword: string
+}

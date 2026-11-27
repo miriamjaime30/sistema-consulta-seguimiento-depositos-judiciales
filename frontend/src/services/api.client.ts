@@ -143,7 +143,12 @@ class ApiClient {
   }
 
   private isPublicAuthEndpoint(endpoint: string): boolean {
-    return endpoint.includes('/auth/login') || endpoint.includes('/auth/refresh')
+    return (
+      endpoint.includes('/auth/login') ||
+      endpoint.includes('/auth/refresh') ||
+      endpoint.includes('/auth/password-recovery/request') ||
+      endpoint.includes('/auth/password-recovery/confirm')
+    )
   }
 
   private isLogoutEndpoint(endpoint: string): boolean {
@@ -285,7 +290,33 @@ class ApiClient {
     return fallback
   }
 
-  async request<T>(endpoint: string, options: RequestInit = {}, hasRetriedAfterRefresh = false): Promise<T> {
+  private parseContentDispositionFilename(headerValue: string | null): string | null {
+    if (!headerValue) return null
+
+    const utf8Match = /filename\*=UTF-8''([^;\r\n]+)/i.exec(headerValue)
+    if (utf8Match?.[1]) {
+      try {
+        return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ''))
+      } catch {
+        return utf8Match[1].trim().replace(/^"|"$/g, '')
+      }
+    }
+
+    const quotedMatch = /filename="([^"]+)"/i.exec(headerValue)
+    if (quotedMatch?.[1]) {
+      return quotedMatch[1].trim()
+    }
+
+    const plainMatch = /filename=([^;\r\n]+)/i.exec(headerValue)
+    return plainMatch?.[1]?.trim() || null
+  }
+
+  private async executeFetch(
+    endpoint: string,
+    options: RequestInit = {},
+    defaultAccept: string,
+    hasRetriedAfterRefresh = false
+  ): Promise<Response> {
     const url = endpoint.startsWith('http') ? endpoint : `${BASE_URL}${endpoint}`
     const isPublicAuth = this.isPublicAuthEndpoint(endpoint)
     const isLogout = this.isLogoutEndpoint(endpoint)
@@ -295,7 +326,7 @@ class ApiClient {
       headers.set('Content-Type', 'application/json')
     }
     if (!headers.has('Accept')) {
-      headers.set('Accept', 'application/json, application/problem+json')
+      headers.set('Accept', defaultAccept)
     }
 
     let attemptedRefreshBeforeSend = false
@@ -336,7 +367,7 @@ class ApiClient {
       if (!response.ok) {
         const { problemDetails, errorMessage } = await this.readProblemDetails(response)
 
-        // Ante 401 en rutas protegidas (excluyendo /auth/logout y /auth/login|/auth/refresh), intentar rotación única si procede
+        // Ante 401 en rutas protegidas (excluyendo /auth/logout y endpoints públicos), intentar rotación única si procede
         if (response.status === 401 && !isPublicAuth && !isLogout) {
           if (!hasRetriedAfterRefresh && !attemptedRefreshBeforeSend) {
             const latestToken = this.getValidToken()
@@ -348,14 +379,14 @@ class ApiClient {
             ) {
               const retryHeaders = new Headers(options.headers || {})
               retryHeaders.set('Authorization', `Bearer ${latestToken}`)
-              return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true)
+              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true)
             }
 
             if (this.hasRefreshToken()) {
               const refreshed = await this.refreshSession()
               const retryHeaders = new Headers(options.headers || {})
               retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`)
-              return this.request<T>(endpoint, { ...options, headers: retryHeaders }, true)
+              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true)
             }
           }
           this.notifyUnauthorized()
@@ -364,19 +395,7 @@ class ApiClient {
         throw new ApiError(response.status, errorMessage, problemDetails)
       }
 
-      if (response.status === 204) {
-        return {} as T
-      }
-
-      if (typeof response.text === 'function') {
-        const rawText = await response.text()
-        if (!rawText.trim()) {
-          return {} as T
-        }
-        return JSON.parse(rawText) as T
-      }
-
-      return (await response.json()) as T
+      return response
     } catch (error) {
       if (error instanceof ApiError) {
         throw error
@@ -388,6 +407,49 @@ class ApiClient {
         0,
         error instanceof Error ? error.message : 'Error de conexión con el servicio'
       )
+    }
+  }
+
+  async request<T>(endpoint: string, options: RequestInit = {}, hasRetriedAfterRefresh = false): Promise<T> {
+    const response = await this.executeFetch(
+      endpoint,
+      options,
+      'application/json, application/problem+json',
+      hasRetriedAfterRefresh
+    )
+
+    if (response.status === 204) {
+      return {} as T
+    }
+
+    if (typeof response.text === 'function') {
+      const rawText = await response.text()
+      if (!rawText.trim()) {
+        return {} as T
+      }
+      return JSON.parse(rawText) as T
+    }
+
+    return (await response.json()) as T
+  }
+
+  async getBlob(
+    endpoint: string,
+    headers?: HeadersInit,
+    signal?: AbortSignal
+  ): Promise<{ blob: Blob; filename: string | null; contentType: string | null }> {
+    const response = await this.executeFetch(
+      endpoint,
+      { method: 'GET', headers, signal },
+      'application/pdf, application/octet-stream, application/problem+json'
+    )
+
+    const blob = await response.blob()
+    const contentDisposition = response.headers.get('content-disposition')
+    return {
+      blob,
+      filename: this.parseContentDispositionFilename(contentDisposition),
+      contentType: response.headers.get('content-type'),
     }
   }
 

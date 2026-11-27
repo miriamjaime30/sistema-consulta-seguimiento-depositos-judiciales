@@ -1,4 +1,13 @@
-import { AuthTokenResponse, LoginRequest, TokenResponse, UserPrincipal } from '../types/auth.types'
+import {
+  AuthTokenResponse,
+  ChangePasswordPayload,
+  LoginRequest,
+  PasswordRecoveryConfirmPayload,
+  PasswordRecoveryRequestPayload,
+  PasswordRecoveryRequestResponse,
+  TokenResponse,
+  UserPrincipal,
+} from '../types/auth.types'
 import {
   apiClient,
   AUTH_TOKEN_STORAGE_KEY,
@@ -146,6 +155,37 @@ export class AuthService {
   hasAnyAuthority(user: UserPrincipal | null, authorities: string[]): boolean {
     if (!user || authorities.length === 0) return false
     return authorities.some((authority) => this.hasAuthority(user, authority))
+  }
+
+  /**
+   * Solicita un enlace/token de recuperación de contraseña.
+   * El backend (`identity-service`) responde HTTP 202 con mensaje neutro para evitar enumeración.
+   */
+  async requestPasswordRecovery(
+    payload: PasswordRecoveryRequestPayload
+  ): Promise<PasswordRecoveryRequestResponse> {
+    return apiClient.post<PasswordRecoveryRequestResponse>('/auth/password-recovery/request', {
+      correo: payload.correo.trim(),
+    })
+  }
+
+  /**
+   * Confirma el restablecimiento de contraseña utilizando un token de un solo uso.
+   * Responde HTTP 204 No Content si es válido.
+   */
+  async confirmPasswordRecovery(payload: PasswordRecoveryConfirmPayload): Promise<void> {
+    await apiClient.post<void>('/auth/password-recovery/confirm', {
+      token: payload.token.trim(),
+      newPassword: payload.newPassword,
+    })
+  }
+
+  /**
+   * Permite a la persona autenticada actualizar su propia contraseña.
+   * Requiere sesión vigente (`Authorization: Bearer`) y responde HTTP 204 No Content.
+   */
+  async changePassword(payload: ChangePasswordPayload): Promise<void> {
+    await apiClient.post<void>('/auth/change-password', payload)
   }
 }
 
