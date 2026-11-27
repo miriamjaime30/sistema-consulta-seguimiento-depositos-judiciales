@@ -191,6 +191,70 @@ public class PortalBeneficiarioConsultaService {
                 .toList();
     }
 
+    public pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData prepararDatosReporte(
+            UUID idUsuarioAutenticado,
+            Long idExpedienteFiltro) {
+        Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
+
+        String ambitoConsulta = "Todos los expedientes asignados";
+        if (idExpedienteFiltro != null) {
+            BeneficiarioExpediente asociacion = asociacionRepository
+                    .findExpedienteVigenteParaDetalle(beneficiario.getIdBeneficiario(), idExpedienteFiltro, Instant.now())
+                    .orElseThrow(RecursoBeneficiarioNotFoundException::new);
+            ambitoConsulta = "Expediente N° " + asociacion.getExpediente().getNumeroExpediente();
+        }
+
+        Sort sort = Sort.by(Sort.Direction.DESC, "creadoEn");
+        List<DepositoVersion> candidatos = versionRepository.findCandidatosPublicablesParaBeneficiario(
+                beneficiario.getIdBeneficiario(),
+                idExpedienteFiltro,
+                null,
+                Instant.now(),
+                sort);
+
+        List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(candidatos);
+
+        Map<String, BigDecimal> totales = new HashMap<>();
+        List<pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem> items = new ArrayList<>();
+
+        for (PublicacionAcreditada p : acreditados) {
+            DepositoVersion v = p.version();
+            DepositoJudicial d = v.getDeposito();
+
+            items.add(new pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem(
+                    d.getIdDeposito(),
+                    d.getNumeroDeposito(),
+                    d.getMonto(),
+                    d.getMoneda(),
+                    d.getDepositante(),
+                    d.getFechaEmision(),
+                    d.getExpediente().getNumeroExpediente(),
+                    v.getOrganoJurisdiccional(),
+                    v.getSecretario(),
+                    v.getIdVersion(),
+                    d.getEstadoDeposito().name()
+            ));
+
+            if (d.getMoneda() != null && d.getMonto() != null) {
+                totales.merge(d.getMoneda(), d.getMonto(), BigDecimal::add);
+            }
+        }
+
+        String nombreCompleto = (beneficiario.getNombres() != null ? beneficiario.getNombres() : "")
+                + (beneficiario.getApellidos() != null ? " " + beneficiario.getApellidos() : "");
+
+        return new pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData(
+                nombreCompleto.trim(),
+                "DNI",
+                beneficiario.getDni(),
+                ambitoConsulta,
+                idExpedienteFiltro,
+                Instant.now(),
+                items,
+                totales
+        );
+    }
+
     private PublicacionAcreditada obtenerPublicacionAcreditadaPropia(UUID idUsuarioAutenticado, Long idDeposito) {
         Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
         DepositoVersion version = versionRepository
