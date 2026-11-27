@@ -292,14 +292,19 @@ class GatewayRoutingAndSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("Rutas /api/v1/mis-expedientes/** y /api/v1/mis-depositos/** exigen JWT y enrutan hacia judicial-service")
+    @DisplayName("Los 5 endpoints vigentes de /api/v1/mis-expedientes/** y /api/v1/mis-depositos/** exigen JWT y enrutan hacia judicial-service")
     void portalMisRoutesRequireAuthAndForwardToJudicialService() throws InterruptedException {
         drain(judicialServer);
 
-        // Sin autenticación -> 401
-        webTestClient.get().uri("/api/v1/mis-expedientes").exchange().expectStatus().isUnauthorized();
-        webTestClient.get().uri("/api/v1/mis-expedientes/101/depositos").exchange().expectStatus().isUnauthorized();
-        webTestClient.get().uri("/api/v1/mis-depositos/500/historial").exchange().expectStatus().isUnauthorized();
+        // Sin autenticación -> 401 en los cinco endpoints vigentes del portal beneficiario
+        for (String protectedUri : List.of(
+                "/api/v1/mis-expedientes",
+                "/api/v1/mis-expedientes/101",
+                "/api/v1/mis-depositos",
+                "/api/v1/mis-depositos/500",
+                "/api/v1/mis-depositos/500/historial")) {
+            webTestClient.get().uri(protectedUri).exchange().expectStatus().isUnauthorized();
+        }
         assertThat(judicialServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
 
         // Firma inválida -> 401
@@ -309,7 +314,7 @@ class GatewayRoutingAndSecurityIntegrationTest {
                 .exchange()
                 .expectStatus().isUnauthorized();
 
-        // Con JWT válido -> enruta a judicial-service
+        // 1. GET /api/v1/mis-expedientes
         judicialServer.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -325,29 +330,91 @@ class GatewayRoutingAndSecurityIntegrationTest {
                 .expectBody()
                 .jsonPath("$.totalElements").isEqualTo(0);
 
-        RecordedRequest misExpReq = takeForPath(judicialServer, "/api/v1/mis-expedientes");
-        assertThat(misExpReq).isNotNull();
-        assertThat(misExpReq.getPath()).isEqualTo("/api/v1/mis-expedientes?page=0&size=10");
-        assertThat(misExpReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
-        assertThat(misExpReq.getHeader("X-User-Id")).isNull();
-        assertThat(misExpReq.getHeader("X-Authorities")).isNull();
+        RecordedRequest misExpListReq = takeForPath(judicialServer, "/api/v1/mis-expedientes?page=0&size=10");
+        assertThat(misExpListReq).isNotNull();
+        assertThat(misExpListReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
+        assertThat(misExpListReq.getHeader("X-User-Id")).isNull();
+        assertThat(misExpListReq.getHeader("X-Authorities")).isNull();
 
+        // 2. GET /api/v1/mis-expedientes/{id}
         judicialServer.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
-                .setBody("{\"historial\":[]}"));
+                .setBody("{\"idExpediente\":101}"));
+
+        webTestClient.get()
+                .uri("/api/v1/mis-expedientes/101")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + beneficiaryJwt)
+                .header("X-Roles", "ADMINISTRADOR")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.idExpediente").isEqualTo(101);
+
+        RecordedRequest misExpDetReq = takeForPath(judicialServer, "/api/v1/mis-expedientes/101");
+        assertThat(misExpDetReq).isNotNull();
+        assertThat(misExpDetReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
+        assertThat(misExpDetReq.getHeader("X-Roles")).isNull();
+
+        // 3. GET /api/v1/mis-depositos (reemplaza la ruta obsoleta /mis-expedientes/{id}/depositos)
+        judicialServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"content\":[],\"totalElements\":0}"));
+
+        webTestClient.get()
+                .uri("/api/v1/mis-depositos?idExpediente=101&estado=PENDIENTE_PROVEIDO")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + beneficiaryJwt)
+                .header("X-User-Email", "spoofed@pj.gob.pe")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.totalElements").isEqualTo(0);
+
+        RecordedRequest misDepListReq = takeForPath(judicialServer, "/api/v1/mis-depositos?idExpediente=101&estado=PENDIENTE_PROVEIDO");
+        assertThat(misDepListReq).isNotNull();
+        assertThat(misDepListReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
+        assertThat(misDepListReq.getHeader("X-User-Email")).isNull();
+
+        // 4. GET /api/v1/mis-depositos/{id}
+        judicialServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"idDeposito\":500,\"verificado\":false}"));
+
+        webTestClient.get()
+                .uri("/api/v1/mis-depositos/500")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + beneficiaryJwt)
+                .header("X-Diagnostic-Key", "bad")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.idDeposito").isEqualTo(500);
+
+        RecordedRequest misDepDetReq = takeForPath(judicialServer, "/api/v1/mis-depositos/500");
+        assertThat(misDepDetReq).isNotNull();
+        assertThat(misDepDetReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
+        assertThat(misDepDetReq.getHeader("X-Diagnostic-Key")).isNull();
+
+        // 5. GET /api/v1/mis-depositos/{id}/historial
+        judicialServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("[]"));
 
         webTestClient.get()
                 .uri("/api/v1/mis-depositos/500/historial")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + beneficiaryJwt)
                 .header("X-Forwarded-User", "spoofed")
                 .exchange()
-                .expectStatus().isOk();
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$").isArray();
 
-        RecordedRequest misDepReq = takeForPath(judicialServer, "/api/v1/mis-depositos/500/historial");
-        assertThat(misDepReq).isNotNull();
-        assertThat(misDepReq.getPath()).isEqualTo("/api/v1/mis-depositos/500/historial");
-        assertThat(misDepReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
-        assertThat(misDepReq.getHeader("X-Forwarded-User")).isNull();
+        RecordedRequest misDepHistReq = takeForPath(judicialServer, "/api/v1/mis-depositos/500/historial");
+        assertThat(misDepHistReq).isNotNull();
+        assertThat(misDepHistReq.getPath()).isEqualTo("/api/v1/mis-depositos/500/historial");
+        assertThat(misDepHistReq.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + beneficiaryJwt);
+        assertThat(misDepHistReq.getHeader("X-Forwarded-User")).isNull();
     }
 }
