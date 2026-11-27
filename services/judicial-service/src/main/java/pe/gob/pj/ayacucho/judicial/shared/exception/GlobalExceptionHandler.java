@@ -58,6 +58,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
         AsociacionDuplicadaException.class,
         SolicitudDuplicadaException.class,
+        BeneficiarioYaVinculadoException.class,
+        UsuarioYaVinculadoException.class,
         DataIntegrityViolationException.class
     })
     public ResponseEntity<ProblemDetail> handleConflict(RuntimeException ex, HttpServletRequest req) {
@@ -83,6 +85,9 @@ public class GlobalExceptionHandler {
         if (PostgresUniqueConflictDetector.isDepositoNumeroUniqueViolation(dive)) {
             return "Ya existe un depósito registrado con el número indicado.";
         }
+        if (PostgresUniqueConflictDetector.isBeneficiarioUsuarioUniqueViolation(dive)) {
+            return "La cuenta de usuario indicada ya se encuentra vinculada a otro beneficiario.";
+        }
         return "La operación infringe una restricción de integridad de datos";
     }
 
@@ -92,6 +97,7 @@ public class GlobalExceptionHandler {
         AsociacionNoActivaException.class,
         AutoaprobacionException.class,
         EstadoInvalidoException.class,
+        UsuarioDestinoInvalidoException.class,
         IllegalStateException.class,
         IllegalArgumentException.class
     })
@@ -215,6 +221,17 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex, HttpServletRequest req) {
         return problem(HttpStatus.FORBIDDEN, "Acceso denegado", "forbidden",
             "No tiene permiso para realizar esta operación", req);
+    }
+
+    // ── 503 Service Unavailable ───────────────────────────────────────────────
+
+    @ExceptionHandler(IdentityServiceUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleIdentityUnavailable(IdentityServiceUnavailableException ex,
+                                                                   HttpServletRequest req) {
+        log.warn("Fallo fail-closed de servicio dependiente en {}: {}",
+                req != null ? req.getRequestURI() : "", ex.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Servicio no disponible", "service-unavailable",
+                ex.getMessage(), req);
     }
 
     // ── 500 Internal Server Error ─────────────────────────────────────────────

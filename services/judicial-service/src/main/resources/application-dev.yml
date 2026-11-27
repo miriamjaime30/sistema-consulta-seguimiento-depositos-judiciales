@@ -19,6 +19,10 @@ security:
   jwt:
     jwks-uri: ${SECURITY_JWT_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
 
+app:
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:http://localhost:8081}
+
 logging:
   level:
     pe.gob.pj.ayacucho.judicial: DEBUG

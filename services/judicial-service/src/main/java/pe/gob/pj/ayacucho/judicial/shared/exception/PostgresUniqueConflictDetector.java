@@ -23,11 +23,25 @@ public final class PostgresUniqueConflictDetector {
 
     private static final String SQLSTATE_UNIQUE_VIOLATION = "23505";
     private static final String CONSTRAINT_DEPOSITO_NUMERO_UNIQUE = "deposito_judicial_numero_deposito_key";
+    private static final String COLUMN_DEPOSITO_NUMERO = "numero_deposito";
+    private static final String CONSTRAINT_BENEFICIARIO_USUARIO_UNIQUE = "beneficiario_id_usuario_key";
+    private static final String COLUMN_BENEFICIARIO_USUARIO = "id_usuario";
 
     private PostgresUniqueConflictDetector() {
     }
 
     public static boolean isDepositoNumeroUniqueViolation(DataIntegrityViolationException ex) {
+        return isUniqueConstraintViolation(ex, CONSTRAINT_DEPOSITO_NUMERO_UNIQUE, COLUMN_DEPOSITO_NUMERO);
+    }
+
+    public static boolean isBeneficiarioUsuarioUniqueViolation(DataIntegrityViolationException ex) {
+        return isUniqueConstraintViolation(ex, CONSTRAINT_BENEFICIARIO_USUARIO_UNIQUE, COLUMN_BENEFICIARIO_USUARIO);
+    }
+
+    private static boolean isUniqueConstraintViolation(
+            DataIntegrityViolationException ex,
+            String constraintName,
+            String columnName) {
         if (ex == null) {
             return false;
         }
@@ -47,7 +61,7 @@ public final class PostgresUniqueConflictDetector {
             if (current instanceof ConstraintViolationException cve) {
                 if (cve.getConstraintName() != null && !cve.getConstraintName().isBlank()) {
                     String normalized = normalizeConstraintName(cve.getConstraintName());
-                    if (CONSTRAINT_DEPOSITO_NUMERO_UNIQUE.equals(normalized)) {
+                    if (constraintName.equals(normalized)) {
                         exactConstraintName = normalized;
                     }
                 }
@@ -71,22 +85,22 @@ public final class PostgresUniqueConflictDetector {
             if (hasNonUniqueSqlState || !hasUniqueSqlState) {
                 return false;
             }
-            if (CONSTRAINT_DEPOSITO_NUMERO_UNIQUE.equals(exactConstraintName)) {
+            if (constraintName.equals(exactConstraintName)) {
                 return true;
             }
-            return containsExactConstraintOrColumn(messages);
+            return containsExactConstraintOrColumn(messages, constraintName, columnName);
         }
 
         if (containsExplicitNonUniqueMarker(messages)) {
             return false;
         }
-        if (CONSTRAINT_DEPOSITO_NUMERO_UNIQUE.equals(exactConstraintName)) {
+        if (constraintName.equals(exactConstraintName)) {
             return true;
         }
-        if (messages.stream().anyMatch(m -> m.contains(CONSTRAINT_DEPOSITO_NUMERO_UNIQUE))) {
+        if (messages.stream().anyMatch(m -> m.contains(constraintName))) {
             return true;
         }
-        return messages.stream().anyMatch(m -> m.contains("numero_deposito"))
+        return messages.stream().anyMatch(m -> m.contains(columnName))
             && containsUnambiguousUniqueMarker(messages);
     }
 
@@ -120,9 +134,12 @@ public final class PostgresUniqueConflictDetector {
         return lastDot >= 0 && lastDot + 1 < lower.length() ? lower.substring(lastDot + 1) : lower;
     }
 
-    private static boolean containsExactConstraintOrColumn(List<String> messages) {
+    private static boolean containsExactConstraintOrColumn(
+            List<String> messages,
+            String constraintName,
+            String columnName) {
         return messages.stream().anyMatch(
-            m -> m.contains(CONSTRAINT_DEPOSITO_NUMERO_UNIQUE) || m.contains("numero_deposito"));
+            m -> m.contains(constraintName) || m.contains(columnName));
     }
 
     private static boolean containsExplicitNonUniqueMarker(List<String> messages) {

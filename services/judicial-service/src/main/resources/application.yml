@@ -51,6 +51,10 @@ server:
 app:
   judicial:
     codigo-distrito-judicial: ${JUDICIAL_DISTRICT_CODE:AYAC}
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:http://identity-service:8081}
+    connect-timeout-ms: ${IDENTITY_CONNECT_TIMEOUT_MS:1500}
+    read-timeout-ms: ${IDENTITY_READ_TIMEOUT_MS:2000}
   outbox:
     publisher:
       enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
