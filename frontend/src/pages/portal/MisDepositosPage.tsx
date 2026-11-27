@@ -25,11 +25,13 @@ export const MisDepositosPage: React.FC = () => {
   const { hasAuthority } = useAuth()
   const canExpedientes = hasAuthority('BENEFICIARIO_EXPEDIENTE_CONSULTAR')
 
-  const initialExpParam = searchParams.get('idExpediente')
-  const parsedInitialExp =
-    initialExpParam && /^\d+$/.test(initialExpParam) ? Number(initialExpParam) : undefined
+  const rawExpParam = searchParams.get('idExpediente')
+  const idExpediente =
+    rawExpParam && /^\d+$/.test(rawExpParam) && Number(rawExpParam) > 0
+      ? Number(rawExpParam)
+      : undefined
 
-  const [idExpediente, setIdExpediente] = useState<number | undefined>(parsedInitialExp)
+  const [prevUrlExp, setPrevUrlExp] = useState<number | undefined>(idExpediente)
   const [estado, setEstado] = useState('')
   const [page, setPage] = useState(0)
   const [size, setSize] = useState(20)
@@ -40,6 +42,14 @@ export const MisDepositosPage: React.FC = () => {
   const [data, setData] = useState<PageResponse<MiDepositoResumenResponse> | null>(null)
   const [errorState, setErrorState] = useState<{ status?: number; message: string } | null>(null)
   const [expedientesFiltro, setExpedientesFiltro] = useState<MiExpedienteResponse[]>([])
+
+  // Sincronizar cambios externos de URL (?idExpediente=...) en navegación SPA antes de efectos
+  if (prevUrlExp !== idExpediente) {
+    setPrevUrlExp(idExpediente)
+    setPage(0)
+    setErrorState(null)
+    setLoading(true)
+  }
 
   useEffect(() => {
     if (!canExpedientes) return
@@ -114,14 +124,14 @@ export const MisDepositosPage: React.FC = () => {
     setErrorState(null)
     setLoading(true)
     setPage(0)
-    setIdExpediente(nextId)
+    setPrevUrlExp(nextId)
     const nextParams = new URLSearchParams(searchParams)
     if (nextId) {
       nextParams.set('idExpediente', String(nextId))
     } else {
       nextParams.delete('idExpediente')
     }
-    setSearchParams(nextParams, { replace: true })
+    setSearchParams(nextParams)
   }
 
   const handleEstadoChange = (nextEstado: string) => {
@@ -157,8 +167,12 @@ export const MisDepositosPage: React.FC = () => {
     setPage(0)
     setEstado('')
     setSort('creadoEn,desc')
-    setIdExpediente(undefined)
-    setSearchParams({}, { replace: true })
+    setPrevUrlExp(undefined)
+    if (searchParams.has('idExpediente')) {
+      const nextParams = new URLSearchParams(searchParams)
+      nextParams.delete('idExpediente')
+      setSearchParams(nextParams)
+    }
   }
 
   const handleRetry = () => {

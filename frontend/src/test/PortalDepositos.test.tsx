@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../context/AuthContext'
 import { AppRoutes } from '../routes/AppRoutes'
@@ -226,5 +226,113 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/no existe, no ha sido publicado/i)
     })
+  })
+
+  it('H-M1: sincroniza idExpediente al navegar vía SPA entre /portal/depositos?idExpediente=77 y /portal/depositos sin duplicar peticiones', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      username: 'benef.spa.sync',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR', 'BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const depositosRequests: string[] = []
+    globalThis.fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/mis-expedientes')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            content: [{ idExpediente: 77, numeroExpediente: '00077-2026-0-0501-JR-FC-01' }],
+            page: 0,
+            size: 50,
+            totalElements: 1,
+            totalPages: 1,
+            first: true,
+            last: true,
+          })
+        )
+      }
+      if (url.includes('/mis-depositos')) {
+        depositosRequests.push(url)
+        const hasExp77 = url.includes('idExpediente=77')
+        return Promise.resolve(
+          jsonResponse(200, {
+            content: hasExp77
+              ? [
+                  {
+                    idDeposito: 501,
+                    idExpediente: 77,
+                    numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+                    numeroDeposito: 'DEP-FILTRADO-77',
+                    moneda: 'PEN',
+                    monto: 300,
+                    estadoDeposito: 'DISPONIBLE_COBRO',
+                    verificado: false,
+                  },
+                ]
+              : [
+                  {
+                    idDeposito: 501,
+                    idExpediente: 77,
+                    numeroExpediente: '00077-2026-0-0501-JR-FC-01',
+                    numeroDeposito: 'DEP-FILTRADO-77',
+                    moneda: 'PEN',
+                    monto: 300,
+                    estadoDeposito: 'DISPONIBLE_COBRO',
+                    verificado: false,
+                  },
+                  {
+                    idDeposito: 509,
+                    idExpediente: 88,
+                    numeroExpediente: '00088-2026-0-0501-JR-FC-01',
+                    numeroDeposito: 'DEP-GENERAL-88',
+                    moneda: 'PEN',
+                    monto: 750,
+                    estadoDeposito: 'PENDIENTE_PROVEIDO',
+                    verificado: false,
+                  },
+                ],
+            page: 0,
+            size: 20,
+            totalElements: hasExp77 ? 1 : 2,
+            totalPages: 1,
+            first: true,
+            last: true,
+          })
+        )
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`))
+    }) as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos?idExpediente=77']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('DEP-FILTRADO-77')).toBeInTheDocument()
+    })
+    expect(depositosRequests).toHaveLength(1)
+    expect(depositosRequests[0]).toContain('idExpediente=77')
+
+    // Navegación SPA mediante enlace de subnavegación "Mis Depósitos" (sin parámetro idExpediente)
+    const portalNav = screen.getByRole('navigation', {
+      name: /Navegación del portal del beneficiario/i,
+    })
+    fireEvent.click(within(portalNav).getByRole('link', { name: 'Mis Depósitos' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('DEP-GENERAL-88')).toBeInTheDocument()
+    })
+
+    expect(depositosRequests).toHaveLength(2)
+    expect(depositosRequests[1]).not.toContain('idExpediente=')
+    const expSelect = screen.getByLabelText(/Expediente asociado/i) as HTMLSelectElement
+    expect(expSelect.value).toBe('')
   })
 })
