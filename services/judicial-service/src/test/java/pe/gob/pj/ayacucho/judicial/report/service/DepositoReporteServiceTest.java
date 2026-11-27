@@ -21,9 +21,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -127,5 +133,82 @@ class DepositoReporteServiceTest {
         assertThat(audit.getResultado()).isEqualTo("SIN_DATOS");
         assertThat(audit.getTotalRegistros()).isEqualTo(0);
         assertThat(audit.getIdExpediente()).isEqualTo(idExpediente);
+    }
+
+    @Test
+    @DisplayName("No entrega PDF ni hash cuando falla el renderizado y registra resultado de error")
+    void generarReporte_falloRenderizado_auditaErrorSinHash() {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
+        when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
+        when(pdfReportGenerator.generarPdf(data)).thenThrow(new ReporteLimiteExcedidoException());
+
+        assertThatThrownBy(() -> reporteService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                .isInstanceOf(ReporteLimiteExcedidoException.class);
+
+        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
+        verify(auditoriaRepository).save(captor.capture());
+        assertThat(captor.getValue().getResultado()).isEqualTo("ERROR_GENERACION");
+        assertThat(captor.getValue().getSha256Hash()).isNull();
+    }
+
+    @Test
+    @DisplayName("Rechaza límite de registros antes de renderizar y audita la operación")
+    void generarReporte_excedeLimiteRegistros() {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(
+                new ReporteDepositoItem(1L, "D1", BigDecimal.ONE, "PEN", "A", Instant.now(), "E", "J", "S", 1L, "OK"),
+                new ReporteDepositoItem(2L, "D2", BigDecimal.ONE, "PEN", "A", Instant.now(), "E", "J", "S", 1L, "OK")
+        ), Map.of("PEN", BigDecimal.valueOf(2)));
+        pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties smallLimits =
+                new pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties();
+        smallLimits.setMaxRegistros(1);
+        smallLimits.setMaxCandidatos(1);
+        DepositoReporteService limitedService = new DepositoReporteService(
+                consultaService, pdfReportGenerator, auditoriaRepository, smallLimits);
+        when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
+
+        assertThatThrownBy(() -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                .isInstanceOf(ReporteLimiteExcedidoException.class);
+
+        verify(pdfReportGenerator, never()).generarPdf(any());
+        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
+        verify(auditoriaRepository).save(captor.capture());
+        assertThat(captor.getValue().getResultado()).isEqualTo("ERROR_LIMITE_REGISTROS");
+        assertThat(captor.getValue().getSha256Hash()).isNull();
+    }
+
+    @Test
+    @DisplayName("Limita concurrencia y registra el rechazo sin bloquear otra generación")
+    void generarReporte_limitaConcurrencia() throws Exception {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
+        var singleGeneration = new pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties();
+        singleGeneration.setMaxGeneracionesConcurrentes(1);
+        DepositoReporteService limitedService = new DepositoReporteService(
+                consultaService, pdfReportGenerator, auditoriaRepository, singleGeneration);
+        CountDownLatch rendering = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
+        when(pdfReportGenerator.generarPdf(data)).thenAnswer(invocation -> {
+            rendering.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("render timeout");
+            return "%PDF".getBytes(StandardCharsets.UTF_8);
+        });
+
+        CompletableFuture<DepositoReporteService.ReporteDescargaResultado> first = CompletableFuture.supplyAsync(
+                () -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null));
+        assertThat(rendering.await(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            assertThatThrownBy(() -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                    .isInstanceOf(ReporteConcurrenciaExcedidaException.class);
+        } finally {
+            release.countDown();
+        }
+        assertThat(first.get(5, TimeUnit.SECONDS).pdfBytes()).isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
+        verify(auditoriaRepository, org.mockito.Mockito.times(2)).save(any(AuditoriaReporteDescarga.class));
     }
 }

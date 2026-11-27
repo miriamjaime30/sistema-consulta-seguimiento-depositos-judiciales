@@ -55,6 +55,12 @@ app:
     base-url: ${IDENTITY_SERVICE_BASE_URL:http://identity-service:8081}
     connect-timeout-ms: ${IDENTITY_CONNECT_TIMEOUT_MS:1500}
     read-timeout-ms: ${IDENTITY_READ_TIMEOUT_MS:2000}
+  reportes:
+    pdf:
+      max-registros: 500
+      max-candidatos: 2500
+      max-bytes: 10485760
+      max-generaciones-concurrentes: 2
   outbox:
     publisher:
       enabled: ${OUTBOX_PUBLISHER_ENABLED:true}

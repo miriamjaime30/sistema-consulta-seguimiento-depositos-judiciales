@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import pe.gob.pj.ayacucho.judicial.report.service.ReporteConcurrenciaExcedidaException;
+import pe.gob.pj.ayacucho.judicial.report.service.ReporteLimiteExcedidoException;
 
 import java.net.URI;
 import java.time.Instant;
@@ -255,6 +257,20 @@ public class GlobalExceptionHandler {
                 req != null ? req.getRequestURI() : "", ex.getMessage());
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "Servicio no disponible", "service-unavailable",
                 ex.getMessage(), req);
+    }
+
+    @ExceptionHandler(ReporteLimiteExcedidoException.class)
+    public ResponseEntity<ProblemDetail> handleReportLimit(ReporteLimiteExcedidoException ex,
+                                                           HttpServletRequest req) {
+        return problem(HttpStatus.PAYLOAD_TOO_LARGE, "Reporte demasiado grande", "report-limit-exceeded",
+                "El reporte supera los límites permitidos. Reduzca el ámbito de consulta.", req);
+    }
+
+    @ExceptionHandler(ReporteConcurrenciaExcedidaException.class)
+    public ResponseEntity<ProblemDetail> handleReportConcurrency(ReporteConcurrenciaExcedidaException ex,
+                                                                 HttpServletRequest req) {
+        return problem(HttpStatus.TOO_MANY_REQUESTS, "Generación ocupada", "report-generation-busy",
+                "La generación de reportes está temporalmente ocupada. Intente nuevamente.", req);
     }
 
     // ── 500 Internal Server Error ─────────────────────────────────────────────

@@ -2,7 +2,9 @@ package pe.gob.pj.ayacucho.judicial.report.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import pe.gob.pj.ayacucho.judicial.beneficiary.service.PortalBeneficiarioConsultaService;
+import pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties;
 import pe.gob.pj.ayacucho.judicial.report.domain.AuditoriaReporteDescarga;
 import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData;
 import pe.gob.pj.ayacucho.judicial.report.repository.AuditoriaReporteDescargaRepository;
@@ -13,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.concurrent.Semaphore;
 import java.util.UUID;
 
 /**
@@ -35,13 +38,25 @@ public class DepositoReporteService {
     private final PortalBeneficiarioConsultaService consultaService;
     private final PdfReportGenerator pdfReportGenerator;
     private final AuditoriaReporteDescargaRepository auditoriaRepository;
+    private final ReportePdfProperties properties;
+    private final Semaphore generaciones;
 
     public DepositoReporteService(PortalBeneficiarioConsultaService consultaService,
                                   PdfReportGenerator pdfReportGenerator,
                                   AuditoriaReporteDescargaRepository auditoriaRepository) {
+        this(consultaService, pdfReportGenerator, auditoriaRepository, new ReportePdfProperties());
+    }
+
+    @Autowired
+    public DepositoReporteService(PortalBeneficiarioConsultaService consultaService,
+                                  PdfReportGenerator pdfReportGenerator,
+                                  AuditoriaReporteDescargaRepository auditoriaRepository,
+                                  ReportePdfProperties properties) {
         this.consultaService = consultaService;
         this.pdfReportGenerator = pdfReportGenerator;
         this.auditoriaRepository = auditoriaRepository;
+        this.properties = properties;
+        this.generaciones = new Semaphore(properties.getMaxGeneracionesConcurrentes());
     }
 
     public ReporteDescargaResultado generarReporteConsolidadoMisDepositos(
@@ -57,17 +72,44 @@ public class DepositoReporteService {
     private ReporteDescargaResultado generarReporte(
             UUID idUsuario, Long idExpediente, String tipoReporte, String direccionIp, String userAgent) {
         // 1. Obtener datos estructurados dentro de transacción read-only (la transacción cierra al retornar)
-        ReportePdfData datosReporte = consultaService.prepararDatosReporte(idUsuario, idExpediente);
+        ReportePdfData datosReporte;
+        try {
+            datosReporte = consultaService.prepararDatosReporte(idUsuario, idExpediente);
+        } catch (ReporteLimiteExcedidoException limitFailure) {
+            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_RECURSOS",
+                    properties.getMaxRegistros() + 1, idExpediente, direccionIp, userAgent);
+            throw limitFailure;
+        }
 
         // 2. Renderizado en memoria RAM (fuera de transacción de BD, sin retener conexión)
-        byte[] pdfBytes = pdfReportGenerator.generarPdf(datosReporte);
+        int totalRegistros = datosReporte.items() == null ? 0 : datosReporte.items().size();
+        if (totalRegistros > properties.getMaxRegistros()) {
+            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_REGISTROS", totalRegistros,
+                    idExpediente, direccionIp, userAgent);
+            throw new ReporteLimiteExcedidoException();
+        }
+        if (!generaciones.tryAcquire()) {
+            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_CONCURRENCIA", totalRegistros,
+                    idExpediente, direccionIp, userAgent);
+            throw new ReporteConcurrenciaExcedidaException();
+        }
+
+        byte[] pdfBytes;
+        try {
+            pdfBytes = pdfReportGenerator.generarPdf(datosReporte);
+        } catch (RuntimeException renderFailure) {
+            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_GENERACION", totalRegistros,
+                    idExpediente, direccionIp, userAgent);
+            throw renderFailure;
+        } finally {
+            generaciones.release();
+        }
 
         // 3. Cálculo de SHA-256 de los bytes definitivos del PDF
         String sha256Definitivo = calcularSha256(pdfBytes);
 
         // 4. Registro inmutable de auditoría
-        String resultado = (datosReporte.items() == null || datosReporte.items().isEmpty()) ? "SIN_DATOS" : "EXITOSO";
-        int totalRegistros = datosReporte.items() != null ? datosReporte.items().size() : 0;
+        String resultado = totalRegistros == 0 ? "SIN_DATOS" : "EXITOSO";
 
         registrarAuditoria(idUsuario, tipoReporte, sha256Definitivo, resultado, totalRegistros, idExpediente, direccionIp, userAgent);
 

@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import pe.gob.pj.ayacucho.judicial.report.service.DepositoReporteService;
+import pe.gob.pj.ayacucho.judicial.report.service.MetadataAuditoriaCliente;
 import pe.gob.pj.ayacucho.judicial.security.SecurityContextUtil;
 
 import java.util.UUID;
@@ -41,8 +42,8 @@ public class MisDepositosReporteController {
     @PreAuthorize("hasRole('BENEFICIARIO') and (hasAuthority('BENEFICIARIO_DEPOSITO_CONSULTAR') or hasAuthority('REPORTE_PROPIO_CONSULTAR'))")
     public ResponseEntity<byte[]> descargarReporteMisDepositos(Authentication auth, HttpServletRequest request) {
         UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
-        String ip = request.getRemoteAddr();
-        String userAgent = request.getHeader("User-Agent");
+        String ip = MetadataAuditoriaCliente.ipEnmascarada(request.getRemoteAddr());
+        String userAgent = MetadataAuditoriaCliente.userAgentReducido(request.getHeader("User-Agent"));
 
         var resultado = reporteService.generarReporteConsolidadoMisDepositos(idUsuario, ip, userAgent);
 
@@ -62,8 +63,8 @@ public class MisDepositosReporteController {
             Authentication auth,
             HttpServletRequest request) {
         UUID idUsuario = SecurityContextUtil.getAuthenticatedUserId(auth);
-        String ip = request.getRemoteAddr();
-        String userAgent = request.getHeader("User-Agent");
+        String ip = MetadataAuditoriaCliente.ipEnmascarada(request.getRemoteAddr());
+        String userAgent = MetadataAuditoriaCliente.userAgentReducido(request.getHeader("User-Agent"));
 
         var resultado = reporteService.generarReporteExpedienteMisDepositos(idUsuario, id, ip, userAgent);
 
