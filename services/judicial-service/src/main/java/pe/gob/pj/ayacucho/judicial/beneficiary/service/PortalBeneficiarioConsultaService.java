@@ -1,0 +1,505 @@
+package pe.gob.pj.ayacucho.judicial.beneficiary.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
+import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
+import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.MiDepositoDetalleResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.MiDepositoResumenResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.MiExpedienteResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.MiHistorialDepositoResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
+import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.SolicitudCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.change_request.dto.PageResponse;
+import pe.gob.pj.ayacucho.judicial.change_request.repository.SolicitudCambioRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
+import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoVersion;
+import pe.gob.pj.ayacucho.judicial.deposit.domain.EstadoDeposito;
+import pe.gob.pj.ayacucho.judicial.deposit.domain.HistorialDeposito;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
+import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNoVinculadoException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.InvalidQueryParameterException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.RecursoBeneficiarioNotFoundException;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Servicio de consulta autónoma de expedientes y depósitos judiciales para el beneficiario autenticado.
+ * <p>
+ * Garantiza:
+ * <ul>
+ *   <li>Titularidad derivada exclusivamente del {@code sub} del JWT validado ({@code beneficiario.id_usuario}).</li>
+ *   <li>Vigencia procesal estricta en {@code beneficiario_expediente} ({@code ACTIVO}, {@code autorizado=true} y rango temporal).</li>
+ *   <li>Aislamiento co-beneficiario mediante coincidencia exacta {@code deposito_judicial.id_beneficiario}.</li>
+ *   <li>Acreditación inequívoca de publicación ligando solicitud {@code APROBADA} (four-eyes), depósito y la {@link DepositoVersion}
+ *       vigente consultada (excluyendo registros unilaterales de {@code DepositoService.registrar} o versiones sin vínculo aprobado).</li>
+ *   <li>Transparencia de verificación: dado que ningún flujo de producción acredita actualmente {@code fecha_ultima_verificacion},
+ *       no se acepta una fecha no nula sin origen acreditado y se informa {@code verificado=false}, {@code fechaUltimaVerificacion=null}.</li>
+ * </ul>
+ */
+@Service
+@Transactional(readOnly = true)
+public class PortalBeneficiarioConsultaService {
+
+    private static final String ENTIDAD_DEPOSITO = "deposito_judicial";
+    private static final String ACCION_DEPOSITO_REGISTRADO = "DEPOSITO_REGISTRADO";
+    private static final String ACCION_DEPOSITO_VERSIONADO = "DEPOSITO_VERSIONADO";
+
+    private static final Set<TipoCambio> TIPOS_PUBLICACION = Set.of(
+            TipoCambio.ALTA_DEPOSITO,
+            TipoCambio.MODIFICACION_DEPOSITO);
+    private static final Set<String> ACCIONES_AUDITORIA_PUBLICACION = Set.of(
+            ACCION_DEPOSITO_REGISTRADO,
+            ACCION_DEPOSITO_VERSIONADO);
+
+    private static final Map<String, String> EXPEDIENTE_SORT_FIELDS = Map.of(
+            "fechaAsociacion", "fechaAsociacion",
+            "numeroExpediente", "expediente.numeroExpediente",
+            "anio", "expediente.anio",
+            "estado", "expediente.estado"
+    );
+
+    private static final Map<String, String> DEPOSITO_SORT_FIELDS = Map.of(
+            "creadoEn", "deposito.creadoEn",
+            "fechaEmision", "deposito.fechaEmision",
+            "numeroDeposito", "deposito.numeroDeposito",
+            "monto", "deposito.monto",
+            "estadoDeposito", "deposito.estadoDeposito"
+    );
+
+    private final BeneficiarioRepository beneficiarioRepository;
+    private final BeneficiarioExpedienteRepository asociacionRepository;
+    private final DepositoVersionRepository versionRepository;
+    private final SolicitudCambioRepository solicitudRepository;
+    private final HistorialDepositoRepository historialRepository;
+    private final AuditoriaJudicialRepository auditoriaRepository;
+    private final ObjectMapper objectMapper;
+
+    public PortalBeneficiarioConsultaService(
+            BeneficiarioRepository beneficiarioRepository,
+            BeneficiarioExpedienteRepository asociacionRepository,
+            DepositoVersionRepository versionRepository,
+            SolicitudCambioRepository solicitudRepository,
+            HistorialDepositoRepository historialRepository,
+            AuditoriaJudicialRepository auditoriaRepository,
+            ObjectMapper objectMapper) {
+        this.beneficiarioRepository = beneficiarioRepository;
+        this.asociacionRepository = asociacionRepository;
+        this.versionRepository = versionRepository;
+        this.solicitudRepository = solicitudRepository;
+        this.historialRepository = historialRepository;
+        this.auditoriaRepository = auditoriaRepository;
+        this.objectMapper = objectMapper;
+    }
+
+    public PageResponse<MiExpedienteResponse> listarMisExpedientes(
+            UUID idUsuarioAutenticado,
+            int page,
+            int size,
+            String sortParam) {
+        Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
+        Sort sort = parseSort(sortParam, EXPEDIENTE_SORT_FIELDS, "fechaAsociacion", Sort.Direction.DESC, "idRelacion");
+        Page<BeneficiarioExpediente> resultado = asociacionRepository.findExpedientesVigentesParaBeneficiario(
+                beneficiario.getIdBeneficiario(),
+                Instant.now(),
+                PageRequest.of(page, size, sort));
+        return PageResponse.from(resultado.map(MiExpedienteResponse::from));
+    }
+
+    public MiExpedienteResponse obtenerMiExpediente(UUID idUsuarioAutenticado, Long idExpediente) {
+        Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
+        BeneficiarioExpediente asociacion = asociacionRepository
+                .findExpedienteVigenteParaDetalle(beneficiario.getIdBeneficiario(), idExpediente, Instant.now())
+                .orElseThrow(RecursoBeneficiarioNotFoundException::new);
+        return MiExpedienteResponse.from(asociacion);
+    }
+
+    public PageResponse<MiDepositoResumenResponse> listarMisDepositos(
+            UUID idUsuarioAutenticado,
+            Long idExpedienteFiltro,
+            EstadoDeposito estadoFiltro,
+            int page,
+            int size,
+            String sortParam) {
+        Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
+        Sort sort = parseSort(sortParam, DEPOSITO_SORT_FIELDS, "creadoEn", Sort.Direction.DESC, "deposito.idDeposito");
+
+        List<DepositoVersion> candidatos = versionRepository.findCandidatosPublicablesParaBeneficiario(
+                beneficiario.getIdBeneficiario(),
+                idExpedienteFiltro,
+                estadoFiltro,
+                Instant.now(),
+                sort);
+
+        List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(candidatos);
+        int totalElements = acreditados.size();
+        int totalPages = size > 0 ? (int) Math.ceil((double) totalElements / size) : 0;
+        int fromIndex = Math.min(page * size, totalElements);
+        int toIndex = Math.min(fromIndex + size, totalElements);
+
+        List<MiDepositoResumenResponse> content = acreditados.subList(fromIndex, toIndex).stream()
+                .map(p -> MiDepositoResumenResponse.from(
+                        p.version(),
+                        p.fechaUltimaAprobacion(),
+                        false,
+                        null))
+                .toList();
+
+        boolean first = page == 0;
+        boolean last = totalPages == 0 || page >= totalPages - 1;
+        return new PageResponse<>(content, page, size, totalElements, totalPages, first, last);
+    }
+
+    public MiDepositoDetalleResponse obtenerMiDeposito(UUID idUsuarioAutenticado, Long idDeposito) {
+        PublicacionAcreditada publicacion = obtenerPublicacionAcreditadaPropia(idUsuarioAutenticado, idDeposito);
+        return MiDepositoDetalleResponse.from(
+                publicacion.version(),
+                publicacion.fechaUltimaAprobacion(),
+                false,
+                null);
+    }
+
+    public List<MiHistorialDepositoResponse> listarMiHistorialDeposito(UUID idUsuarioAutenticado, Long idDeposito) {
+        PublicacionAcreditada publicacion = obtenerPublicacionAcreditadaPropia(idUsuarioAutenticado, idDeposito);
+        return historialRepository.findByDeposito_IdDepositoOrderByFechaCambioAsc(
+                        publicacion.version().getDeposito().getIdDeposito())
+                .stream()
+                .map(MiHistorialDepositoResponse::from)
+                .toList();
+    }
+
+    private PublicacionAcreditada obtenerPublicacionAcreditadaPropia(UUID idUsuarioAutenticado, Long idDeposito) {
+        Beneficiario beneficiario = requireBeneficiarioVinculado(idUsuarioAutenticado);
+        DepositoVersion version = versionRepository
+                .findVersionVigenteParaBeneficiarioYDeposito(
+                        beneficiario.getIdBeneficiario(),
+                        idDeposito,
+                        Instant.now())
+                .orElseThrow(RecursoBeneficiarioNotFoundException::new);
+
+        List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(List.of(version));
+        if (acreditados.isEmpty()) {
+            throw new RecursoBeneficiarioNotFoundException();
+        }
+        return acreditados.get(0);
+    }
+
+    private Beneficiario requireBeneficiarioVinculado(UUID idUsuarioAutenticado) {
+        if (idUsuarioAutenticado == null) {
+            throw new BeneficiarioNoVinculadoException();
+        }
+        return beneficiarioRepository.findByIdUsuario(idUsuarioAutenticado)
+                .orElseThrow(BeneficiarioNoVinculadoException::new);
+    }
+
+    /**
+     * Valida en lote que cada {@link DepositoVersion} vigente cuente con acreditación inequívoca
+     * de publicación vinculada a una {@link SolicitudCambio} {@code APROBADA} con cuatro ojos válido.
+     * Si no puede demostrarse la relación solicitud <-> depósito <-> versión, aplica exclusión.
+     */
+    private List<PublicacionAcreditada> acreditarPublicacionesEnLote(List<DepositoVersion> candidatos) {
+        if (candidatos.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> depositoIds = candidatos.stream()
+                .map(v -> v.getDeposito().getIdDeposito())
+                .distinct()
+                .toList();
+        List<String> depositoIdStrings = depositoIds.stream().map(String::valueOf).toList();
+
+        Map<Long, Long> versionCounts = new HashMap<>();
+        for (Object[] row : versionRepository.countVersionesPorDepositoIds(depositoIds)) {
+            versionCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+        }
+
+        Map<Long, List<SolicitudCambio>> solicitudesPorDeposito = new HashMap<>();
+        for (SolicitudCambio sc : solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+                depositoIds, EstadoSolicitud.APROBADA, TIPOS_PUBLICACION)) {
+            if (sc.getDeposito() != null && sc.getDeposito().getIdDeposito() != null) {
+                solicitudesPorDeposito
+                        .computeIfAbsent(sc.getDeposito().getIdDeposito(), k -> new ArrayList<>())
+                        .add(sc);
+            }
+        }
+
+        Map<Long, Set<Long>> historialSolicitudesPorDeposito = new HashMap<>();
+        for (HistorialDeposito h : historialRepository.findByDeposito_IdDepositoIn(depositoIds)) {
+            if (h.getDeposito() != null && h.getDeposito().getIdDeposito() != null && h.getIdSolicitudCambio() != null) {
+                historialSolicitudesPorDeposito
+                        .computeIfAbsent(h.getDeposito().getIdDeposito(), k -> new HashSet<>())
+                        .add(h.getIdSolicitudCambio());
+            }
+        }
+
+        Map<Long, List<AuditoriaJudicial>> auditoriasPorDeposito = new HashMap<>();
+        for (AuditoriaJudicial aud : auditoriaRepository
+                .findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
+                        ENTIDAD_DEPOSITO, depositoIdStrings, ACCIONES_AUDITORIA_PUBLICACION)) {
+            Long idDep = parseLongSafely(aud.getIdEntidad());
+            if (idDep != null) {
+                auditoriasPorDeposito.computeIfAbsent(idDep, k -> new ArrayList<>()).add(aud);
+            }
+        }
+
+        List<PublicacionAcreditada> result = new ArrayList<>();
+        for (DepositoVersion version : candidatos) {
+            DepositoJudicial deposito = version.getDeposito();
+            Long idDeposito = deposito.getIdDeposito();
+            if (!version.isEsVigente() || !esFinancieramenteConsistente(deposito, version)) {
+                continue;
+            }
+
+            List<SolicitudCambio> aprobadas = solicitudesPorDeposito.getOrDefault(idDeposito, List.of());
+            Set<Long> historialesSolicitud = historialSolicitudesPorDeposito.getOrDefault(idDeposito, Set.of());
+            List<AuditoriaJudicial> auditorias = auditoriasPorDeposito.getOrDefault(idDeposito, List.of());
+            long totalVersiones = versionCounts.getOrDefault(idDeposito, 0L);
+
+            Optional<Instant> fechaAprobacion = verificarPublicacionVersion(
+                    deposito, version, totalVersiones, aprobadas, historialesSolicitud, auditorias);
+            fechaAprobacion.ifPresent(fecha -> result.add(new PublicacionAcreditada(version, fecha)));
+        }
+        return result;
+    }
+
+    private Optional<Instant> verificarPublicacionVersion(
+            DepositoJudicial deposito,
+            DepositoVersion version,
+            long totalVersiones,
+            List<SolicitudCambio> aprobadas,
+            Set<Long> historialesSolicitud,
+            List<AuditoriaJudicial> auditorias) {
+        if (aprobadas.isEmpty()) {
+            return Optional.empty();
+        }
+
+        // 1. Verificar MODIFICACION_DEPOSITO aprobada explícitamente vinculada a version.idVersion
+        //    mediante el registro inmutable DEPOSITO_VERSIONADO en auditoria_judicial + historial_deposito.
+        for (SolicitudCambio sc : aprobadas) {
+            if (sc.getTipoCambio() != TipoCambio.MODIFICACION_DEPOSITO || !cumpleCuatroOjos(sc)) {
+                continue;
+            }
+            if (!historialesSolicitud.contains(sc.getIdSolicitudCambio())) {
+                continue;
+            }
+            boolean auditVersionVinculada = auditorias.stream().anyMatch(aud ->
+                    ACCION_DEPOSITO_VERSIONADO.equals(aud.getAccion())
+                            && jsonContieneId(aud.getDetalle(), "idVersion", version.getIdVersion())
+                            && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio()));
+            if (auditVersionVinculada && payloadModificacionCoincide(sc.getDatosPropuestos(), version)) {
+                return Optional.ofNullable(sc.getFechaValidacion());
+            }
+        }
+
+        // 2. Verificar ALTA_DEPOSITO aprobada únicamente cuando la versión vigente es la versión
+        //    única/inicial creada por el alta (nunca acredita versiones posteriores v2+).
+        if (totalVersiones == 1L) {
+            for (SolicitudCambio sc : aprobadas) {
+                if (sc.getTipoCambio() != TipoCambio.ALTA_DEPOSITO || !cumpleCuatroOjos(sc)) {
+                    continue;
+                }
+                if (!historialesSolicitud.contains(sc.getIdSolicitudCambio())) {
+                    continue;
+                }
+                boolean auditAltaVinculada = auditorias.stream().anyMatch(aud ->
+                        ACCION_DEPOSITO_REGISTRADO.equals(aud.getAccion())
+                                && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio()));
+                if (auditAltaVinculada && payloadAltaCoincide(sc.getDatosPropuestos(), deposito, version)) {
+                    return Optional.ofNullable(sc.getFechaValidacion());
+                }
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private boolean cumpleCuatroOjos(SolicitudCambio sc) {
+        return sc.getEstadoSolicitud() == EstadoSolicitud.APROBADA
+                && sc.getIdUsuarioValida() != null
+                && sc.getIdUsuarioRegistra() != null
+                && !sc.getIdUsuarioValida().equals(sc.getIdUsuarioRegistra());
+    }
+
+    private boolean esFinancieramenteConsistente(DepositoJudicial d, DepositoVersion v) {
+        return d.getNumeroDeposito() != null && Objects.equals(d.getNumeroDeposito(), v.getNumeroDeposito())
+                && d.getDepositante() != null && Objects.equals(d.getDepositante(), v.getDepositante())
+                && d.getMoneda() != null && Objects.equals(d.getMoneda(), v.getMoneda())
+                && d.getMonto() != null && v.getMonto() != null && d.getMonto().compareTo(v.getMonto()) == 0;
+    }
+
+    private boolean payloadAltaCoincide(String rawDatosPropuestos, DepositoJudicial deposito, DepositoVersion version) {
+        JsonNode root = parseJsonSafely(rawDatosPropuestos);
+        if (root == null || !root.isObject()) {
+            return false;
+        }
+        String monedaPayload = textOrNull(root, "moneda");
+        String monedaNorm = (monedaPayload == null || monedaPayload.isBlank()) ? "PEN" : monedaPayload.trim();
+        BigDecimal montoPayload = decimalOrNull(root, "monto");
+
+        boolean financieroOk = Objects.equals(textOrNull(root, "numeroDeposito"), version.getNumeroDeposito())
+                && Objects.equals(textOrNull(root, "depositante"), version.getDepositante())
+                && Objects.equals(monedaNorm, version.getMoneda())
+                && montoPayload != null && version.getMonto() != null
+                && montoPayload.compareTo(version.getMonto()) == 0;
+
+        boolean beneficioOk = !root.hasNonNull("idBeneficiario")
+                || (deposito.getBeneficiario() != null
+                && Objects.equals(root.get("idBeneficiario").asLong(-1L), deposito.getBeneficiario().getIdBeneficiario()));
+
+        return financieroOk
+                && beneficioOk
+                && camposAdministrativosCoinciden(root, version, false);
+    }
+
+    private boolean payloadModificacionCoincide(String rawDatosPropuestos, DepositoVersion version) {
+        JsonNode root = parseJsonSafely(rawDatosPropuestos);
+        if (root == null || !root.isObject()) {
+            return false;
+        }
+        return camposAdministrativosCoinciden(root, version, true);
+    }
+
+    private boolean camposAdministrativosCoinciden(JsonNode root, DepositoVersion version, boolean motivoOpcionalHeredado) {
+        if (!Objects.equals(textOrNull(root, "organoJurisdiccional"), version.getOrganoJurisdiccional())
+                || !Objects.equals(textOrNull(root, "secretario"), version.getSecretario())
+                || !Objects.equals(textOrNull(root, "demandante"), version.getDemandante())
+                || !Objects.equals(textOrNull(root, "demandado"), version.getDemandado())) {
+            return false;
+        }
+        if (root.has("motivoDeposito")) {
+            return Objects.equals(textOrNull(root, "motivoDeposito"), version.getMotivoDeposito());
+        }
+        return motivoOpcionalHeredado || version.getMotivoDeposito() == null;
+    }
+
+    private boolean jsonContieneId(String rawJson, String fieldName, Long expectedId) {
+        if (expectedId == null) {
+            return false;
+        }
+        JsonNode root = parseJsonSafely(rawJson);
+        if (root == null || !root.hasNonNull(fieldName)) {
+            return false;
+        }
+        JsonNode node = root.get(fieldName);
+        if (node.isIntegralNumber() && node.canConvertToLong()) {
+            return node.longValue() == expectedId;
+        }
+        if (node.isTextual()) {
+            return String.valueOf(expectedId).equals(node.asText().trim());
+        }
+        return false;
+    }
+
+    private JsonNode parseJsonSafely(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(rawJson);
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private String textOrNull(JsonNode root, String field) {
+        if (!root.hasNonNull(field)) {
+            return null;
+        }
+        return root.get(field).asText();
+    }
+
+    private BigDecimal decimalOrNull(JsonNode root, String field) {
+        if (!root.hasNonNull(field)) {
+            return null;
+        }
+        JsonNode node = root.get(field);
+        if (node.isNumber()) {
+            return node.decimalValue();
+        }
+        if (node.isTextual()) {
+            try {
+                return new BigDecimal(node.asText().trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private Long parseLongSafely(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private Sort parseSort(
+            String sortParam,
+            Map<String, String> whitelist,
+            String defaultKey,
+            Sort.Direction defaultDirection,
+            String tieBreakerProperty) {
+        if (sortParam == null || sortParam.isBlank()) {
+            return Sort.by(
+                    new Sort.Order(defaultDirection, whitelist.get(defaultKey)),
+                    new Sort.Order(Sort.Direction.DESC, tieBreakerProperty));
+        }
+
+        String[] parts = sortParam.split(",");
+        if (parts.length > 2) {
+            throw new InvalidQueryParameterException("El parámetro 'sort' tiene un formato inválido.");
+        }
+
+        String requestedField = parts[0].trim();
+        String mappedProperty = whitelist.get(requestedField);
+        if (mappedProperty == null) {
+            throw new InvalidQueryParameterException("El campo de ordenamiento indicado no está permitido.");
+        }
+
+        Sort.Direction direction = defaultDirection;
+        if (parts.length == 2) {
+            String dir = parts[1].trim().toUpperCase(Locale.ROOT);
+            if ("ASC".equals(dir)) {
+                direction = Sort.Direction.ASC;
+            } else if ("DESC".equals(dir)) {
+                direction = Sort.Direction.DESC;
+            } else {
+                throw new InvalidQueryParameterException("La dirección de ordenamiento debe ser 'asc' o 'desc'.");
+            }
+        }
+
+        return Sort.by(
+                new Sort.Order(direction, mappedProperty),
+                new Sort.Order(Sort.Direction.DESC, tieBreakerProperty));
+    }
+
+    private record PublicacionAcreditada(DepositoVersion version, Instant fechaUltimaAprobacion) {
+    }
+}
