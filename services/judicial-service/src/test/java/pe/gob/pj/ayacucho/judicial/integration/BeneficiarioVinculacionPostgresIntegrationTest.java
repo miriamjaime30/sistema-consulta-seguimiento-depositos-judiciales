@@ -52,6 +52,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -447,6 +448,65 @@ class BeneficiarioVinculacionPostgresIntegrationTest {
             jdbcTemplate.execute("DROP TRIGGER IF EXISTS trg_test_reject_audit_benef ON auditoria_judicial");
             jdbcTemplate.execute("DROP FUNCTION IF EXISTS fn_test_reject_audit_benef()");
         }
+    }
+
+    @Test
+    @Order(7)
+    @DisplayName("7. AUD-L1: Desvinculación directa con idUsuarioActualEsperado obsoleto retorna 409, conserva U1 e intacta la auditoría")
+    void desvincularConPrecondicionObsoleta_retorna409ConservaU1YAuditoriaIntacta() throws Exception {
+        UUID actorId = UUID.randomUUID();
+        String token = stubJudicialLinker(actorId, "op_unlink_stale");
+        Beneficiario benef = crearBeneficiarioSinVinculo();
+        UUID u1 = UUID.randomUUID();
+        UUID u2 = UUID.randomUUID();
+
+        when(identityUserClient.getBeneficiaryEligibility(eq(u1), eq(token), any()))
+                .thenReturn(new BeneficiaryEligibilityDto(u1, true, true, true));
+
+        // 1. Vinculación inicial hacia U1
+        mockMvc.perform(put("/api/v1/beneficiarios/{id}/vinculacion-usuario", benef.getIdBeneficiario())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new VincularUsuarioBeneficiarioRequest(u1, "Vinculación previa para prueba AUD-L1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idUsuario").value(u1.toString()));
+
+        List<Map<String, Object>> auditoriaPrevia = jdbcTemplate.queryForList(
+                "SELECT id_auditoria, accion, detalle::text AS detalle "
+                        + "FROM auditoria_judicial WHERE entidad = 'beneficiario' AND id_entidad = ? "
+                        + "ORDER BY id_auditoria ASC",
+                String.valueOf(benef.getIdBeneficiario()));
+        assertThat(auditoriaPrevia).hasSize(1);
+        assertThat(auditoriaPrevia.get(0).get("accion")).isEqualTo("BENEFICIARIO_USUARIO_VINCULADO");
+
+        // 2. Desvinculación con idUsuarioActualEsperado diferente (U2 != U1) -> HTTP 409 Conflict
+        mockMvc.perform(post("/api/v1/beneficiarios/{id}/vinculacion-usuario/desvincular", benef.getIdBeneficiario())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new DesvincularUsuarioBeneficiarioRequest(u2, "Solicitud con estado esperado obsoleto U2"))))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        // 3. beneficiario.id_usuario conserva U1
+        Beneficiario recargado = beneficiarioRepository.findById(benef.getIdBeneficiario()).orElseThrow();
+        assertThat(recargado.getIdUsuario()).isEqualTo(u1);
+
+        // 4. No se registra auditoría de desvinculación y las filas previas permanecen intactas
+        Integer unlinkAuditCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'beneficiario' AND id_entidad = ? "
+                        + "AND accion = 'BENEFICIARIO_USUARIO_DESVINCULADO'",
+                Integer.class,
+                String.valueOf(benef.getIdBeneficiario()));
+        assertThat(unlinkAuditCount).isZero();
+
+        List<Map<String, Object>> auditoriaPosterior = jdbcTemplate.queryForList(
+                "SELECT id_auditoria, accion, detalle::text AS detalle "
+                        + "FROM auditoria_judicial WHERE entidad = 'beneficiario' AND id_entidad = ? "
+                        + "ORDER BY id_auditoria ASC",
+                String.valueOf(benef.getIdBeneficiario()));
+        assertThat(auditoriaPosterior).containsExactlyElementsOf(auditoriaPrevia);
     }
 
     private void assertSqlState23514(Throwable ex) {
