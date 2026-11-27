@@ -1,12 +1,25 @@
 import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { LogIn, LogOut, Shield, FileText, Search, Menu, X, Landmark } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import {
+  LogIn,
+  LogOut,
+  Shield,
+  FileText,
+  Search,
+  Menu,
+  X,
+  Landmark,
+  FolderOpen,
+  Banknote,
+  UserCheck,
+} from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
 
 export const Header: React.FC = () => {
   const { user, isAuthenticated, logout, hasRole, hasAuthority, hasAnyAuthority } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
 
@@ -16,7 +29,7 @@ export const Header: React.FC = () => {
     navigate('/login')
   }
 
-  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend (TASK-RBAC-02 / TASK-RBAC-04)
+  // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend
   const isJudicial =
     (hasRole('PERSONAL_JUDICIAL') || hasRole('PERSONAL_VALIDADOR')) &&
     hasAnyAuthority([
@@ -28,6 +41,9 @@ export const Header: React.FC = () => {
       'ASOCIACION_REVOCAR_VALIDAR',
     ])
   const isAdmin = hasRole('ADMINISTRADOR')
+  const isBeneficiary = isAuthenticated && hasRole('BENEFICIARIO')
+  const canViewBeneficiaryExpedientes = isBeneficiary && hasAuthority('BENEFICIARIO_EXPEDIENTE_CONSULTAR')
+  const canViewBeneficiaryDepositos = isBeneficiary && hasAuthority('BENEFICIARIO_DEPOSITO_CONSULTAR')
   const canViewSeguimientoNav = !isAuthenticated || hasAuthority('REPORTE_CONSULTAR')
 
   return (
@@ -167,6 +183,7 @@ export const Header: React.FC = () => {
           >
             <Link
               to="/"
+              aria-current={pathname === '/' ? 'page' : undefined}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -181,9 +198,67 @@ export const Header: React.FC = () => {
               <span>Inicio</span>
             </Link>
 
+            {isBeneficiary && (
+              <Link
+                to="/portal"
+                aria-current={pathname === '/portal' ? 'page' : undefined}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--pj-slate)',
+                  textDecoration: 'none',
+                }}
+              >
+                <UserCheck size={16} aria-hidden="true" />
+                <span>Mi Portal</span>
+              </Link>
+            )}
+
+            {canViewBeneficiaryExpedientes && (
+              <Link
+                to="/portal/expedientes"
+                aria-current={pathname.startsWith('/portal/expedientes') ? 'page' : undefined}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--pj-slate)',
+                  textDecoration: 'none',
+                }}
+              >
+                <FolderOpen size={16} aria-hidden="true" />
+                <span>Mis Expedientes</span>
+              </Link>
+            )}
+
+            {canViewBeneficiaryDepositos && (
+              <Link
+                to="/portal/depositos"
+                aria-current={pathname.startsWith('/portal/depositos') ? 'page' : undefined}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  color: 'var(--pj-slate)',
+                  textDecoration: 'none',
+                }}
+              >
+                <Banknote size={16} aria-hidden="true" />
+                <span>Mis Depósitos</span>
+              </Link>
+            )}
+
             {canViewSeguimientoNav && (
               <Link
                 to="/seguimiento"
+                aria-current={pathname.startsWith('/seguimiento') ? 'page' : undefined}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -202,6 +277,7 @@ export const Header: React.FC = () => {
             {isJudicial && (
               <Link
                 to="/judicial"
+                aria-current={pathname.startsWith('/judicial') ? 'page' : undefined}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -220,6 +296,7 @@ export const Header: React.FC = () => {
             {isAdmin && (
               <Link
                 to="/admin"
+                aria-current={pathname.startsWith('/admin') ? 'page' : undefined}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -313,14 +390,56 @@ export const Header: React.FC = () => {
           >
             <Link
               to="/"
+              aria-current={pathname === '/' ? 'page' : undefined}
               onClick={() => setMobileMenuOpen(false)}
               style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
             >
               Inicio
             </Link>
+            {isBeneficiary && (
+              <Link
+                to="/portal"
+                aria-current={pathname === '/portal' ? 'page' : undefined}
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
+              >
+                Mi Portal
+              </Link>
+            )}
+            {canViewBeneficiaryExpedientes && (
+              <Link
+                to="/portal/expedientes"
+                aria-current={pathname.startsWith('/portal/expedientes') ? 'page' : undefined}
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
+              >
+                Mis Expedientes
+              </Link>
+            )}
+            {canViewBeneficiaryDepositos && (
+              <Link
+                to="/portal/depositos"
+                aria-current={pathname.startsWith('/portal/depositos') ? 'page' : undefined}
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
+              >
+                Mis Depósitos
+              </Link>
+            )}
+            {isBeneficiary && (
+              <Link
+                to="/portal/perfil"
+                aria-current={pathname.startsWith('/portal/perfil') ? 'page' : undefined}
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
+              >
+                Mi Perfil y Seguridad
+              </Link>
+            )}
             {canViewSeguimientoNav && (
               <Link
                 to="/seguimiento"
+                aria-current={pathname.startsWith('/seguimiento') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
@@ -330,6 +449,7 @@ export const Header: React.FC = () => {
             {isJudicial && (
               <Link
                 to="/judicial"
+                aria-current={pathname.startsWith('/judicial') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
@@ -339,6 +459,7 @@ export const Header: React.FC = () => {
             {isAdmin && (
               <Link
                 to="/admin"
+                aria-current={pathname.startsWith('/admin') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >

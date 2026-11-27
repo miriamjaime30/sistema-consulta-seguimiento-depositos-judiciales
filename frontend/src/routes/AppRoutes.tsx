@@ -3,8 +3,16 @@ import { Routes, Route } from 'react-router-dom'
 import { HomePage } from '../pages/HomePage'
 import { ConsultaPage } from '../pages/ConsultaPage'
 import { LoginPage } from '../pages/LoginPage'
+import { ForgotPasswordPage } from '../pages/ForgotPasswordPage'
+import { ResetPasswordPage } from '../pages/ResetPasswordPage'
 import { JudicialAreaPage } from '../pages/JudicialAreaPage'
 import { AdminAreaPage } from '../pages/AdminAreaPage'
+import { BeneficiaryHomePage } from '../pages/portal/BeneficiaryHomePage'
+import { MisExpedientesPage } from '../pages/portal/MisExpedientesPage'
+import { MiExpedienteDetailPage } from '../pages/portal/MiExpedienteDetailPage'
+import { MisDepositosPage } from '../pages/portal/MisDepositosPage'
+import { MiDepositoDetailPage } from '../pages/portal/MiDepositoDetailPage'
+import { BeneficiaryProfilePage } from '../pages/portal/BeneficiaryProfilePage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 import { ProtectedRoute } from './ProtectedRoute'
 
@@ -14,6 +22,81 @@ export const AppRoutes: React.FC = () => {
       {/* Inicio informativo ciudadano y acceso institucional */}
       <Route path="/" element={<HomePage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/recuperar-contrasena" element={<ForgotPasswordPage />} />
+      <Route path="/restablecer-contrasena" element={<ResetPasswordPage />} />
+
+      {/* Portal autónomo del beneficiario (Bloque A) */}
+      <Route
+        path="/portal"
+        element={
+          <ProtectedRoute requiredRole="BENEFICIARIO">
+            <BeneficiaryHomePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/expedientes"
+        element={
+          <ProtectedRoute
+            requiredRole="BENEFICIARIO"
+            requiredAuthority="BENEFICIARIO_EXPEDIENTE_CONSULTAR"
+          >
+            <MisExpedientesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/expedientes/:id"
+        element={
+          <ProtectedRoute
+            requiredRole="BENEFICIARIO"
+            requiredAuthority="BENEFICIARIO_EXPEDIENTE_CONSULTAR"
+          >
+            <MiExpedienteDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/depositos"
+        element={
+          <ProtectedRoute
+            requiredRole="BENEFICIARIO"
+            requiredAuthority="BENEFICIARIO_DEPOSITO_CONSULTAR"
+          >
+            <MisDepositosPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/depositos/:id"
+        element={
+          <ProtectedRoute
+            requiredRole="BENEFICIARIO"
+            requiredAuthority="BENEFICIARIO_DEPOSITO_CONSULTAR"
+          >
+            <MiDepositoDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/depositos/:id/historial"
+        element={
+          <ProtectedRoute
+            requiredRole="BENEFICIARIO"
+            requiredAuthority="BENEFICIARIO_DEPOSITO_CONSULTAR"
+          >
+            <MiDepositoDetailPage initialSection="historial" />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/portal/perfil"
+        element={
+          <ProtectedRoute requiredRole="BENEFICIARIO">
+            <BeneficiaryProfilePage />
+          </ProtectedRoute>
+        }
+      />
 
       {/* Consulta y trazabilidad: si no hay sesión muestra vista informativa; con sesión aplica REPORTE_CONSULTAR */}
       <Route path="/seguimiento" element={<ConsultaPage />} />

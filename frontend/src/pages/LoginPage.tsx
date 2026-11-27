@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { Sparkles, Shield, KeyRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { authService } from '../services/auth.service'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
 import { Alert } from '../components/common/Alert'
@@ -17,10 +18,10 @@ import { ApiError } from '../types/api.types'
  *   eliminándose por dead-code elimination en el build de producción.
  */
 export const LoginPage: React.FC = () => {
-  const { login, isAuthenticated, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice } = useAuth()
+  const { login, user, isAuthenticated, hasRole, sessionExpiredNotice, sessionErrorNotice, clearSessionExpiredNotice } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/'
+  const fromPath = (location.state as { from?: { pathname: string } })?.from?.pathname
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -28,10 +29,14 @@ export const LoginPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (isAuthenticated) {
-      navigate(from, { replace: true })
+    if (isAuthenticated && user) {
+      if (fromPath && fromPath !== '/' && fromPath !== '/login') {
+        navigate(fromPath, { replace: true })
+        return
+      }
+      navigate(hasRole('BENEFICIARIO') ? '/portal' : '/', { replace: true })
     }
-  }, [isAuthenticated, navigate, from])
+  }, [isAuthenticated, user, hasRole, navigate, fromPath])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -46,7 +51,12 @@ export const LoginPage: React.FC = () => {
     setLoading(true)
     try {
       await login({ username: username.trim(), password })
-      navigate(from, { replace: true })
+      if (fromPath && fromPath !== '/' && fromPath !== '/login') {
+        navigate(fromPath, { replace: true })
+      } else {
+        const loggedUser = authService.getCurrentUser()
+        navigate(authService.hasRole(loggedUser, 'BENEFICIARIO') ? '/portal' : '/', { replace: true })
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 401) {
@@ -149,7 +159,7 @@ export const LoginPage: React.FC = () => {
             autoCorrect="off"
             enterKeyHint="next"
             required
-            helperText="Identificador oficial asignado en identity-service para personal autorizado."
+            helperText="Identificador asignado en identity-service (personal autorizado o beneficiario registrado)."
           />
 
           <Input
@@ -165,6 +175,20 @@ export const LoginPage: React.FC = () => {
             showPasswordToggle
             required
           />
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.75rem' }}>
+            <Link
+              to="/recuperar-contrasena"
+              style={{
+                fontSize: '0.85rem',
+                color: 'var(--pj-crimson-dark)',
+                textDecoration: 'underline',
+                textUnderlineOffset: '3px',
+              }}
+            >
+              ¿Olvidaste tu contraseña?
+            </Link>
+          </div>
 
           <Button
             type="submit"

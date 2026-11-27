@@ -55,9 +55,10 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByText(/Consulta Ciudadana para Beneficiarios en Etapa de Habilitación/i)).toBeInTheDocument()
+    expect(screen.getByText(/Portal del Beneficiario con Acceso Autenticado y Vinculado/i)).toBeInTheDocument()
     expect(screen.queryByText(/Ver Expediente #120501/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
+    expect(fetchSpy).not.toHaveBeenCalled()
     unmount()
 
     render(

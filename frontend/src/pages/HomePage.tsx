@@ -20,6 +20,7 @@ export const HomePage: React.FC = () => {
       'ASOCIACION_REVOCAR_VALIDAR',
     ])
   const isAdmin = isAuthenticated && hasRole('ADMINISTRADOR')
+  const isBeneficiary = isAuthenticated && hasRole('BENEFICIARIO')
 
   return (
     <div>
@@ -58,18 +59,30 @@ export const HomePage: React.FC = () => {
             Plataforma arquitectónica orientada al registro controlado, validación de cuatro ojos y seguimiento cronológico inmutable de expedientes y consignaciones judiciales en el Distrito Judicial de Ayacucho.
           </p>
 
-          {/* Aviso transparente sobre consulta ciudadana y protección de datos judiciales */}
-          <Alert variant="info" title="Consulta Ciudadana para Beneficiarios en Etapa de Habilitación">
+          {/* Aviso transparente sobre consulta ciudadana autenticada y protección de datos judiciales */}
+          <Alert variant="info" title="Portal del Beneficiario con Acceso Autenticado y Vinculado">
             <p style={{ lineHeight: 1.55 }}>
               Por estrictas reglas de confidencialidad y protección de datos judiciales,{' '}
               <strong>no se permiten búsquedas públicas ni anónimas mediante el solo número de expediente o DNI</strong>.
-              El acceso de beneficiarios requiere autenticación individual y vinculación vigente verificada con la causa (<code>beneficiario_expediente</code> activa), mecanismo actualmente reservado para la siguiente fase del backend.
+              El portal del beneficiario opera exclusivamente previa autenticación individual y vinculación activa{' '}
+              <code>beneficiario_expediente</code> registrada en despacho judicial.
             </p>
             <div style={{ marginTop: '1rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
               {!isAuthenticated && (
-                <Link to="/login" className="pj-btn pj-btn-primary pj-btn-sm">
-                  <LogIn size={15} aria-hidden="true" />
-                  <span>Acceso para Personal Autorizado</span>
+                <>
+                  <Link to="/login" className="pj-btn pj-btn-primary pj-btn-sm">
+                    <LogIn size={15} aria-hidden="true" />
+                    <span>Iniciar Sesión (Beneficiario o Personal)</span>
+                  </Link>
+                  <Link to="/recuperar-contrasena" className="pj-btn pj-btn-outline pj-btn-sm">
+                    <span>¿Olvidaste tu contraseña?</span>
+                  </Link>
+                </>
+              )}
+              {isBeneficiary && (
+                <Link to="/portal" className="pj-btn pj-btn-primary pj-btn-sm">
+                  <span>Ir a Mi Portal del Beneficiario</span>
+                  <ArrowRight size={15} aria-hidden="true" />
                 </Link>
               )}
               {canConsultReports && (
