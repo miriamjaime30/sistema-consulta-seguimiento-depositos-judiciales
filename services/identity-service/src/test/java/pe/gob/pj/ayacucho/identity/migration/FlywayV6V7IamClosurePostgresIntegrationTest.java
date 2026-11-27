@@ -73,20 +73,20 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                     "VALUES ('SEED_PRE_UPGRADE', 'usuario', 'pre-1', '{\"preserved\":true}'::jsonb)");
         }
 
-        // 3. Migrar normalmente hasta la última versión (V4 -> V5 -> V6 -> V7 -> V8) sin out-of-order
+        // 3. Migrar normalmente hasta la última versión (V4 -> V5 -> V6 -> V7 -> V8 -> V9) sin out-of-order
         Flyway upgradeFlyway = Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations("classpath:db/migration")
                 .outOfOrder(false)
                 .load();
-        assertThat(upgradeFlyway.migrate().migrationsExecuted).isEqualTo(5);
+        assertThat(upgradeFlyway.migrate().migrationsExecuted).isEqualTo(6);
 
         MigrationInfo current = upgradeFlyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("8");
+        assertThat(current.getVersion().getVersion()).isEqualTo("9");
         assertThat(upgradeFlyway.info().applied())
                 .extracting(info -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 
         // 4. Validar preservación de datos y matriz RBAC en PostgreSQL 16
         try (Connection adminConn = DriverManager.getConnection(
@@ -113,7 +113,8 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                             "ASOCIACION_CONSULTAR",
                             "USUARIO_CREAR",
                             "USUARIO_MODIFICAR",
-                            "AUDITORIA_IDENTITY_CONSULTAR"
+                            "AUDITORIA_IDENTITY_CONSULTAR",
+                            "BENEFICIARIO_VINCULAR_USUARIO"
                     );
 
             assertThat(findAuthoritiesByRole(adminConn, "ADMINISTRADOR"))
@@ -128,8 +129,15 @@ class FlywayV6V7IamClosurePostgresIntegrationTest {
                             "EXPEDIENTE_CONSULTAR",
                             "REPORTE_CONSULTAR",
                             "REPORTE_PROPIO_CONSULTAR",
-                            "ASOCIACION_CONSULTAR"
+                            "ASOCIACION_CONSULTAR",
+                            "BENEFICIARIO_VINCULAR_USUARIO"
                     );
+
+            assertThat(findAuthoritiesByRole(adminConn, "PERSONAL_JUDICIAL"))
+                    .contains("BENEFICIARIO_VINCULAR_USUARIO");
+
+            assertThat(findAuthoritiesByRole(adminConn, "PERSONAL_VALIDADOR"))
+                    .doesNotContain("BENEFICIARIO_VINCULAR_USUARIO");
 
             // El trigger bloquea UPDATE/DELETE/TRUNCATE incluso al propietario identity_admin (SQLSTATE 42501)
             assertThatThrownBy(() -> stmt.execute(

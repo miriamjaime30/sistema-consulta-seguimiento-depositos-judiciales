@@ -45,19 +45,19 @@ class FlywaySchemaMigrationIntegrationTest {
                 .load();
 
         int appliedMigrations = flyway.migrate().migrationsExecuted;
-        assertThat(appliedMigrations).isEqualTo(8);
+        assertThat(appliedMigrations).isEqualTo(9);
 
-        // 2. Verificar historial completo de Flyway en orden V1 -> V8
+        // 2. Verificar historial completo de Flyway en orden V1 -> V9
         MigrationInfo[] applied = flyway.info().applied();
-        assertThat(applied).hasSize(8);
+        assertThat(applied).hasSize(9);
         assertThat(applied)
                 .extracting(info -> info.getVersion().getVersion())
-                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+                .containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 
         MigrationInfo current = flyway.info().current();
         assertThat(current).isNotNull();
-        assertThat(current.getVersion().getVersion()).isEqualTo("8");
-        assertThat(current.getDescription()).isEqualTo("prevent auditoria identity truncate");
+        assertThat(current.getVersion().getVersion()).isEqualTo("9");
+        assertThat(current.getDescription()).isEqualTo("add beneficiary linking permission");
         assertThat(current.getState().isApplied()).isTrue();
 
         // 3. Inspeccionar metadatos de la base de datos
@@ -119,7 +119,7 @@ class FlywaySchemaMigrationIntegrationTest {
                     );
                 }
 
-                // 6. Verificar datos semilla acumulados V2 + V4 + V5 + V6: 14 permisos
+                // 6. Verificar datos semilla acumulados V2 + V4 + V5 + V6 + V9: 15 permisos
                 try (ResultSet rs = stmt.executeQuery("SELECT codigo_permiso FROM permiso")) {
                     Set<String> permisos = new HashSet<>();
                     while (rs.next()) {
@@ -139,14 +139,15 @@ class FlywaySchemaMigrationIntegrationTest {
                             "BENEFICIARIO_DEPOSITO_CONSULTAR",
                             "REPORTE_PROPIO_CONSULTAR",
                             "CONSTANCIA_SOLICITAR",
-                            "AUDITORIA_IDENTITY_CONSULTAR"
+                            "AUDITORIA_IDENTITY_CONSULTAR",
+                            "BENEFICIARIO_VINCULAR_USUARIO"
                     );
                 }
 
-                // 7. Verificar asignaciones rol_permiso acumuladas V2 + V4 + V5 + V6: exactamente 17 asociaciones
+                // 7. Verificar asignaciones rol_permiso acumuladas V2 + V4 + V5 + V6 + V9: exactamente 18 asociaciones
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM rol_permiso")) {
                     assertThat(rs.next()).isTrue();
-                    assertThat(rs.getInt(1)).isEqualTo(17);
+                    assertThat(rs.getInt(1)).isEqualTo(18);
                 }
 
                 // 8. Verificar presencia de los índices únicos funcionales creados por V3

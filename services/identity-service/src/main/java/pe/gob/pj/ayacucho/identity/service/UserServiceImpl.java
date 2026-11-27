@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import pe.gob.pj.ayacucho.identity.domain.Rol;
 import pe.gob.pj.ayacucho.identity.domain.Usuario;
 import pe.gob.pj.ayacucho.identity.dto.user.AssignRolesRequest;
+import pe.gob.pj.ayacucho.identity.dto.user.BeneficiaryEligibilityResponse;
 import pe.gob.pj.ayacucho.identity.dto.user.CreateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserStatusRequest;
@@ -46,6 +47,7 @@ import java.util.stream.Collectors;
 public class UserServiceImpl implements UserService {
 
     private static final String ROLE_ADMIN_NAME = "ADMINISTRADOR";
+    private static final String ROLE_BENEFICIARIO_NAME = "BENEFICIARIO";
 
     private final UsuarioRepository usuarioRepository;
     private final RolRepository rolRepository;
@@ -152,6 +154,26 @@ public class UserServiceImpl implements UserService {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new UserNotFoundException("Usuario no encontrado con ID: " + id));
         return mapToUserResponse(usuario);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BeneficiaryEligibilityResponse getBeneficiaryEligibility(UUID id) {
+        Usuario usuario = usuarioRepository.findById(id)
+                .orElseThrow(() -> new UserNotFoundException("Usuario no encontrado con ID: " + id));
+        Set<String> roleNames = usuario.getRoles().stream()
+                .map(Rol::getNombreRol)
+                .filter(Objects::nonNull)
+                .map(r -> r.trim().toUpperCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
+        boolean tieneRolBeneficiario = roleNames.contains(ROLE_BENEFICIARIO_NAME);
+        boolean soloRolBeneficiario = tieneRolBeneficiario && roleNames.size() == 1;
+        return new BeneficiaryEligibilityResponse(
+                usuario.getIdUsuario(),
+                usuario.isEstado(),
+                tieneRolBeneficiario,
+                soloRolBeneficiario
+        );
     }
 
     @Override

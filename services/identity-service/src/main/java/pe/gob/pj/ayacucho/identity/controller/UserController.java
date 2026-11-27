@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import pe.gob.pj.ayacucho.identity.dto.user.AssignRolesRequest;
+import pe.gob.pj.ayacucho.identity.dto.user.BeneficiaryEligibilityResponse;
 import pe.gob.pj.ayacucho.identity.dto.user.CreateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserStatusRequest;
@@ -79,6 +80,13 @@ public class UserController {
     @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<UserResponse> getUserById(@PathVariable UUID id) {
         UserResponse response = userService.getUserById(id);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/{id}/beneficiary-eligibility")
+    @PreAuthorize("hasAuthority('BENEFICIARIO_VINCULAR_USUARIO')")
+    public ResponseEntity<BeneficiaryEligibilityResponse> getBeneficiaryEligibility(@PathVariable UUID id) {
+        BeneficiaryEligibilityResponse response = userService.getBeneficiaryEligibility(id);
         return ResponseEntity.ok(response);
     }
 

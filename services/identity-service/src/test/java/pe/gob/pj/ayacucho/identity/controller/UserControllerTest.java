@@ -15,6 +15,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import pe.gob.pj.ayacucho.identity.config.SecurityConfig;
 import pe.gob.pj.ayacucho.identity.dto.user.AssignRolesRequest;
+import pe.gob.pj.ayacucho.identity.dto.user.BeneficiaryEligibilityResponse;
 import pe.gob.pj.ayacucho.identity.dto.user.CreateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserStatusRequest;
@@ -342,6 +343,71 @@ class UserControllerTest {
                             .content(objectMapper.writeValueAsString(request)))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.type", is("urn:pj-ayacucho:problem:role-not-found")))
+                    .andExpect(jsonPath("$.status", is(404)));
+        }
+    }
+
+    @Nested
+    @DisplayName("6. Verificación de elegibilidad de beneficiario (GET /api/v1/users/{id}/beneficiary-eligibility)")
+    class BeneficiaryEligibilityEndpointsTests {
+
+        @Test
+        @DisplayName("Sin autenticación retorna HTTP 401")
+        void unauthenticatedReturns401() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/" + UUID.randomUUID() + "/beneficiary-eligibility"))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @WithMockUser(roles = "ADMINISTRADOR")
+        @DisplayName("ADMINISTRADOR sin permiso BENEFICIARIO_VINCULAR_USUARIO es rechazado con HTTP 403 (sin bypass)")
+        void adminWithoutLinkingPermissionGets403() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/" + UUID.randomUUID() + "/beneficiary-eligibility"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.type", is("https://pj.ayacucho.gob.pe/errors/forbidden")))
+                    .andExpect(jsonPath("$.status", is(403)));
+        }
+
+        @Test
+        @WithMockUser(authorities = {"DEPOSITO_VALIDAR", "BENEFICIARIO_EXPEDIENTE_CONSULTAR"})
+        @DisplayName("Otros roles sin BENEFICIARIO_VINCULAR_USUARIO reciben HTTP 403")
+        void otherAuthoritiesGet403() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/" + UUID.randomUUID() + "/beneficiary-eligibility"))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @WithMockUser(authorities = "BENEFICIARIO_VINCULAR_USUARIO")
+        @DisplayName("Con BENEFICIARIO_VINCULAR_USUARIO retorna únicamente los 4 campos mínimos sin listado de roles")
+        void withPermissionReturnsMinimalEligibilityDto() throws Exception {
+            UUID targetId = UUID.randomUUID();
+            BeneficiaryEligibilityResponse dto = new BeneficiaryEligibilityResponse(
+                    targetId, true, true, true
+            );
+
+            when(userService.getBeneficiaryEligibility(targetId)).thenReturn(dto);
+
+            mockMvc.perform(get(BASE_URL + "/" + targetId + "/beneficiary-eligibility"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.idUsuario", is(targetId.toString())))
+                    .andExpect(jsonPath("$.activo", is(true)))
+                    .andExpect(jsonPath("$.tieneRolBeneficiario", is(true)))
+                    .andExpect(jsonPath("$.soloRolBeneficiario", is(true)))
+                    .andExpect(jsonPath("$.roles").doesNotExist())
+                    .andExpect(jsonPath("$.correo").doesNotExist())
+                    .andExpect(jsonPath("$.username").doesNotExist());
+        }
+
+        @Test
+        @WithMockUser(authorities = "BENEFICIARIO_VINCULAR_USUARIO")
+        @DisplayName("Usuario inexistente retorna HTTP 404 RFC 7807")
+        void nonExistentUserReturns404() throws Exception {
+            UUID missingId = UUID.randomUUID();
+            when(userService.getBeneficiaryEligibility(missingId))
+                    .thenThrow(new UserNotFoundException("Usuario no encontrado"));
+
+            mockMvc.perform(get(BASE_URL + "/" + missingId + "/beneficiary-eligibility"))
+                    .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.status", is(404)));
         }
     }

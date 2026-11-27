@@ -16,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import pe.gob.pj.ayacucho.identity.domain.Rol;
 import pe.gob.pj.ayacucho.identity.domain.Usuario;
 import pe.gob.pj.ayacucho.identity.dto.user.AssignRolesRequest;
+import pe.gob.pj.ayacucho.identity.dto.user.BeneficiaryEligibilityResponse;
 import pe.gob.pj.ayacucho.identity.dto.user.CreateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserStatusRequest;
@@ -543,6 +544,71 @@ class UserServiceTest {
             assertThat((Set<String>) details.get("rolesAgregados")).containsExactly("PERSONAL_JUDICIAL");
             assertThat((Set<String>) details.get("rolesRevocados")).containsExactly("PERSONAL_VALIDADOR");
             assertThat(details.get("asignadoPor")).isEqualTo("admin.principal");
+        }
+    }
+
+    @Nested
+    @DisplayName("6. Elegibilidad para vinculación de beneficiario (getBeneficiaryEligibility)")
+    class BeneficiaryEligibilityTests {
+
+        @Test
+        @DisplayName("Retorna elegible cuando el usuario está activo y tiene exclusivamente rol BENEFICIARIO")
+        void returnsEligibleWhenActiveAndOnlyBeneficiaryRole() {
+            UUID userId = UUID.randomUUID();
+            Usuario usuario = new Usuario("Rosa", "Flores", "rflores", "rflores@example.test", "hash");
+            usuario.setIdUsuario(userId);
+            usuario.setEstado(true);
+            usuario.addRol(new Rol("BENEFICIARIO", "Justiciable"));
+
+            when(usuarioRepository.findById(userId)).thenReturn(Optional.of(usuario));
+
+            BeneficiaryEligibilityResponse res = userService.getBeneficiaryEligibility(userId);
+
+            assertThat(res.idUsuario()).isEqualTo(userId);
+            assertThat(res.activo()).isTrue();
+            assertThat(res.tieneRolBeneficiario()).isTrue();
+            assertThat(res.soloRolBeneficiario()).isTrue();
+        }
+
+        @Test
+        @DisplayName("Indica soloRolBeneficiario=false ante cuenta híbrida o usuario sin rol BENEFICIARIO y activo=false si inactivo")
+        void detectsInactiveOrHybridOrInternalAccounts() {
+            UUID hybridId = UUID.randomUUID();
+            Usuario hybrid = new Usuario("Luis", "Gomez", "lgomez", "lgomez@example.test", "hash");
+            hybrid.setIdUsuario(hybridId);
+            hybrid.setEstado(true);
+            hybrid.addRol(new Rol("BENEFICIARIO", "Justiciable"));
+            hybrid.addRol(new Rol("PERSONAL_JUDICIAL", "Staff"));
+
+            when(usuarioRepository.findById(hybridId)).thenReturn(Optional.of(hybrid));
+
+            BeneficiaryEligibilityResponse hybridRes = userService.getBeneficiaryEligibility(hybridId);
+            assertThat(hybridRes.activo()).isTrue();
+            assertThat(hybridRes.tieneRolBeneficiario()).isTrue();
+            assertThat(hybridRes.soloRolBeneficiario()).isFalse();
+
+            UUID inactiveId = UUID.randomUUID();
+            Usuario inactive = new Usuario("Ana", "Quispe", "aquispe", "aquispe@example.test", "hash");
+            inactive.setIdUsuario(inactiveId);
+            inactive.setEstado(false);
+            inactive.addRol(new Rol("BENEFICIARIO", "Justiciable"));
+
+            when(usuarioRepository.findById(inactiveId)).thenReturn(Optional.of(inactive));
+
+            BeneficiaryEligibilityResponse inactiveRes = userService.getBeneficiaryEligibility(inactiveId);
+            assertThat(inactiveRes.activo()).isFalse();
+            assertThat(inactiveRes.tieneRolBeneficiario()).isTrue();
+            assertThat(inactiveRes.soloRolBeneficiario()).isTrue();
+        }
+
+        @Test
+        @DisplayName("Lanza UserNotFoundException si el usuario no existe")
+        void throwsWhenUserNotFound() {
+            UUID missingId = UUID.randomUUID();
+            when(usuarioRepository.findById(missingId)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> userService.getBeneficiaryEligibility(missingId))
+                    .isInstanceOf(UserNotFoundException.class);
         }
     }
 }

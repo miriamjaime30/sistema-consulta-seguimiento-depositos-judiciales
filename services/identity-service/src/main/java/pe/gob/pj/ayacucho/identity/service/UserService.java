@@ -3,6 +3,7 @@ package pe.gob.pj.ayacucho.identity.service;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import pe.gob.pj.ayacucho.identity.dto.user.AssignRolesRequest;
+import pe.gob.pj.ayacucho.identity.dto.user.BeneficiaryEligibilityResponse;
 import pe.gob.pj.ayacucho.identity.dto.user.CreateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserRequest;
 import pe.gob.pj.ayacucho.identity.dto.user.UpdateUserStatusRequest;
@@ -21,6 +22,8 @@ public interface UserService {
     Page<UserResponse> listUsers(Pageable pageable);
 
     UserResponse getUserById(UUID id);
+
+    BeneficiaryEligibilityResponse getBeneficiaryEligibility(UUID id);
 
     UserResponse updateUser(UUID id, UpdateUserRequest request, UserPrincipal currentUser, String ipAddress);
 
