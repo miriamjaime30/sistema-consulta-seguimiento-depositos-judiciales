@@ -2,6 +2,8 @@ package pe.gob.pj.ayacucho.judicial.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSSigner;
@@ -41,6 +43,7 @@ import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRe
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
+import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfManifest;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -56,11 +59,16 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.ByteArrayInputStream;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.sql.Timestamp;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -193,6 +201,10 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        if (!postgres.isRunning()) {
+            postgres.start();
+        }
+        createReportRuntimeRoleForMigrations();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
@@ -202,6 +214,16 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         registry.add("security.jwt.jwks-uri", () -> "http://127.0.0.1:" + jwksPort + "/.well-known/jwks.json");
         registry.add("app.outbox.publisher.enabled", () -> "false");
         registry.add("app.outbox.sweeper.enabled", () -> "false");
+    }
+
+    private static void createReportRuntimeRoleForMigrations() {
+        try (Connection connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @BeforeEach
@@ -402,6 +424,29 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         return HTTP.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    private HttpResponse<byte[]> gatewayGetBytes(String pathAndQuery, String bearerToken) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + gatewayPort + pathAndQuery))
+                .timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + bearerToken)
+                .GET()
+                .build();
+        return HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static String pdfText(byte[] bytes) throws Exception {
+        PdfReader reader = new PdfReader(new ByteArrayInputStream(bytes));
+        try {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            StringBuilder text = new StringBuilder();
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                text.append(extractor.getTextFromPage(page)).append('\n');
+            }
+            return text.toString();
+        } finally {
+            reader.close();
+        }
+    }
+
     private HttpResponse<String> gatewayPost(String path, String bearerToken, String jsonBody) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + gatewayPort + path))
                 .timeout(Duration.ofSeconds(10))
@@ -568,7 +613,9 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
                 "/api/v1/mis-expedientes/" + expCompartido.getIdExpediente(),
                 "/api/v1/mis-depositos",
                 "/api/v1/mis-depositos/" + depB1,
-                "/api/v1/mis-depositos/" + depB1 + "/historial"
+                "/api/v1/mis-depositos/" + depB1 + "/historial",
+                "/api/v1/mis-depositos/reporte-pdf",
+                "/api/v1/mis-expedientes/" + expCompartido.getIdExpediente() + "/reporte-pdf"
         );
 
         // A. Sin token, expirado o firma inválida -> 401 RFC 7807 desde Gateway
@@ -629,6 +676,25 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(expAjeno.headers().firstValue("Content-Type").orElse("")).contains("application/problem+json");
         assertThat(expAjeno.headers().firstValue(CORRELATION_HEADER).orElse("")).isEqualTo("e2e-b1-portal-001");
 
+        // Los dos endpoints PDF usan JWT real y el alcance de beneficiario autenticado.
+        HttpResponse<byte[]> pdfB1 = gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB1);
+        assertThat(pdfB1.statusCode()).isEqualTo(200);
+        assertThat(pdfB1.headers().firstValue("Content-Type").orElse("")).startsWith("application/pdf");
+        assertThat(pdfB1.headers().firstValue("X-Report-SHA256").orElse("")).matches("[0-9a-f]{64}");
+        assertThat(pdfB1.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        String textoB1 = pdfText(pdfB1.body());
+        assertThat(textoB1).contains("E2E-B1-001", "Rosa E2E", ReportePdfManifest.MARCA_AGUA)
+                .doesNotContain("E2E-B2-002", "Carlos E2E", "E2E-NULL-003", "E2E-MANUAL-004");
+
+        HttpResponse<byte[]> pdfExpB1 = gatewayGetBytes(
+                "/api/v1/mis-expedientes/" + expCompartido.getIdExpediente() + "/reporte-pdf", tokenB1);
+        assertThat(pdfExpB1.statusCode()).isEqualTo(200);
+        assertThat(pdfText(pdfExpB1.body())).contains("E2E-B1-001").doesNotContain("E2E-B2-002");
+        HttpResponse<String> pdfExpAjenoB1 = gatewayGet(
+                "/api/v1/mis-expedientes/" + expSoloB2.getIdExpediente() + "/reporte-pdf", tokenB1, Map.of());
+        assertThat(pdfExpAjenoB1.statusCode()).isEqualTo(404);
+        assertThat(pdfExpAjenoB1.headers().firstValue("Content-Type").orElse("")).contains("application/problem+json");
+
         // 3) GET /api/v1/mis-depositos (solo depB1; ?idExpediente=ajeno vacío; filtros estado)
         HttpResponse<String> misDepList = gatewayGet(
                 "/api/v1/mis-depositos?idBeneficiario=" + b2.getIdBeneficiario(), tokenB1, spoofedHeaders);
@@ -685,6 +751,28 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(b2Deps.get("content").get(0).get("idDeposito").asLong()).isEqualTo(depB2);
         assertThat(gatewayGet("/api/v1/mis-depositos/" + depB1, tokenB2, Map.of()).statusCode()).isEqualTo(404);
 
+        HttpResponse<byte[]> pdfB2 = gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB2);
+        assertThat(pdfB2.statusCode()).isEqualTo(200);
+        assertThat(pdfText(pdfB2.body())).contains("E2E-B2-002", "Carlos E2E")
+                .doesNotContain("E2E-B1-001", "Rosa E2E", "E2E-NULL-003", "E2E-MANUAL-004");
+
+        assertThat(gatewayGetBytes("/api/v1/mis-expedientes/" + expCompartido.getIdExpediente() + "/reporte-pdf", tokenB2).statusCode())
+                .isEqualTo(200);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_reporte_descarga WHERE id_usuario = ? AND resultado = 'EXITOSO'",
+                Integer.class, u1)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_reporte_descarga WHERE id_usuario = ? AND resultado = 'EXITOSO'",
+                Integer.class, u2)).isEqualTo(2);
+
+        // Revocar asociación del beneficiario B1 en PostgreSQL 16: deja de acceder al expediente y sus evidencias.
+        jdbcTemplate.update("UPDATE beneficiario_expediente SET estado_asociacion = 'REVOCADO', autorizado = FALSE, fecha_fin = CURRENT_TIMESTAMP WHERE id_beneficiario = ? AND id_expediente = ?",
+                b1.getIdBeneficiario(), expCompartido.getIdExpediente());
+        assertThat(gatewayGet("/api/v1/mis-expedientes/" + expCompartido.getIdExpediente() + "/reporte-pdf", tokenB1, Map.of())
+                .statusCode()).isEqualTo(404);
+        String pdfB1PostRevocacion = pdfText(gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB1).body());
+        assertThat(pdfB1PostRevocacion).doesNotContain("E2E-B1-001").contains("A la fecha de emisi");
+
         // Beneficiario bloqueado en endpoints internos vía Gateway -> 403
         assertThat(gatewayGet("/api/v1/depositos/" + depB1, tokenB1, Map.of()).statusCode()).isEqualTo(403);
         assertThat(gatewayGet("/api/v1/expedientes/" + expCompartido.getIdExpediente(), tokenB1, Map.of()).statusCode()).isEqualTo(403);
@@ -728,6 +816,10 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(reg1.statusCode()).isEqualTo(201);
         long idSol1 = objectMapper.readTree(reg1.body()).get("idSolicitudCambio").asLong();
 
+        String pdfDurantePendiente = pdfText(gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB).body());
+        assertThat(pdfDurantePendiente).contains("E2E-VER-010", "Juzgado Inicial E2E V1")
+                .doesNotContain("2do Juzgado Modificado E2E V2");
+
         assertThat(objectMapper.readTree(gatewayGet("/api/v1/mis-depositos/" + idDeposito, tokenB, Map.of()).body())
                 .get("idVersionVigente").asLong()).isEqualTo(idVersionV1);
 
@@ -762,6 +854,9 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(detV2.get("organoJurisdiccional").asText()).isEqualTo("2do Juzgado Modificado E2E V2");
         assertThat(detV2.get("verificado").asBoolean()).isFalse();
         assertThat(detV2.hasNonNull("fechaUltimaVerificacion")).isFalse();
+        String pdfV2 = pdfText(gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB).body());
+        assertThat(pdfV2).contains("E2E-VER-010", "2do Juzgado Modificado E2E", "V2")
+                .doesNotContain("Juzgado Inicial E2E V1");
 
         // 3. Versión v3 huérfana en PG16 sin solicitud propia: las aprobadas de v1/v2 NO la acreditan
         jdbcTemplate.update("UPDATE deposito_version SET es_vigente = FALSE WHERE id_version = ?", idVersionV2);
@@ -774,6 +869,8 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(gatewayGet("/api/v1/mis-depositos/" + idDeposito + "/historial", tokenB, Map.of()).statusCode()).isEqualTo(404);
         assertThat(objectMapper.readTree(gatewayGet("/api/v1/mis-depositos", tokenB, Map.of()).body())
                 .get("totalElements").asLong()).isZero();
+        String pdfV3Huerfana = pdfText(gatewayGetBytes("/api/v1/mis-depositos/reporte-pdf", tokenB).body());
+        assertThat(pdfV3Huerfana).doesNotContain("E2E-VER-010", "Juzgado No Aprobado V3");
 
         // 4. Desvinculación real vía API Gateway -> persiste NULL en PostgreSQL 16 y corta de inmediato (403) los 5 endpoints
         HttpResponse<String> desvincularRes = gatewayPost(
