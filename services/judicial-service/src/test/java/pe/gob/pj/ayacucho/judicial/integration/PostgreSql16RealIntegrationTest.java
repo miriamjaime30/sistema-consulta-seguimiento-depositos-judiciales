@@ -3,7 +3,9 @@ package pe.gob.pj.ayacucho.judicial.integration;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIf;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 
 import javax.sql.DataSource;
@@ -19,43 +21,56 @@ import static org.junit.jupiter.api.Assertions.*;
  * Valida migración Flyway V1, verificación de esquema, inmutabilidad de tablas,
  * invariantes de Outbox y privilegios efectivos de judicial_app y judicial_admin.
  */
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@EnabledIf("isPostgreSqlAvailable")
+@Testcontainers
 public class PostgreSql16RealIntegrationTest {
 
-    static boolean isPostgreSqlAvailable() {
-        try (java.net.Socket s = new java.net.Socket()) {
-            s.connect(new java.net.InetSocketAddress("127.0.0.1", 5433), 500);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static final String JDBC_URL = "jdbc:postgresql://127.0.0.1:5433/test_judicial_db";
-    private static final String ADMIN_USER = "judicial_admin";
-    private static final String ADMIN_PASS = "judicial_admin_pass";
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("test_judicial_db")
+            .withUsername("postgres")
+            .withPassword("postgres");
     private static final String APP_USER = "judicial_app";
-    private static final String APP_PASS = "judicial_app_pass";
+    private static final String APP_PASS = "judicial_app_fixture_pass";
 
     private static DataSource adminDataSource;
     private static DataSource appDataSource;
 
     @BeforeAll
-    static void setUpDataSources() {
+    static void setUpDataSources() throws SQLException {
         adminDataSource = DataSourceBuilder.create()
-                .url(JDBC_URL)
-                .username(ADMIN_USER)
-                .password(ADMIN_PASS)
+                .url(POSTGRES.getJdbcUrl())
+                .username(POSTGRES.getUsername())
+                .password(POSTGRES.getPassword())
                 .driverClassName("org.postgresql.Driver")
                 .build();
 
+        try (Connection connection = adminDataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app LOGIN PASSWORD '" + APP_PASS + "'");
+        }
+
         appDataSource = DataSourceBuilder.create()
-                .url(JDBC_URL)
+                .url(POSTGRES.getJdbcUrl())
                 .username(APP_USER)
                 .password(APP_PASS)
                 .driverClassName("org.postgresql.Driver")
                 .build();
+
+        Flyway flyway = Flyway.configure()
+                .dataSource(adminDataSource)
+                .locations("classpath:db/migration")
+                .load();
+        MigrateResult migration = flyway.migrate();
+        assertTrue(migration.success, "La migración Flyway V1–V13 debió ser exitosa");
+        assertEquals(13, migration.migrationsExecuted, "La preparación debe aplicar V1–V13 una sola vez");
+
+        try (Connection connection = adminDataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT success FROM flyway_schema_history WHERE version = '13'");
+             ResultSet result = statement.executeQuery()) {
+            assertTrue(result.next(), "Debe existir registro de versión 13 en flyway_schema_history");
+            assertTrue(result.getBoolean("success"), "V13 debe haber terminado correctamente");
+        }
     }
 
     // =========================================================================
@@ -63,8 +78,7 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(1)
-    @DisplayName("01. Flyway ejecuta exitosamente la migración V1 y es idempotente")
+    @DisplayName("01. Flyway V1–V13 está aplicada e idempotente")
     void test01_flywayMigrateAndIdempotency() {
         Flyway flyway = Flyway.configure()
                 .dataSource(adminDataSource)
@@ -135,7 +149,6 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(2)
     @DisplayName("02. Verificar existencia de las 10 tablas, vista auditoria, triggers e índices")
     void test02_verificarEstructurasEsquema() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
@@ -279,7 +292,6 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(3)
     @DisplayName("03. deposito_version: Permite cambio de es_vigente pero rechaza cambios sustantivos y DELETE")
     void test03_inmutabilidadDepositoVersion() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
@@ -448,7 +460,6 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(4)
     @DisplayName("04. historial_deposito y auditoria_judicial prohiben UPDATE y DELETE; tablas maestras prohiben DELETE")
     void test04_inmutabilidadHistorialAuditoriaYMaestras() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
@@ -575,7 +586,6 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(5)
     @DisplayName("05. outbox_event: Estados válidos admitidos y combinaciones incoherentes rechazadas")
     void test05_outboxInvariantesSql() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
@@ -747,26 +757,26 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(6)
     @DisplayName("06. Privilegios efectivos: judicial_app limitado a DML autorizado; DDL y DELETE denegados")
     void test06_privilegiosEfectivosJudicialApp() throws SQLException {
-        // Otorgar permisos canónicos del modelo a judicial_app como judicial_admin
-        try (Connection adminConn = adminDataSource.getConnection();
-             Statement st = adminConn.createStatement()) {
-            st.execute("GRANT USAGE ON SCHEMA public TO judicial_app");
-            st.execute("GRANT SELECT, INSERT, UPDATE ON expediente, beneficiario, beneficiario_expediente, deposito_judicial, solicitud_cambio TO judicial_app");
-            st.execute("GRANT SELECT, INSERT ON historial_deposito, auditoria_judicial TO judicial_app");
-            st.execute("GRANT SELECT, INSERT ON deposito_version TO judicial_app");
-            st.execute("GRANT UPDATE (es_vigente) ON deposito_version TO judicial_app");
-            st.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON outbox_event TO judicial_app");
-            st.execute("GRANT SELECT ON auditoria TO judicial_app");
-            st.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO judicial_app");
-        }
+        try {
+            // Otorgar permisos canónicos del modelo a judicial_app como judicial_admin
+            try (Connection adminConn = adminDataSource.getConnection();
+                 Statement st = adminConn.createStatement()) {
+                st.execute("GRANT USAGE ON SCHEMA public TO judicial_app");
+                st.execute("GRANT SELECT, INSERT, UPDATE ON expediente, beneficiario, beneficiario_expediente, deposito_judicial, solicitud_cambio TO judicial_app");
+                st.execute("GRANT SELECT, INSERT ON historial_deposito, auditoria_judicial TO judicial_app");
+                st.execute("GRANT SELECT, INSERT ON deposito_version TO judicial_app");
+                st.execute("GRANT UPDATE (es_vigente) ON deposito_version TO judicial_app");
+                st.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON outbox_event TO judicial_app");
+                st.execute("GRANT SELECT ON auditoria TO judicial_app");
+                st.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO judicial_app");
+            }
 
-        // Conectar como judicial_app y probar privilegios
-        try (Connection appConn = appDataSource.getConnection()) {
-            appConn.setAutoCommit(false);
-            try {
+            // Conectar como judicial_app y probar privilegios
+            try (Connection appConn = appDataSource.getConnection()) {
+                appConn.setAutoCommit(false);
+                try {
                 // 1. SELECT en vista auditoria permitido
                 try (Statement st = appConn.createStatement();
                      ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM auditoria")) {
@@ -842,8 +852,22 @@ public class PostgreSql16RealIntegrationTest {
                 appConn.rollback(sp5);
                 assertEquals("42501", exDrop.getSQLState(), "DROP TABLE debe arrojar 42501");
 
-            } finally {
-                appConn.rollback();
+                } finally {
+                    appConn.rollback();
+                }
+            }
+        } finally {
+            // Retirar exclusivamente los privilegios temporales de esta prueba, incluso ante fallos.
+            try (Connection adminConn = adminDataSource.getConnection();
+                 Statement st = adminConn.createStatement()) {
+                st.execute("REVOKE USAGE ON SCHEMA public FROM judicial_app");
+                st.execute("REVOKE SELECT, INSERT, UPDATE ON expediente, beneficiario, beneficiario_expediente, deposito_judicial, solicitud_cambio FROM judicial_app");
+                st.execute("REVOKE SELECT, INSERT ON historial_deposito, auditoria_judicial FROM judicial_app");
+                st.execute("REVOKE SELECT, INSERT ON deposito_version FROM judicial_app");
+                st.execute("REVOKE UPDATE (es_vigente) ON deposito_version FROM judicial_app");
+                st.execute("REVOKE SELECT, INSERT, UPDATE, DELETE ON outbox_event FROM judicial_app");
+                st.execute("REVOKE SELECT ON auditoria FROM judicial_app");
+                st.execute("REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM judicial_app");
             }
         }
     }
@@ -853,7 +877,6 @@ public class PostgreSql16RealIntegrationTest {
     // =========================================================================
 
     @Test
-    @Order(7)
     @DisplayName("07. outbox_event: Garantizar unicidad de aggregate_version para eventos v2 (Casos A-F)")
     void test07_unicidadOutboxV2() throws SQLException {
         try (Connection conn = adminDataSource.getConnection()) {
