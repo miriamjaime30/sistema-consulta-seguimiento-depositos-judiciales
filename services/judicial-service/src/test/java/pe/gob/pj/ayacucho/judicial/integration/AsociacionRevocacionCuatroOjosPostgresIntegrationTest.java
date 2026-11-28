@@ -44,6 +44,10 @@ import pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudDuplicadaException;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -83,11 +87,22 @@ class AsociacionRevocacionCuatroOjosPostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        prepareRuntimeRole();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+    }
+
+    private static void prepareRuntimeRole() {
+        if (!postgres.isRunning()) postgres.start();
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @Autowired
@@ -162,12 +177,12 @@ class AsociacionRevocacionCuatroOjosPostgresIntegrationTest {
 
     @Test
     @Order(1)
-    @DisplayName("01. Flyway V1–V6 desde BD vacía, restricciones CHECK, FK y triggers anti-borrado")
+    @DisplayName("01. Flyway V1–V13 desde BD vacía, restricciones CHECK, FK y triggers anti-borrado")
     void migracionesV1AV6YRestriccionesSqlEnPostgreSql16() {
         Integer appliedCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6')",
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6','7','8','9','10','11','12','13')",
                 Integer.class);
-        assertThat(appliedCount).isEqualTo(6);
+        assertThat(appliedCount).isEqualTo(13);
 
         // Idempotencia Flyway
         Flyway flyway = Flyway.configure()

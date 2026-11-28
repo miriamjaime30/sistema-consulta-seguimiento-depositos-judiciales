@@ -45,6 +45,10 @@ import pe.gob.pj.ayacucho.judicial.security.JwtTokenValidator;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -65,7 +69,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * TASK-JUD-DEP-03 (H-CON-05): Integración real con PostgreSQL 16 (Flyway V1–V9)
+ * TASK-JUD-DEP-03 (H-CON-05): Integración real con PostgreSQL 16 (Flyway V1–V13)
  * validando restricciones SQL (chk_solicitud_objetivo, uq_solicitud_deposito_abierta),
  * concurrencia, validaciones por TipoCambio y preservación de REVOCACION_ASOCIACION y triggers V1–V8.
  */
@@ -85,11 +89,22 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        prepareRuntimeRole();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+    }
+
+    private static void prepareRuntimeRole() {
+        if (!postgres.isRunning()) postgres.start();
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @Autowired private MockMvc mockMvc;
@@ -145,12 +160,12 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
 
     @Test
     @Order(1)
-    @DisplayName("01. Flyway V1–V9, índice uq_solicitud_deposito_abierta y preservación de restricciones V1–V8")
+    @DisplayName("01. Flyway V1–V13, índice uq_solicitud_deposito_abierta y preservación de restricciones V1–V8")
     void verificarMigracionV9YRestriccionesExistentes() {
         Integer applied = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6','7','8','9')",
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6','7','8','9','10','11','12','13')",
                 Integer.class);
-        assertThat(applied).isEqualTo(9);
+        assertThat(applied).isEqualTo(13);
 
         String idxDeposito = jdbcTemplate.queryForObject(
                 "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'solicitud_cambio' AND indexname = 'uq_solicitud_deposito_abierta'",

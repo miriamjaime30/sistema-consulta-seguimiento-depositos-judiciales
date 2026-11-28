@@ -66,6 +66,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -99,7 +103,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * TASK-JUD-DEP-05-IMPLEMENT: Integración real PostgreSQL 16 (Flyway V1–V12)
+ * TASK-JUD-DEP-05-IMPLEMENT: Integración real PostgreSQL 16 (Flyway V1–V13)
  * verificando aprobación transaccional de MODIFICACION_DEPOSITO con inmutabilidad financiera,
  * preservación íntegra de DepositoJudicial (incluidos versionControl y actualizadoEn),
  * semántica tri-estado sobre JSONB, consistencia financiera, comparación estricta de versión base,
@@ -157,11 +161,22 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        prepareRuntimeRole();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+    }
+
+    private static void prepareRuntimeRole() {
+        if (!postgres.isRunning()) postgres.start();
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @Autowired private MockMvc mockMvc;
@@ -232,12 +247,12 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
 
     @Test
     @Order(1)
-    @DisplayName("01. Flyway V1–V12 íntegro y preparación de datos base")
+    @DisplayName("01. Flyway V1–V13 íntegro y preparación de datos base")
     void flywayV10IntegroYPreparacionBase() {
         Integer maxVersion = jdbcTemplate.queryForObject(
                 "SELECT MAX(version::int) FROM flyway_schema_history WHERE success = TRUE",
                 Integer.class);
-        assertThat(maxVersion).isEqualTo(12);
+        assertThat(maxVersion).isEqualTo(13);
 
         Expediente exp = expedienteRepository.save(Expediente.builder()
                 .numeroExpediente("00955-2026-0-AYAC-JR-FA-01")

@@ -59,6 +59,10 @@ import pe.gob.pj.ayacucho.judicial.shared.repository.OutboxEventRepository;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
 
 import java.time.Instant;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -88,7 +92,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * TASK-JUD-DEP-04-IMPLEMENT-01: Suite de integración real PostgreSQL 16 (Flyway V1–V10)
+ * TASK-JUD-DEP-04-IMPLEMENT-01: Suite de integración real PostgreSQL 16 (Flyway V1–V13)
  * verificando aprobación transaccional de ALTA_DEPOSITO, materialización de depósito/versión/historial,
  * concurrencia con mismo número y números distintos, doble aprobación simultánea, idempotencia,
  * rollback completo ante fallos de historial/Outbox, contratos Outbox v1.0 y seguridad RBAC/RFC 7807.
@@ -145,11 +149,22 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        prepareRuntimeRole();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+    }
+
+    private static void prepareRuntimeRole() {
+        if (!postgres.isRunning()) postgres.start();
+        try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @Autowired private MockMvc mockMvc;
@@ -215,12 +230,12 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
 
     @Test
     @Order(1)
-    @DisplayName("01. Migraciones limpias V1–V10, ddl-auto=validate y preparación de expediente/asociación")
+    @DisplayName("01. Migraciones limpias V1–V13, ddl-auto=validate y preparación de expediente/asociación")
     void migracionesLimpiasYPreparacionBase() {
         Integer applied = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6','7','8','9','10')",
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = TRUE AND version IN ('1','2','3','4','5','6','7','8','9','10','11','12','13')",
                 Integer.class);
-        assertThat(applied).isEqualTo(10);
+        assertThat(applied).isEqualTo(13);
 
         Expediente exp = expedienteRepository.save(Expediente.builder()
                 .numeroExpediente("00940-2026-0-AYAC-JR-FA-01")
