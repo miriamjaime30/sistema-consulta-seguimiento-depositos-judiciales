@@ -4,18 +4,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.ReturnedMessage;
-import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.annotation.DirtiesContext;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.containers.RabbitMQContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import pe.gob.pj.ayacucho.judicial.consumer.DepositoEventoConsumer;
 import pe.gob.pj.ayacucho.judicial.consumer.IdempotentConsumerService;
 import pe.gob.pj.ayacucho.judicial.consumer.SolicitudEventoConsumer;
@@ -31,11 +38,13 @@ import pe.gob.pj.ayacucho.judicial.shared.service.OutboxPublisherService;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxSweeperService;
 
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.time.Duration;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,29 +53,68 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Suite de pruebas de integración reales de Transactional Outbox y RabbitMQ (TASK-JUD-04).
- * Ejecuta contra PostgreSQL 16 (127.0.0.1:5433) y RabbitMQ (127.0.0.1:5672) reales.
+ * Ejecuta contra PostgreSQL 16 y RabbitMQ aislados mediante Testcontainers.
  * Cubre los 15 escenarios obligatorios del diseño aprobado en TASK-JUD-04-R2.
  */
 @SpringBootTest
 @ActiveProfiles("postgres")
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@EnabledIf("isInfrastructureAvailable")
+@Testcontainers
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public class OutboxRabbitMqRealIntegrationTest {
 
-    static boolean isInfrastructureAvailable() {
-        boolean pgOk = false;
-        boolean rabbitOk = false;
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5433), 500);
-            pgOk = true;
-        } catch (Exception ignored) {
+    private static final String POSTGRES_APP_PASSWORD = "judicial_app_test_pass";
+    private static final String RABBIT_TEST_USER = "judicial_test";
+    private static final String RABBIT_TEST_PASSWORD = "judicial_test_pass";
+    private static final String RABBIT_TEST_VHOST = "/judicial-test";
+    private static final String REDELIVERY_QUEUE = "scs.judicial.test-redelivery.queue";
+
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("judicial_outbox_test")
+            .withUsername("judicial_admin")
+            .withPassword("judicial_admin_pass");
+
+    @Container
+    private static final RabbitMQContainer RABBITMQ = new RabbitMQContainer("rabbitmq:3.13-management-alpine")
+            .withVhost(RABBIT_TEST_VHOST)
+            .withUser(RABBIT_TEST_USER, RABBIT_TEST_PASSWORD)
+            .withPermission(RABBIT_TEST_VHOST, RABBIT_TEST_USER, ".*", ".*", ".*");
+
+    @DynamicPropertySource
+    static void configureContainerProperties(DynamicPropertyRegistry registry) {
+        prepareDatabaseRole();
+        if (!RABBITMQ.isRunning()) {
+            RABBITMQ.start();
         }
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5672), 500);
-            rabbitOk = true;
-        } catch (Exception ignored) {
+
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.flyway.user", POSTGRES::getUsername);
+        registry.add("spring.flyway.password", POSTGRES::getPassword);
+        registry.add("spring.rabbitmq.host", RABBITMQ::getHost);
+        registry.add("spring.rabbitmq.port", RABBITMQ::getAmqpPort);
+        registry.add("spring.rabbitmq.username", () -> RABBIT_TEST_USER);
+        registry.add("spring.rabbitmq.password", () -> RABBIT_TEST_PASSWORD);
+        registry.add("spring.rabbitmq.virtual-host", () -> RABBIT_TEST_VHOST);
+        registry.add("app.outbox.publisher.enabled", () -> false);
+        registry.add("app.outbox.publisher.fixed-delay-ms", () -> 86_400_000);
+        registry.add("app.outbox.sweeper.fixed-delay-ms", () -> 86_400_000);
+    }
+
+    private static void prepareDatabaseRole() {
+        if (!POSTGRES.isRunning()) {
+            POSTGRES.start();
         }
-        return pgOk && rabbitOk;
+        try (java.sql.Connection connection = DriverManager.getConnection(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app LOGIN PASSWORD '" + POSTGRES_APP_PASSWORD + "'");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo crear judicial_app antes de inicializar Spring/Flyway", failure);
+        }
     }
 
     @Autowired
@@ -88,13 +136,10 @@ public class OutboxRabbitMqRealIntegrationTest {
     private IdempotentConsumerService idempotentConsumerService;
 
     @Autowired
-    private DepositoEventoConsumer depositoConsumer;
-
-    @Autowired
-    private SolicitudEventoConsumer solicitudConsumer;
-
-    @Autowired
     private RabbitTemplate rabbitTemplate;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -106,22 +151,87 @@ public class OutboxRabbitMqRealIntegrationTest {
     private OutboxMetrics outboxMetrics;
 
     @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meterRegistry;
+
+    @Autowired
+    private RabbitListenerEndpointRegistry listenerRegistry;
+
+    @Autowired
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
     private RabbitAdmin rabbitAdmin;
+    private final Set<UUID> testOutboxEventIds = new LinkedHashSet<>();
+    private final Set<pe.gob.pj.ayacucho.judicial.shared.domain.MensajeConsumidoId> testConsumptionIds = new LinkedHashSet<>();
+
+    @BeforeAll
+    void verifyInfrastructureAndMigration() {
+        assertTrue(POSTGRES.isRunning(), "PostgreSQL Testcontainer debe estar activo antes del contexto");
+        assertTrue(RABBITMQ.isRunning(), "RabbitMQ Testcontainer debe estar activo antes del contexto");
+        assertEquals(RABBIT_TEST_VHOST,
+                ((org.springframework.amqp.rabbit.connection.CachingConnectionFactory) rabbitTemplate.getConnectionFactory()).getVirtualHost(),
+                "Spring debe conectarse al virtual host aislado");
+        rabbitAdmin = new RabbitAdmin(rabbitTemplate);
+        rabbitAdmin.initialize();
+        assertNotNull(rabbitAdmin.getQueueProperties(JudicialEventRouting.QUEUE_DEPOSITOS));
+        assertNotNull(rabbitAdmin.getQueueProperties(JudicialEventRouting.DLQ_DEPOSITOS));
+
+        Integer appliedMigrations = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM flyway_schema_history
+                WHERE success = TRUE
+                  AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13')
+                """, Integer.class);
+        assertEquals(13, appliedMigrations, "Spring Flyway debe aplicar V1–V13 en PostgreSQL 16");
+        Boolean v13Succeeded = jdbcTemplate.queryForObject(
+                "SELECT success FROM flyway_schema_history WHERE version = '13'", Boolean.class);
+        assertEquals(Boolean.TRUE, v13Succeeded, "V13 debe figurar como exitosa");
+    }
+
+    @AfterAll
+    void stopSpringBeforeContainers() {
+        listenerRegistry.stop();
+        assertFalse(listenerRegistry.isRunning(), "Los listeners deben detenerse antes de RabbitMQ");
+    }
 
     @BeforeEach
     void setUp() {
         this.transactionTemplate = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         this.rabbitAdmin = new RabbitAdmin(rabbitTemplate);
-        depositoConsumer.resetCounts();
-        solicitudConsumer.resetCounts();
+        this.testOutboxEventIds.clear();
+        this.testConsumptionIds.clear();
+    }
+
+    @AfterEach
+    void cleanOnlyTestRecords() {
+        for (pe.gob.pj.ayacucho.judicial.shared.domain.MensajeConsumidoId id : testConsumptionIds) {
+            mensajeConsumidoRepository.deleteById(id);
+        }
+        for (UUID id : testOutboxEventIds) {
+            outboxEventRepository.deleteById(id);
+        }
+    }
+
+    private void trackOutboxEvent(UUID eventId) {
+        testOutboxEventIds.add(eventId);
+    }
+
+    private void trackConsumption(String consumerId, UUID eventId) {
+        testConsumptionIds.add(new pe.gob.pj.ayacucho.judicial.shared.domain.MensajeConsumidoId(consumerId, eventId));
+    }
+
+    private void awaitConsumption(String consumerId, UUID eventId) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(consumerId, eventId)
+                && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(consumerId, eventId),
+                "El listener debe confirmar en PostgreSQL el evento propio " + eventId);
     }
 
     // ── 1. Publicación Exitosa con ACK Correlacionado ─────────────────────────
     @Test
-    @Order(1)
     @DisplayName("01. Publicación exitosa de evento hacia RabbitMQ con confirmación ACK correlacionada")
     void test01_publicacionExitosaConAck() throws Exception {
         UUID correlationId = UUID.randomUUID();
@@ -132,12 +242,13 @@ public class OutboxRabbitMqRealIntegrationTest {
                 "{\"idDeposito\":2001,\"monto\":1500.50}",
                 correlationId
         );
+        trackOutboxEvent(evento.getIdEvento());
         assertNotNull(evento.getIdEvento());
         assertEquals(EstadoPublicacion.PENDIENTE, evento.getEstadoPublicacion());
 
         // Ejecutar publicación
         int publicados = publisherService.publicarEventosPendientes();
-        assertTrue(publicados >= 1, "Al menos un evento debió ser publicado");
+        assertEquals(1, publicados, "El publisher debe procesar únicamente el evento propio de esta prueba");
 
         // Verificar estado persistido en PostgreSQL
         Optional<OutboxEvent> optPublicado = outboxEventRepository.findById(evento.getIdEvento());
@@ -149,11 +260,12 @@ public class OutboxRabbitMqRealIntegrationTest {
         assertNull(persistido.getTokenLease(), "token_lease debe limpiarse tras el asentamiento");
         assertNull(persistido.getReservadoPor(), "reservado_por debe ser null");
         assertEquals(correlationId, persistido.getCorrelationId(), "correlation_id debe permanecer intacto");
+        trackConsumption(DepositoEventoConsumer.CONSUMER_ID, evento.getIdEvento());
+        awaitConsumption(DepositoEventoConsumer.CONSUMER_ID, evento.getIdEvento());
     }
 
     // ── 2. Mensaje No Enrutable y Publisher Returns ───────────────────────────
     @Test
-    @Order(2)
     @DisplayName("02. Mensaje no enrutable activa Publisher Return (mandatory=true) y detecta falta de destino")
     void test02_mensajeNoEnrutableYPublisherReturn() throws Exception {
         CorrelationData correlationData = new CorrelationData(UUID.randomUUID().toString());
@@ -179,7 +291,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 3. Recuperación tras Confirmación Perdida ─────────────────────────────
     @Test
-    @Order(3)
     @DisplayName("03. Recuperación tras confirmación perdida: lease expira y Sweeper lo retorna a PENDIENTE")
     void test03_recuperacionConfirmacionPerdida() {
         UUID idEvento = UUID.randomUUID();
@@ -201,11 +312,12 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(0)
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(idEvento);
         outboxEventRepository.save(eventoZombie);
 
         // Sweeper recupera el evento
         int recuperados = sweeperService.barrerLeasesExpirados();
-        assertTrue(recuperados >= 1);
+        assertEquals(1, recuperados, "El sweeper debe recuperar únicamente el lease propio de esta prueba");
 
         OutboxEvent persistido = outboxEventRepository.findById(idEvento).orElseThrow();
         assertEquals(EstadoPublicacion.PENDIENTE, persistido.getEstadoPublicacion());
@@ -215,7 +327,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 4. Expiración de Lease y Sweeper ──────────────────────────────────────
     @Test
-    @Order(4)
     @DisplayName("04. Expiración de lease durante publicación es detectada y reprogramada con Full Jitter")
     void test04_expiracionLeaseYSweeper() {
         UUID idEvento = UUID.randomUUID();
@@ -234,10 +345,11 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(1)
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(idEvento);
         outboxEventRepository.save(evento);
 
         int recuperados = sweeperService.barrerLeasesExpirados();
-        assertTrue(recuperados >= 1);
+        assertEquals(1, recuperados, "El sweeper debe recuperar únicamente el lease propio de esta prueba");
 
         OutboxEvent actualizado = outboxEventRepository.findById(idEvento).orElseThrow();
         assertEquals(EstadoPublicacion.PENDIENTE, actualizado.getEstadoPublicacion());
@@ -248,7 +360,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 5. Rechazo de Worker Zombie ───────────────────────────────────────────
     @Test
-    @Order(5)
     @DisplayName("05. Rechazo de Worker Zombie: confirmación tardía afecta 0 filas tras revocación de lease")
     void test05_rechazoWorkerZombie() {
         UUID idEvento = UUID.randomUUID();
@@ -270,10 +381,12 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(0)
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(idEvento);
         outboxEventRepository.save(evento);
 
         // 2. Sweeper revoca el lease
-        sweeperService.barrerLeasesExpirados();
+        assertEquals(1, sweeperService.barrerLeasesExpirados(),
+                "El sweeper debe recuperar únicamente el lease zombie propio de esta prueba");
 
         // 3. Worker zombie despierta y trata de asentar con tokenZombie
         int filasAfectadas = transactionTemplate.execute(status ->
@@ -287,7 +400,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 6. Estabilidad de correlationId y occurredAt ─────────────────────────
     @Test
-    @Order(6)
     @DisplayName("06. Estabilidad de correlationId y occurredAt: permanecen idénticos a través de los reintentos")
     void test06_estabilidadCorrelationIdYOccurredAt() {
         UUID correlationIdFijo = UUID.randomUUID();
@@ -306,6 +418,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(2)
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(evento.getIdEvento());
         OutboxEvent guardado = outboxEventRepository.save(evento);
 
         // Generar sobre en intento 1
@@ -327,7 +440,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 7. Full Jitter y Límite de 5 Reintentos ───────────────────────────────
     @Test
-    @Order(7)
     @DisplayName("07. Full Jitter canónico: retardo acotado y límite estricto de 5 reintentos")
     void test07_fullJitterYLimiteReintentos() {
         UUID idEvento = UUID.randomUUID();
@@ -348,6 +460,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(0)
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(idEvento);
         outboxEventRepository.save(evento);
 
         // Simular reintentos sucesivos 1, 2, 3, 4
@@ -381,7 +494,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 8. Transición a FALLIDO ───────────────────────────────────────────────
     @Test
-    @Order(8)
     @DisplayName("08. Transición a estado terminal FALLIDO al alcanzar el 5to fallo confirmado")
     void test08_transicionAFallido() {
         UUID idEvento = UUID.randomUUID();
@@ -402,6 +514,7 @@ public class OutboxRabbitMqRealIntegrationTest {
                 .reintentos(4) // 4 fallos previos, el 5to alcanza el techo
                 .maxReintentos(5)
                 .build();
+        trackOutboxEvent(idEvento);
         outboxEventRepository.save(evento);
 
         int filas = transactionTemplate.execute(status ->
@@ -422,7 +535,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 9. Error Permanente en Consumidor y Envío a DLQ ───────────────────────
     @Test
-    @Order(9)
     @DisplayName("09. Error permanente en consumidor: versión incompatible es enviada inmediatamente a la DLQ")
     void test09_errorPermanenteYEnvioADlq() throws Exception {
         UUID idEvento = UUID.randomUUID();
@@ -446,9 +558,6 @@ public class OutboxRabbitMqRealIntegrationTest {
                 envelopeInvalido
         );
 
-        // Esperar procesamiento y desvío a DLQ
-        Thread.sleep(1500);
-
         // Verificar que el mensaje llegó a la DLQ
         Message dlqMsg = rabbitTemplate.receive(JudicialEventRouting.DLQ_DEPOSITOS, 3000);
         assertNotNull(dlqMsg, "El mensaje con error permanente debió ser enrutado a la DLQ");
@@ -459,7 +568,6 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 10. Error Transitorio en Consumidor y Reintentos Locales ───────────────
     @Test
-    @Order(10)
     @DisplayName("10. Error transitorio en consumidor: revierte la transacción local y permite reintentos exitosos")
     void test10_errorTransitorioReintentosLocales() {
         UUID idEvento = UUID.randomUUID();
@@ -476,6 +584,7 @@ public class OutboxRabbitMqRealIntegrationTest {
         );
 
         String consumidorId = "consumidor-test-transitorio";
+        trackConsumption(consumidorId, idEvento);
 
         // Simular que el primer intento arroja fallo transitorio (debe hacer rollback)
         assertThrows(RuntimeException.class, () -> {
@@ -508,15 +617,15 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 11. Caída Física entre Commit y ACK (Redelivery con Broker Real) ───────────
     @Test
-    @Order(11)
     @DisplayName("11. Caída física entre commit y ACK: broker real redespacha con redelivered=true y deduplica sin efecto secundario")
     void test11_caidaFisicaEntreCommitYRedelivery() throws Exception {
-        String testQueueName = "scs.judicial.test-redelivery.queue";
+        String testQueueName = REDELIVERY_QUEUE;
         Queue testQueue = new Queue(testQueueName, true, false, false);
         rabbitAdmin.declareQueue(testQueue);
-        rabbitAdmin.purgeQueue(testQueueName);
 
         UUID idEvento = UUID.randomUUID();
+        String consumidorId = "consumidor-redelivery-fisico-" + UUID.randomUUID();
+        trackConsumption(consumidorId, idEvento);
         JudicialEventEnvelope envelope = new JudicialEventEnvelope(
                 idEvento,
                 "DEPOSITO_REGISTRADO",
@@ -534,84 +643,105 @@ public class OutboxRabbitMqRealIntegrationTest {
         rabbitTemplate.send("", testQueueName, new Message(body, new MessageProperties()));
 
         AtomicInteger ejecucionesEfecto = new AtomicInteger(0);
-        String consumidorId = "consumidor-redelivery-fisico";
+        com.rabbitmq.client.Connection nativeConn1 = null;
+        Channel nativeCh1 = null;
+        com.rabbitmq.client.Connection nativeConn2 = null;
+        Channel nativeCh2 = null;
+        try {
+            // 2. Primera entrega sin ACK mediante conexión física nativa.
+            org.springframework.amqp.rabbit.connection.CachingConnectionFactory ccf =
+                    (org.springframework.amqp.rabbit.connection.CachingConnectionFactory) rabbitTemplate.getConnectionFactory();
+            nativeConn1 = ccf.getRabbitConnectionFactory().newConnection();
+            nativeCh1 = nativeConn1.createChannel();
 
-        // 2. Primera entrega: Consumidor abre conexión física NATIVA y extrae el mensaje (sin autoAck)
-        org.springframework.amqp.rabbit.connection.CachingConnectionFactory ccf =
-                (org.springframework.amqp.rabbit.connection.CachingConnectionFactory) rabbitTemplate.getConnectionFactory();
-        com.rabbitmq.client.Connection nativeConn1 = ccf.getRabbitConnectionFactory().newConnection();
-        com.rabbitmq.client.Channel nativeCh1 = nativeConn1.createChannel();
+            GetResponse resp1 = nativeCh1.basicGet(testQueueName, false);
+            assertNotNull(resp1, "El mensaje debe estar disponible en RabbitMQ para la primera entrega");
+            assertFalse(resp1.getEnvelope().isRedeliver(), "La primera entrega NO debe tener la bandera redelivered");
 
-        GetResponse resp1 = nativeCh1.basicGet(testQueueName, false);
-        assertNotNull(resp1, "El mensaje debe estar disponible en RabbitMQ para la primera entrega");
-        assertFalse(resp1.getEnvelope().isRedeliver(), "La primera entrega NO debe tener la bandera redelivered");
+            JudicialEventEnvelope recibido1 = objectMapper.readValue(resp1.getBody(), JudicialEventEnvelope.class);
+            assertEquals(idEvento, recibido1.getEventId());
 
-        JudicialEventEnvelope recibido1 = objectMapper.readValue(resp1.getBody(), JudicialEventEnvelope.class);
-        assertEquals(idEvento, recibido1.getEventId());
+            // 3. Commit del efecto de negocio en PostgreSQL, antes de emitir ACK.
+            boolean procesado1 = idempotentConsumerService.procesarEventoTransaccional(
+                    recibido1,
+                    consumidorId,
+                    ejecucionesEfecto::incrementAndGet
+            );
+            assertTrue(procesado1, "El primer procesamiento debió completar y confirmar en PostgreSQL");
+            assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio debe ejecutarse exactamente una vez");
+            assertTrue(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(consumidorId, idEvento),
+                    "El evento debe quedar registrado en mensaje_consumido");
 
-        // 3. Ejecutar y confirmar el commit de la transacción en PostgreSQL 16
-        boolean procesado1 = idempotentConsumerService.procesarEventoTransaccional(
-                recibido1,
-                consumidorId,
-                ejecucionesEfecto::incrementAndGet
-        );
-        assertTrue(procesado1, "El primer procesamiento debió completarse y confirmar commit en PostgreSQL");
-        assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio debió ejecutarse exactamente 1 vez");
+            // Cierre abrupto de la conexión sin ACK: RabbitMQ debe reencolar la entrega pendiente.
+            nativeConn1.abort();
+            nativeConn1 = null;
+            nativeCh1 = null;
 
-        // Verificar que quedó registrado en PostgreSQL
-        assertTrue(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(consumidorId, idEvento),
-                "El evento debe estar registrado en mensaje_consumido");
-
-        // 4 y 5. SIMULACIÓN DE CAÍDA ABRUPTA:
-        // Se evita deliberadamente emitir nativeCh1.basicAck(...), y se CIERRA ABRUPTAMENTE la conexión física TCP!
-        nativeCh1.close();
-        nativeConn1.abort(); // Cierre abrupto de la conexión TCP nativa
-
-        // 6 y 7. El broker RabbitMQ detecta la pérdida de conexión sin ACK y reencola físicamente el mensaje.
-        // Abrimos un nuevo canal nativo para recibir la reentrega física
-        com.rabbitmq.client.Connection nativeConn2 = ccf.getRabbitConnectionFactory().newConnection();
-        com.rabbitmq.client.Channel nativeCh2 = nativeConn2.createChannel();
-
-        GetResponse resp2 = null;
-        for (int i = 0; i < 30; i++) {
-            resp2 = nativeCh2.basicGet(testQueueName, false);
-            if (resp2 != null) {
-                break;
+            nativeConn2 = ccf.getRabbitConnectionFactory().newConnection();
+            nativeCh2 = nativeConn2.createChannel();
+            GetResponse resp2 = null;
+            for (int i = 0; i < 30; i++) {
+                resp2 = nativeCh2.basicGet(testQueueName, false);
+                if (resp2 != null) {
+                    break;
+                }
+                Thread.sleep(100);
             }
-            Thread.sleep(100);
+            assertNotNull(resp2, "RabbitMQ debió reentregar físicamente el mensaje no confirmado");
+            assertTrue(resp2.getEnvelope().isRedeliver(),
+                    "RabbitMQ debe establecer redelivered=true después de perder la conexión sin ACK");
+
+            JudicialEventEnvelope recibido2 = objectMapper.readValue(resp2.getBody(), JudicialEventEnvelope.class);
+            assertEquals(idEvento, recibido2.getEventId());
+
+            boolean procesado2 = idempotentConsumerService.procesarEventoTransaccional(
+                    recibido2,
+                    consumidorId,
+                    ejecucionesEfecto::incrementAndGet
+            );
+            assertFalse(procesado2, "La reentrega debe detectarse como duplicada en PostgreSQL");
+            assertEquals(1, ejecucionesEfecto.get(), "La reentrega no debe repetir el efecto secundario");
+
+            nativeCh2.basicAck(resp2.getEnvelope().getDeliveryTag(), false);
+            assertNull(nativeCh2.basicGet(testQueueName, true), "La cola propia debe quedar vacía tras el ACK");
+        } finally {
+            closeQuietly(nativeCh1);
+            abortQuietly(nativeConn1);
+            closeQuietly(nativeCh2);
+            closeQuietly(nativeConn2);
+            rabbitAdmin.deleteQueue(testQueueName);
         }
-        assertNotNull(resp2, "RabbitMQ debió reentregar físicamente el mensaje no confirmado tras el cierre de conexión");
+    }
 
-        // 7. COMPROBACIÓN DEL INDICADOR REDELIVERED
-        assertTrue(resp2.getEnvelope().isRedeliver(), "RabbitMQ DEBE marcar redelivered=true en la reentrega física tras la caída de la conexión");
+    private static void closeQuietly(Channel channel) {
+        if (channel != null) {
+            try {
+                channel.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
-        JudicialEventEnvelope recibido2 = objectMapper.readValue(resp2.getBody(), JudicialEventEnvelope.class);
-        assertEquals(idEvento, recibido2.getEventId());
+    private static void closeQuietly(com.rabbitmq.client.Connection connection) {
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
-        // 8 y 9. El consumidor detecta el duplicado en mensaje_consumido y omite el efecto secundario
-        boolean procesado2 = idempotentConsumerService.procesarEventoTransaccional(
-                recibido2,
-                consumidorId,
-                ejecucionesEfecto::incrementAndGet
-        );
-        assertFalse(procesado2, "La reentrega debe detectarse como duplicada en PostgreSQL");
-        assertEquals(1, ejecucionesEfecto.get(), "El efecto de negocio NO debe ejecutarse una segunda vez");
-
-        // 10. La segunda entrega física se confirma mediante basicAck exitosamente
-        nativeCh2.basicAck(resp2.getEnvelope().getDeliveryTag(), false);
-
-        // Comprobar que la cola queda vacía tras el ACK
-        GetResponse respVacia = nativeCh2.basicGet(testQueueName, true);
-        assertNull(respVacia, "La cola debe quedar completamente vacía tras el basicAck post-commit");
-
-        nativeCh2.close();
-        nativeConn2.close();
-        rabbitAdmin.deleteQueue(testQueueName);
+    private static void abortQuietly(com.rabbitmq.client.Connection connection) {
+        if (connection != null) {
+            try {
+                connection.abort();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     // ── 12. Un Solo Efecto de Negocio Ante Duplicados ─────────────────────────
     @Test
-    @Order(12)
     @DisplayName("12. Idempotencia estricta: múltiples entregas del mismo idEvento ejecutan exactamente una vez el efecto")
     void test12_unSoloEfectoDeNegocioAnteDuplicados() {
         UUID idEvento = UUID.randomUUID();
@@ -629,6 +759,7 @@ public class OutboxRabbitMqRealIntegrationTest {
 
         AtomicInteger contador = new AtomicInteger(0);
         String consumidorId = "consumidor-idempotencia-12";
+        trackConsumption(consumidorId, idEvento);
 
         // Enviar 5 veces consecutivas el mismo evento
         for (int i = 0; i < 5; i++) {
@@ -644,11 +775,12 @@ public class OutboxRabbitMqRealIntegrationTest {
 
     // ── 13. Segregación de Rutas de Depósitos y Solicitudes ───────────────────
     @Test
-    @Order(13)
     @DisplayName("13. Segregación de rutas: eventos de depósito van solo a cola depósito y solicitudes solo a solicitudes")
     void test13_segregacionRutasDepositosYSolicitudes() throws Exception {
         UUID idDeposito = UUID.randomUUID();
         UUID idSolicitud = UUID.randomUUID();
+        trackConsumption(DepositoEventoConsumer.CONSUMER_ID, idDeposito);
+        trackConsumption(SolicitudEventoConsumer.CONSUMER_ID, idSolicitud);
 
         // 1. Publicar evento de depósito
         JudicialEventEnvelope envDeposito = new JudicialEventEnvelope(
@@ -686,20 +818,23 @@ public class OutboxRabbitMqRealIntegrationTest {
                 envSolicitud
         );
 
-        // Esperar procesamiento de los listeners
-        Thread.sleep(1500);
-
-        assertTrue(depositoConsumer.getEfectosProcesadosCount() >= 1, "Consumidor de depósitos debió procesar al menos 1 evento");
-        assertTrue(solicitudConsumer.getEfectosProcesadosCount() >= 1, "Consumidor de solicitudes debió procesar al menos 1 evento");
+        awaitConsumption(DepositoEventoConsumer.CONSUMER_ID, idDeposito);
+        awaitConsumption(SolicitudEventoConsumer.CONSUMER_ID, idSolicitud);
+        assertFalse(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(
+                        SolicitudEventoConsumer.CONSUMER_ID, idDeposito),
+                "El evento de depósito no debe llegar al consumidor de solicitudes");
+        assertFalse(mensajeConsumidoRepository.existsById_ConsumidorIdAndId_IdEvento(
+                        DepositoEventoConsumer.CONSUMER_ID, idSolicitud),
+                "El evento de solicitud no debe llegar al consumidor de depósitos");
     }
 
     // ── 14. Reprocesamiento Administrativo de DLQ Sin Ciclos ──────────────────
     @Test
-    @Order(14)
     @DisplayName("14. Reprocesamiento administrativo desde DLQ sin ciclos: redespacho preserva identificadores")
     void test14_reprocesamientoDlqSinCiclos() throws Exception {
         UUID idEvento = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
+        trackConsumption(DepositoEventoConsumer.CONSUMER_ID, idEvento);
 
         // Mensaje colocado directamente en la DLQ de depósitos
         JudicialEventEnvelope envelope = new JudicialEventEnvelope(
@@ -734,23 +869,58 @@ public class OutboxRabbitMqRealIntegrationTest {
                 recibidoDlq
         );
 
-        // Esperar que el listener de la cola principal lo procese
-        Thread.sleep(1500);
-        assertTrue(depositoConsumer.getEfectosProcesadosCount() >= 1, "El mensaje redespachado debió consumirse");
+        awaitConsumption(DepositoEventoConsumer.CONSUMER_ID, idEvento);
     }
 
     // ── 15. Observabilidad y Métricas Micrometer ──────────────────────────────
     @Test
-    @Order(15)
     @DisplayName("15. Observabilidad: contadores, gauges y duración se registran con cardinalidad acotada")
     void test15_observabilidadYMetricas() {
+        long pendingBefore = outboxEventRepository.countByEstadoPublicacion(EstadoPublicacion.PENDIENTE);
+        double publishedBefore = meterRegistry.get("judicial.outbox.events.published.total").counter().count();
+        double retryingBefore = meterRegistry.get("judicial.outbox.events.retrying.total").counter().count();
+        double failedBefore = meterRegistry.get("judicial.outbox.events.failed.total").counter().count();
+        double leaseConflictsBefore = meterRegistry.get("judicial.outbox.lease.conflicts.total").counter().count();
+        long durationCountBefore = meterRegistry.get("judicial.outbox.events.duration").timer().count();
+        UUID eventId = UUID.randomUUID();
+        trackOutboxEvent(eventId);
+        OutboxEvent pendingEvent = OutboxEvent.builder()
+                .idEvento(eventId)
+                .tipoEvento("DEPOSITO_REGISTRADO")
+                .correlationId(UUID.randomUUID())
+                .agregadoTipo("deposito_judicial")
+                .agregadoId("15001")
+                .payload("{\"idDeposito\":15001}")
+                .estadoPublicacion(EstadoPublicacion.PENDIENTE)
+                .proximoIntentoEn(Instant.now())
+                .creadoEn(Instant.now())
+                .reintentos(0)
+                .maxReintentos(5)
+                .build();
+        outboxEventRepository.saveAndFlush(pendingEvent);
+
         outboxMetrics.incrementPublished();
         outboxMetrics.incrementRetrying();
         outboxMetrics.incrementFailed();
         outboxMetrics.incrementLeaseConflicts();
         outboxMetrics.recordDuration(125);
 
-        // No hay excepciones y el gauge de outbox_event pendientes consulta PostgreSQL
+        assertEquals(publishedBefore + 1,
+                meterRegistry.get("judicial.outbox.events.published.total").counter().count());
+        assertEquals(retryingBefore + 1,
+                meterRegistry.get("judicial.outbox.events.retrying.total").counter().count());
+        assertEquals(failedBefore + 1,
+                meterRegistry.get("judicial.outbox.events.failed.total").counter().count());
+        assertEquals(leaseConflictsBefore + 1,
+                meterRegistry.get("judicial.outbox.lease.conflicts.total").counter().count());
+        assertEquals(durationCountBefore + 1,
+                meterRegistry.get("judicial.outbox.events.duration").timer().count());
+
+        double pendingGauge = meterRegistry.get("judicial.outbox.events.pending").gauge().value();
+        assertEquals(pendingBefore + 1, (long) pendingGauge,
+                "El gauge de pendientes debe reflejar el registro real propio en PostgreSQL");
         assertDoesNotThrow(() -> outboxMetrics.incrementPublished());
+        assertEquals(publishedBefore + 2,
+                meterRegistry.get("judicial.outbox.events.published.total").counter().count());
     }
 }
