@@ -3,7 +3,9 @@ package pe.gob.pj.ayacucho.judicial.integration;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIf;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 
 import javax.sql.DataSource;
@@ -15,26 +17,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Suite de validación estricta de la migración Flyway V5 contra PostgreSQL 16 real (TASK-JUD-06-A).
- * Ejecuta en la instancia aislada en 127.0.0.1:5433 (scs_postgres_test_5433).
  *
  * Valida los 8 casos obligatorios (A-H) en esquemas aislados y la compatibilidad JPA/Hibernate.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-@EnabledIf("isPostgreSqlAvailable")
+@Testcontainers
 public class FlywayV5ExpedienteRealIntegrationTest {
 
-    static boolean isPostgreSqlAvailable() {
-        try (java.net.Socket s = new java.net.Socket()) {
-            s.connect(new java.net.InetSocketAddress("127.0.0.1", 5433), 500);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static final String JDBC_URL = "jdbc:postgresql://127.0.0.1:5433/test_judicial_db";
-    private static final String ADMIN_USER = "judicial_admin";
-    private static final String ADMIN_PASS = "judicial_admin_pass";
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("test_judicial_db")
+            .withUsername("postgres")
+            .withPassword("postgres");
 
     private static DataSource adminDataSource;
     private static String v5ScriptSql;
@@ -42,11 +36,16 @@ public class FlywayV5ExpedienteRealIntegrationTest {
     @BeforeAll
     static void setUp() throws Exception {
         adminDataSource = DataSourceBuilder.create()
-                .url(JDBC_URL)
-                .username(ADMIN_USER)
-                .password(ADMIN_PASS)
+                .url(POSTGRES.getJdbcUrl())
+                .username(POSTGRES.getUsername())
+                .password(POSTGRES.getPassword())
                 .driverClassName("org.postgresql.Driver")
                 .build();
+
+        try (Connection connection = adminDataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        }
 
         try (InputStream is = FlywayV5ExpedienteRealIntegrationTest.class
                 .getResourceAsStream("/db/migration/V5__alter_expediente_add_versioning_columns.sql")) {
@@ -362,6 +361,7 @@ public class FlywayV5ExpedienteRealIntegrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success, "La migración Flyway de V5 debió ser exitosa");
+        assertEquals(13, result.migrationsExecuted, "Flyway debe aplicar realmente V1–V13");
 
         try (Connection conn = adminDataSource.getConnection();
              Statement st = conn.createStatement()) {
@@ -371,6 +371,12 @@ public class FlywayV5ExpedienteRealIntegrationTest {
                 assertTrue(rs.next(), "Debe existir registro de versión 5 en flyway_schema_history");
                 assertEquals("alter expediente add versioning columns", rs.getString("description"));
                 assertTrue(rs.getBoolean("success"));
+            }
+
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT version, success FROM flyway_schema_history WHERE version = '13'")) {
+                assertTrue(rs.next(), "Debe existir registro de versión 13 en flyway_schema_history");
+                assertTrue(rs.getBoolean("success"), "V13 debe haber terminado correctamente");
             }
 
             // Verificar columnas reales en public.expediente
