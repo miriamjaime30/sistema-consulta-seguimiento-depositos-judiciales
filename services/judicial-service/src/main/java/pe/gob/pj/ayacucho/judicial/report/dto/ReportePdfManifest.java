@@ -41,9 +41,18 @@ public record ReportePdfManifest(
     private static final ZoneId ZONA_PERU = ZoneId.of("America/Lima");
     private static final DateTimeFormatter FECHA_HORA = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss XXX");
     private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("dd/MM/uuuu");
+    private static final Comparator<String> TEXTO_NULOS_PRIMERO = Comparator.nullsFirst(String::compareTo);
+    /** Visible row order follows the exact field order serialized below; duplicate rows remain duplicated. */
+    private static final Comparator<Fila> ORDEN_FILAS = Comparator
+            .comparing(Fila::numeroDeposito, TEXTO_NULOS_PRIMERO)
+            .thenComparing(Fila::numeroExpediente, TEXTO_NULOS_PRIMERO)
+            .thenComparing(Fila::organoJurisdiccional, TEXTO_NULOS_PRIMERO)
+            .thenComparing(Fila::fechaDeposito, TEXTO_NULOS_PRIMERO)
+            .thenComparing(Fila::moneda, TEXTO_NULOS_PRIMERO)
+            .thenComparing(Fila::monto, TEXTO_NULOS_PRIMERO);
 
     public ReportePdfManifest {
-        filas = filas == null ? List.of() : List.copyOf(filas);
+        filas = filas == null ? List.of() : filas.stream().sorted(ORDEN_FILAS).toList();
         totales = totales == null ? List.of() : totales.stream()
                 .sorted(Comparator.comparing(Total::moneda, Comparator.nullsFirst(String::compareTo)))
                 .toList();

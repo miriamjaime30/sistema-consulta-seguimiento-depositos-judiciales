@@ -7,6 +7,7 @@ import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem;
 import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData;
+import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfManifest;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -83,6 +84,32 @@ class PdfReportGeneratorTest {
         // El manifiesto hash debe ser de 64 caracteres hexadecimales (SHA-256)
         String manifestHash = data.calcularHashManifiestoDatos();
         assertThat(manifestHash).hasSize(64).matches("^[a-f0-9]{64}$");
+    }
+
+    @Test
+    @DisplayName("Renderiza las filas en el mismo orden canónico que alimenta el hash del manifiesto")
+    void generarPdf_ordenCanonicoVisibleCoincideConManifiesto() throws Exception {
+        List<ReporteDepositoItem> items = List.of(
+                item("DEP-C"), item("DEP-A"), item("DEP-B"));
+        ReportePdfData data = new ReportePdfData("Beneficiario", "DNI", "123", "Todos", null,
+                Instant.parse("2026-11-27T15:00:00Z"), items, Map.of("PEN", new BigDecimal("30.00")));
+        ReportePdfManifest manifest = ReportePdfManifest.from(data);
+        byte[] bytes = generator.generarPdf(data);
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            PdfTextExtractor extractor = new PdfTextExtractor(reader);
+            String text = extractor.getTextFromPage(1);
+            assertThat(text.indexOf("DEP-A")).isLessThan(text.indexOf("DEP-B"));
+            assertThat(text.indexOf("DEP-B")).isLessThan(text.indexOf("DEP-C"));
+            assertThat(text).contains(ReportePdfManifest.MARCA_AGUA, manifest.sha256());
+        } finally {
+            reader.close();
+        }
+    }
+
+    private static ReporteDepositoItem item(String number) {
+        return new ReporteDepositoItem(1L, number, new BigDecimal("10.00"), "PEN", "Banco",
+                Instant.parse("2026-11-26T00:00:00Z"), "EXP-1", "Juzgado", "Secretaría", 1L, "ACTIVO");
     }
 
     @Test

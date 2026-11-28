@@ -29,6 +29,25 @@ class ReportePdfManifestTest {
     }
 
     @Test
+    void canonicalRowsHaveTotalNullsFirstOrderAcrossPermutationsAndPreserveDuplicates() {
+        ReportePdfManifest.Fila rowB = new ReportePdfManifest.Fila("DEP-B", "EXP-2", "Juzgado B",
+                "27/11/2026", "PEN", "20.00");
+        ReportePdfManifest.Fila rowA = new ReportePdfManifest.Fila("DEP-A", "EXP-1", "Juzgado A",
+                "26/11/2026", "PEN", "10.00");
+        ReportePdfManifest.Fila rowNull = new ReportePdfManifest.Fila(null, "EXP-0", null,
+                null, null, null);
+        List<ReportePdfManifest.Fila> firstOrder = List.of(rowB, rowA, rowB, rowNull);
+        List<ReportePdfManifest.Fila> secondOrder = List.of(rowNull, rowB, rowB, rowA);
+        ReportePdfManifest first = manifest(firstOrder);
+        ReportePdfManifest second = manifest(secondOrder);
+
+        assertThat(first.filas()).containsExactly(rowNull, rowA, rowB, rowB);
+        assertThat(second.filas()).containsExactlyElementsOf(first.filas());
+        assertThat(first.canonicalBytes()).isEqualTo(second.canonicalBytes());
+        assertThat(first.sha256()).isEqualTo(second.sha256());
+    }
+
+    @Test
     void nullAndEmptyAndSpecialCharactersHaveUnambiguousEncodings() {
         ReportePdfManifest nullText = ReportePdfManifest.from(new ReportePdfData(
                 null, "DNI", "1", "Ámbito|;[]\\", null, Instant.EPOCH, List.of(), Map.of()));
@@ -87,6 +106,13 @@ class ReportePdfManifestTest {
                 List.of(new ReporteDepositoItem(1L, "DEP|1", new BigDecimal("10.00"), "PEN", "Banco",
                         Instant.parse("2026-11-26T00:00:00Z"), "EXP-1", "Juzgado", "Secretaría", 4L, "ACTIVO")),
                 totals);
+    }
+
+    private static ReportePdfManifest manifest(List<ReportePdfManifest.Fila> rows) {
+        return new ReportePdfManifest("Beneficiario", "DNI", "123", "Todos",
+                "27/11/2026 10:00:00 -05:00", rows, List.of(),
+                ReportePdfManifest.MENSAJE_SIN_DEPOSITOS, ReportePdfManifest.AVISO_LEGAL,
+                ReportePdfManifest.MARCA_AGUA);
     }
 
     private static ReportePdfManifest with(ReportePdfManifest original, String name, String type, String number,
