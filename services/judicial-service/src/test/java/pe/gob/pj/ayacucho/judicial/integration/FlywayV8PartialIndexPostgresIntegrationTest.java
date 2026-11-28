@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,8 +33,9 @@ class FlywayV8PartialIndexPostgresIntegrationTest {
         .withPassword("postgres");
 
     @Test
-    @DisplayName("Ejecuta V1–V8 desde base vacía y verifica nombre, esquema, columnas, INCLUDE y WHERE del índice parcial")
+    @DisplayName("Ejecuta V1–V13 desde base vacía y verifica nombre, esquema, columnas, INCLUDE y WHERE del índice parcial")
     void migracionV8CreaIndiceParcialCoveringEnPublicSolicitudCambio() throws Exception {
+        prepareRuntimeRole(POSTGRES);
         Flyway flyway = Flyway.configure()
             .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
             .locations("classpath:db/migration")
@@ -41,7 +43,7 @@ class FlywayV8PartialIndexPostgresIntegrationTest {
 
         MigrateResult result = flyway.migrate();
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isGreaterThanOrEqualTo(8);
+        assertThat(result.migrationsExecuted).isEqualTo(13);
 
         // Idempotencia: segunda corrida no ejecuta migraciones pendientes
         MigrateResult secondRun = flyway.migrate();
@@ -96,6 +98,15 @@ class FlywayV8PartialIndexPostgresIntegrationTest {
                 assertThat(rs.getInt("indnatts")).isEqualTo(3);
                 assertThat(rs.getString("pred")).contains("PENDIENTE");
             }
+        }
+    }
+
+    private static void prepareRuntimeRole(PostgreSQLContainer<?> database) throws SQLException {
+        if (!database.isRunning()) database.start();
+        try (Connection connection = DriverManager.getConnection(
+                database.getJdbcUrl(), database.getUsername(), database.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
         }
     }
 }

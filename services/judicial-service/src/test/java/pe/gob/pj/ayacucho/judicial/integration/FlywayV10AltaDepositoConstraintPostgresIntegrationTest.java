@@ -37,8 +37,9 @@ class FlywayV10AltaDepositoConstraintPostgresIntegrationTest {
             .withPassword("postgres");
 
     @Test
-    @DisplayName("Ejecuta V1–V10 desde base vacía, verifica idempotencia y valida chk_solicitud_objetivo para ALTA_DEPOSITO")
+    @DisplayName("Ejecuta V1–V13 desde base vacía, verifica idempotencia y valida chk_solicitud_objetivo para ALTA_DEPOSITO")
     void migracionV10ExigeDepositoVinculadoAlAprobarAlta() throws Exception {
+        prepareRuntimeRole(POSTGRES);
         Flyway flyway = Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration")
@@ -46,7 +47,7 @@ class FlywayV10AltaDepositoConstraintPostgresIntegrationTest {
 
         MigrateResult result = flyway.migrate();
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isGreaterThanOrEqualTo(10);
+        assertThat(result.migrationsExecuted).isEqualTo(13);
 
         // Idempotencia Flyway
         MigrateResult secondRun = flyway.migrate();
@@ -146,6 +147,7 @@ class FlywayV10AltaDepositoConstraintPostgresIntegrationTest {
                 .withUsername("postgres")
                 .withPassword("postgres")) {
             dirtyDb.start();
+            prepareRuntimeRole(dirtyDb);
 
             // Migrar solo hasta V9 (permitía ALTA_DEPOSITO APROBADA con id_deposito NULL)
             Flyway.configure()
@@ -182,6 +184,15 @@ class FlywayV10AltaDepositoConstraintPostgresIntegrationTest {
 
             assertThatThrownBy(v10::migrate)
                     .isInstanceOf(FlywayException.class);
+        }
+    }
+
+    private static void prepareRuntimeRole(PostgreSQLContainer<?> database) throws SQLException {
+        if (!database.isRunning()) database.start();
+        try (Connection connection = DriverManager.getConnection(
+                database.getJdbcUrl(), database.getUsername(), database.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
         }
     }
 }
