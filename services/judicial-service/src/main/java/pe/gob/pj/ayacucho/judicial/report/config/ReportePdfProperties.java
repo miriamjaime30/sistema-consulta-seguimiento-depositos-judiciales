@@ -15,6 +15,8 @@ public class ReportePdfProperties {
     private int maxRegistros = 500;
     @Min(1) @Max(20000)
     private int maxCandidatos = 2500;
+    @Min(1) @Max(100000)
+    private int maxEvidenciasRelacionadas = 25000;
     @Min(1024) @Max(52428800)
     private int maxBytes = 10485760;
     @Min(1) @Max(16)
@@ -24,6 +26,8 @@ public class ReportePdfProperties {
     public void setMaxRegistros(int value) { maxRegistros = value; }
     public int getMaxCandidatos() { return maxCandidatos; }
     public void setMaxCandidatos(int value) { maxCandidatos = value; }
+    public int getMaxEvidenciasRelacionadas() { return maxEvidenciasRelacionadas; }
+    public void setMaxEvidenciasRelacionadas(int value) { maxEvidenciasRelacionadas = value; }
     public int getMaxBytes() { return maxBytes; }
     public void setMaxBytes(int value) { maxBytes = value; }
     public int getMaxGeneracionesConcurrentes() { return maxGeneracionesConcurrentes; }

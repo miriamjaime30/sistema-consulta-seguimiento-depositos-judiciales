@@ -71,54 +71,55 @@ public class DepositoReporteService {
 
     private ReporteDescargaResultado generarReporte(
             UUID idUsuario, Long idExpediente, String tipoReporte, String direccionIp, String userAgent) {
-        // 1. Obtener datos estructurados dentro de transacción read-only (la transacción cierra al retornar)
-        ReportePdfData datosReporte;
-        try {
-            datosReporte = consultaService.prepararDatosReporte(idUsuario, idExpediente);
-        } catch (ReporteLimiteExcedidoException limitFailure) {
-            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_RECURSOS",
-                    properties.getMaxRegistros() + 1, idExpediente, direccionIp, userAgent);
-            throw limitFailure;
-        }
-
-        // 2. Renderizado en memoria RAM (fuera de transacción de BD, sin retener conexión)
-        int totalRegistros = datosReporte.items() == null ? 0 : datosReporte.items().size();
-        if (totalRegistros > properties.getMaxRegistros()) {
-            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_REGISTROS", totalRegistros,
-                    idExpediente, direccionIp, userAgent);
-            throw new ReporteLimiteExcedidoException();
-        }
+        // Admission must bound database work as well as in-memory PDF rendering.
         if (!generaciones.tryAcquire()) {
-            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_CONCURRENCIA", totalRegistros,
-                    idExpediente, direccionIp, userAgent);
+            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_CONCURRENCIA",
+                    0, idExpediente, direccionIp, userAgent);
             throw new ReporteConcurrenciaExcedidaException();
         }
 
-        byte[] pdfBytes;
         try {
-            pdfBytes = pdfReportGenerator.generarPdf(datosReporte);
-        } catch (RuntimeException renderFailure) {
-            registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_GENERACION", totalRegistros,
+            // The read-only transaction ends when this method returns; render remains outside it.
+            ReportePdfData datosReporte;
+            try {
+                datosReporte = consultaService.prepararDatosReporte(idUsuario, idExpediente);
+            } catch (ReporteLimiteExcedidoException limitFailure) {
+                registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_RECURSOS",
+                        properties.getMaxRegistros() + 1, idExpediente, direccionIp, userAgent);
+                throw limitFailure;
+            }
+
+            // Renderizado en memoria RAM, después de cerrar la transacción de lectura.
+            int totalRegistros = datosReporte.items() == null ? 0 : datosReporte.items().size();
+            if (totalRegistros > properties.getMaxRegistros()) {
+                registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_LIMITE_REGISTROS", totalRegistros,
+                        idExpediente, direccionIp, userAgent);
+                throw new ReporteLimiteExcedidoException();
+            }
+
+            byte[] pdfBytes;
+            try {
+                pdfBytes = pdfReportGenerator.generarPdf(datosReporte);
+            } catch (RuntimeException renderFailure) {
+                registrarAuditoria(idUsuario, tipoReporte, null, "ERROR_GENERACION", totalRegistros,
+                        idExpediente, direccionIp, userAgent);
+                throw renderFailure;
+            }
+
+            // Cálculo de SHA-256 sobre el PDF completo y registro de auditoría antes de admitir otro trabajo.
+            String sha256Definitivo = calcularSha256(pdfBytes);
+            String resultado = totalRegistros == 0 ? "SIN_DATOS" : "EXITOSO";
+            registrarAuditoria(idUsuario, tipoReporte, sha256Definitivo, resultado, totalRegistros,
                     idExpediente, direccionIp, userAgent);
-            throw renderFailure;
+
+            String timestamp = FORMATO_FECHA_ARCHIVO.format(datosReporte.fechaEmision().atZone(ZONA_PERU));
+            String sufijo = idExpediente != null ? ("_exp_" + idExpediente) : "";
+            String nombreArchivo = "reporte_depositos_" + timestamp + sufijo + ".pdf";
+
+            return new ReporteDescargaResultado(pdfBytes, sha256Definitivo, nombreArchivo);
         } finally {
             generaciones.release();
         }
-
-        // 3. Cálculo de SHA-256 de los bytes definitivos del PDF
-        String sha256Definitivo = calcularSha256(pdfBytes);
-
-        // 4. Registro inmutable de auditoría
-        String resultado = totalRegistros == 0 ? "SIN_DATOS" : "EXITOSO";
-
-        registrarAuditoria(idUsuario, tipoReporte, sha256Definitivo, resultado, totalRegistros, idExpediente, direccionIp, userAgent);
-
-        // 5. Nombre sugerido de archivo para Content-Disposition
-        String timestamp = FORMATO_FECHA_ARCHIVO.format(datosReporte.fechaEmision().atZone(ZONA_PERU));
-        String sufijo = idExpediente != null ? ("_exp_" + idExpediente) : "";
-        String nombreArchivo = "reporte_depositos_" + timestamp + sufijo + ".pdf";
-
-        return new ReporteDescargaResultado(pdfBytes, sha256Definitivo, nombreArchivo);
     }
 
     @Transactional

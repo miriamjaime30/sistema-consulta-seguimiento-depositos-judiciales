@@ -21,6 +21,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
@@ -31,6 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -209,6 +211,64 @@ class DepositoReporteServiceTest {
             release.countDown();
         }
         assertThat(first.get(5, TimeUnit.SECONDS).pdfBytes()).isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
+        verify(consultaService, times(1)).prepararDatosReporte(userId, null);
         verify(auditoriaRepository, org.mockito.Mockito.times(2)).save(any(AuditoriaReporteDescarga.class));
+    }
+
+    @Test
+    @DisplayName("Libera el permiso de admisión si falla la consulta read-only")
+    void generarReporte_liberaPermisoCuandoFallaConsulta() {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
+        when(consultaService.prepararDatosReporte(userId, null))
+                .thenThrow(new IllegalStateException("consulta fallida"))
+                .thenReturn(data);
+        when(pdfReportGenerator.generarPdf(data)).thenReturn("%PDF".getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> reporteService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(reporteService.generarReporteConsolidadoMisDepositos(userId, null, null).pdfBytes())
+                .isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
+
+        verify(consultaService, times(2)).prepararDatosReporte(userId, null);
+        verify(pdfReportGenerator).generarPdf(data);
+    }
+
+    @Test
+    @DisplayName("Mantiene el permiso ocupado hasta completar la auditoría exitosa")
+    void generarReporte_conservaPermisoHastaFinalizarAuditoria() throws Exception {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
+        var onePermit = new pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties();
+        onePermit.setMaxGeneracionesConcurrentes(1);
+        DepositoReporteService limitedService = new DepositoReporteService(
+                consultaService, pdfReportGenerator, auditoriaRepository, onePermit);
+        CountDownLatch auditStarted = new CountDownLatch(1);
+        CountDownLatch releaseAudit = new CountDownLatch(1);
+        AtomicInteger auditCalls = new AtomicInteger();
+        when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
+        when(pdfReportGenerator.generarPdf(data)).thenReturn("%PDF".getBytes(StandardCharsets.UTF_8));
+        when(auditoriaRepository.save(any(AuditoriaReporteDescarga.class))).thenAnswer(invocation -> {
+            if (auditCalls.incrementAndGet() == 1) {
+                auditStarted.countDown();
+                if (!releaseAudit.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("audit timeout");
+            }
+            return invocation.getArgument(0);
+        });
+
+        CompletableFuture<DepositoReporteService.ReporteDescargaResultado> first = CompletableFuture.supplyAsync(
+                () -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null));
+        assertThat(auditStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            assertThatThrownBy(() -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                    .isInstanceOf(ReporteConcurrenciaExcedidaException.class);
+            verify(consultaService, times(1)).prepararDatosReporte(userId, null);
+        } finally {
+            releaseAudit.countDown();
+        }
+        assertThat(first.get(5, TimeUnit.SECONDS).pdfBytes()).isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
+        verify(auditoriaRepository, times(2)).save(any(AuditoriaReporteDescarga.class));
     }
 }

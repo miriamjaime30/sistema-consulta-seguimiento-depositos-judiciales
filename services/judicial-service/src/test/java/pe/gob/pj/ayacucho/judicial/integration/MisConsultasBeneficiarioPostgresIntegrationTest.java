@@ -36,6 +36,10 @@ import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.security.JwtTokenValidator;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -74,11 +78,26 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
 
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
+        if (!postgres.isRunning()) {
+            postgres.start();
+        }
+        createReportRuntimeRoleForMigrations();
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+        registry.add("app.reportes.pdf.max-evidencias-relacionadas", () -> "2");
+    }
+
+    private static void createReportRuntimeRoleForMigrations() {
+        try (Connection connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo preparar judicial_app para Flyway V13", failure);
+        }
     }
 
     @Autowired private MockMvc mockMvc;
@@ -657,5 +676,52 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    @Order(5)
+    @DisplayName("5. Reporte PostgreSQL rechaza y audita exceso de cardinalidad de evidencias relacionadas")
+    void reporteExcedeEvidenciasRelacionadas_rechazaConjuntoCompletoYAudita() throws Exception {
+        stubStaffTokens();
+        UUID beneficiarioUserId = UUID.randomUUID();
+        String token = stubBeneficiaryJwt(beneficiarioUserId, "benef.evidencias");
+        Beneficiario beneficiario = crearBeneficiario(beneficiarioUserId, "Evidencias");
+        Expediente expediente = crearExpediente(2026, "EVIDENCIAS");
+        asociar(beneficiario, expediente, EstadoAsociacion.ACTIVO, true, Instant.now().minus(1, ChronoUnit.HOURS), null);
+        long depositoId = aprobarAltaDeposito(expediente.getIdExpediente(), beneficiario.getIdBeneficiario(),
+                "DEP-EVIDENCIAS-01", new BigDecimal("45.00"), "Juzgado de Prueba", "Alta publicada");
+
+        // Un caso válido con una evidencia de auditoría por depósito permanece dentro del cap=2.
+        mockMvc.perform(get("/api/v1/mis-depositos/reporte-pdf")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        Instant ahora = Instant.now();
+        for (int i = 0; i < 2; i++) {
+            jdbcTemplate.update("""
+                    INSERT INTO auditoria_judicial
+                        (id_usuario, accion, entidad, id_entidad, fecha_operacion, detalle, direccion_ip)
+                    VALUES (?, 'DEPOSITO_VERSIONADO', 'deposito_judicial', ?, ?, CAST(? AS jsonb), '127.0.0.1')
+                    """, REGISTRADOR_ID, String.valueOf(depositoId), Timestamp.from(ahora.plusSeconds(i + 1)),
+                    "{\"evento\":\"fixture-evidencia-" + i + "\"}");
+        }
+
+        MvcResult limite = mockMvc.perform(get("/api/v1/mis-depositos/reporte-pdf")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isPayloadTooLarge())
+                .andReturn();
+        assertThat(limite.getResponse().getContentType()).contains("application/problem+json");
+        assertThat(limite.getResponse().getContentAsString()).doesNotStartWith("%PDF");
+
+        Integer erroresAuditados = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM auditoria_reporte_descarga
+                WHERE id_usuario = ? AND resultado = 'ERROR_LIMITE_RECURSOS'
+                """, Integer.class, beneficiarioUserId);
+        assertThat(erroresAuditados).isEqualTo(1);
+        Integer exitosos = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM auditoria_reporte_descarga
+                WHERE id_usuario = ? AND resultado = 'EXITOSO'
+                """, Integer.class, beneficiarioUserId);
+        assertThat(exitosos).isEqualTo(1);
     }
 }

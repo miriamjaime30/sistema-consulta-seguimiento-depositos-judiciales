@@ -59,7 +59,10 @@ app:
     pdf:
       max-registros: 500
       max-candidatos: 2500
+      # Tope por colección de evidencias del reporte; cada consulta lee como máximo límite + 1.
+      max-evidencias-relacionadas: 25000
       max-bytes: 10485760
+      # Admisión por instancia; capacidad agregada = réplicas × este límite.
       max-generaciones-concurrentes: 2
   outbox:
     publisher:

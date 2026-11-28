@@ -207,4 +207,18 @@ public interface DepositoVersionRepository extends JpaRepository<DepositoVersion
         GROUP BY v.deposito.idDeposito
     """)
     List<Object[]> countVersionesPorDepositoIds(@Param("depositoIds") Collection<Long> depositoIds);
+
+    @Query("""
+        SELECT d.idDeposito
+        FROM DepositoJudicial d
+        WHERE d.idDeposito IN :depositoIds
+          AND EXISTS (
+              SELECT vAnterior.idVersion
+              FROM DepositoVersion vAnterior, DepositoVersion vPosterior
+              WHERE vAnterior.deposito.idDeposito = d.idDeposito
+                AND vPosterior.deposito.idDeposito = d.idDeposito
+                AND vAnterior.idVersion < vPosterior.idVersion
+          )
+    """)
+    List<Long> findDepositoIdsConMultiplesVersiones(@Param("depositoIds") Collection<Long> depositoIds);
 }

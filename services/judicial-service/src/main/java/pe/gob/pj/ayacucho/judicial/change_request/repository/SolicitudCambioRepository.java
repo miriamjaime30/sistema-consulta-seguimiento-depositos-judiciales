@@ -9,6 +9,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -76,5 +77,19 @@ public interface SolicitudCambioRepository extends JpaRepository<SolicitudCambio
         @Param("depositoIds") Collection<Long> depositoIds,
         @Param("estado") EstadoSolicitud estado,
         @Param("tipos") Collection<TipoCambio> tipos
+    );
+
+    @Query("""
+        SELECT s FROM SolicitudCambio s
+        WHERE s.deposito.idDeposito IN :depositoIds
+          AND s.estadoSolicitud = :estado
+          AND s.tipoCambio IN :tipos
+        ORDER BY s.fechaValidacion DESC, s.idSolicitudCambio DESC
+    """)
+    List<SolicitudCambio> findReporteEvidenciasAprobadasPaginadas(
+        @Param("depositoIds") Collection<Long> depositoIds,
+        @Param("estado") EstadoSolicitud estado,
+        @Param("tipos") Collection<TipoCambio> tipos,
+        Pageable pageable
     );
 }

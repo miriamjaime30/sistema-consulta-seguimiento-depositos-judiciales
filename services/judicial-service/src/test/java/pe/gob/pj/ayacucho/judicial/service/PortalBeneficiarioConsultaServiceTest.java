@@ -10,6 +10,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.test.util.ReflectionTestUtils;
 import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
 import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
@@ -37,6 +38,7 @@ import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.shared.exception.BeneficiarioNoVinculadoException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.InvalidQueryParameterException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.RecursoBeneficiarioNotFoundException;
+import pe.gob.pj.ayacucho.judicial.report.service.ReporteLimiteExcedidoException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -49,6 +51,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -401,6 +405,7 @@ class PortalBeneficiarioConsultaServiceTest {
     @Test
     @DisplayName("prepararDatosReporte: genera ReportePdfData con depósitos publicados y totales calculados por moneda")
     void prepararDatosReporte_exitoso() {
+        ReflectionTestUtils.setField(service, "maxReporteEvidenciasRelacionadas", 1);
         when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
 
         DepositoJudicial depValido = buildDeposito(71L, null);
@@ -415,15 +420,17 @@ class PortalBeneficiarioConsultaServiceTest {
         when(versionRepository.findCandidatosReportePaginados(
                 eq(7L), eq(null), any(Instant.class), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(List.of(verValida));
-        when(versionRepository.countVersionesPorDepositoIds(List.of(71L)))
-                .thenReturn(List.<Object[]>of(new Object[]{71L, 2L}));
-        when(solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
-                eq(List.of(71L)), eq(EstadoSolicitud.APROBADA), any()))
+        when(versionRepository.findDepositoIdsConMultiplesVersiones(List.of(71L))).thenReturn(List.of(71L));
+        when(solicitudRepository.findReporteEvidenciasAprobadasPaginadas(
+                eq(List.of(71L)), eq(EstadoSolicitud.APROBADA), any(),
+                any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(List.of(scMod));
-        when(historialRepository.findByDeposito_IdDepositoIn(List.of(71L)))
+        when(historialRepository.findByDeposito_IdDepositoIn(
+                eq(List.of(71L)), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(List.of(HistorialDeposito.builder().deposito(depValido).idSolicitudCambio(101L).build()));
-        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
-                eq("deposito_judicial"), eq(List.of("71")), any()))
+        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionIn(
+                eq("deposito_judicial"), eq(List.of("71")), any(),
+                any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(List.of(new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
                         fechaAprob, "{\"idVersion\":711,\"idVersionAnterior\":710,\"idSolicitudCambio\":101}", "10.0.0.1")));
 
@@ -440,5 +447,32 @@ class PortalBeneficiarioConsultaServiceTest {
         assertThat(data.items().get(0).moneda()).isEqualTo("PEN");
         assertThat(data.items().get(0).monto()).isEqualByComparingTo(depValido.getMonto());
         assertThat(data.totalesPorMoneda()).containsEntry("PEN", depValido.getMonto());
+    }
+
+    @Test
+    @DisplayName("prepararDatosReporte: consulta límite+1 de evidencias y rechaza el conjunto completo")
+    void prepararDatosReporte_excedeLimiteEvidencias_noTruncaAcreditacion() {
+        ReflectionTestUtils.setField(service, "maxReporteEvidenciasRelacionadas", 2);
+        when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
+        DepositoJudicial deposito = buildDeposito(88L, null);
+        DepositoVersion version = buildVersion(881L, deposito, true);
+        when(versionRepository.findCandidatosReportePaginados(
+                eq(7L), eq(null), any(Instant.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(version));
+        when(versionRepository.findDepositoIdsConMultiplesVersiones(List.of(88L))).thenReturn(List.of());
+        when(solicitudRepository.findReporteEvidenciasAprobadasPaginadas(
+                eq(List.of(88L)), eq(EstadoSolicitud.APROBADA), any(),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(mock(SolicitudCambio.class), mock(SolicitudCambio.class), mock(SolicitudCambio.class)));
+
+        assertThatThrownBy(() -> service.prepararDatosReporte(authUserId, null))
+                .isInstanceOf(ReporteLimiteExcedidoException.class);
+
+        org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> pageable =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(solicitudRepository).findReporteEvidenciasAprobadasPaginadas(
+                eq(List.of(88L)), eq(EstadoSolicitud.APROBADA), any(), pageable.capture());
+        assertThat(pageable.getValue().getPageSize()).isEqualTo(3);
+        verifyNoInteractions(historialRepository, auditoriaRepository);
     }
 }

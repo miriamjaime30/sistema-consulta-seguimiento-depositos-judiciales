@@ -72,6 +72,9 @@ public class PortalBeneficiarioConsultaService {
     @Value("${app.reportes.pdf.max-registros:500}")
     private int maxReporteRegistros = 500;
 
+    @Value("${app.reportes.pdf.max-evidencias-relacionadas:25000}")
+    private int maxReporteEvidenciasRelacionadas = 25000;
+
     private static final String ENTIDAD_DEPOSITO = "deposito_judicial";
     private static final String ACCION_DEPOSITO_REGISTRADO = "DEPOSITO_REGISTRADO";
     private static final String ACCION_DEPOSITO_VERSIONADO = "DEPOSITO_VERSIONADO";
@@ -226,7 +229,8 @@ public class PortalBeneficiarioConsultaService {
             throw new ReporteLimiteExcedidoException();
         }
 
-        List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(candidatos);
+        List<PublicacionAcreditada> acreditados = acreditarPublicacionesEnLote(
+                candidatos, maxReporteEvidenciasRelacionadas);
         if (acreditados.size() > maxReporteRegistros) {
             throw new ReporteLimiteExcedidoException();
         }
@@ -302,6 +306,11 @@ public class PortalBeneficiarioConsultaService {
      * Si no puede demostrarse la relación solicitud <-> depósito <-> versión, aplica exclusión.
      */
     private List<PublicacionAcreditada> acreditarPublicacionesEnLote(List<DepositoVersion> candidatos) {
+        return acreditarPublicacionesEnLote(candidatos, null);
+    }
+
+    private List<PublicacionAcreditada> acreditarPublicacionesEnLote(
+            List<DepositoVersion> candidatos, Integer maxEvidenciasRelacionadas) {
         if (candidatos.isEmpty()) {
             return List.of();
         }
@@ -313,13 +322,29 @@ public class PortalBeneficiarioConsultaService {
         List<String> depositoIdStrings = depositoIds.stream().map(String::valueOf).toList();
 
         Map<Long, Long> versionCounts = new HashMap<>();
-        for (Object[] row : versionRepository.countVersionesPorDepositoIds(depositoIds)) {
-            versionCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+        if (maxEvidenciasRelacionadas == null) {
+            for (Object[] row : versionRepository.countVersionesPorDepositoIds(depositoIds)) {
+                versionCounts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+            }
+        } else {
+            // Publication only distinguishes a unique initial version from multiple versions.
+            // EXISTS stops after finding a second indexed version instead of counting all history.
+            depositoIds.forEach(id -> versionCounts.put(id, 1L));
+            for (Long idDepositoConVersionesMultiples :
+                    versionRepository.findDepositoIdsConMultiplesVersiones(depositoIds)) {
+                versionCounts.put(idDepositoConVersionesMultiples, 2L);
+            }
         }
 
         Map<Long, List<SolicitudCambio>> solicitudesPorDeposito = new HashMap<>();
-        for (SolicitudCambio sc : solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
-                depositoIds, EstadoSolicitud.APROBADA, TIPOS_PUBLICACION)) {
+        List<SolicitudCambio> solicitudes = maxEvidenciasRelacionadas == null
+                ? solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+                        depositoIds, EstadoSolicitud.APROBADA, TIPOS_PUBLICACION)
+                : solicitudRepository.findReporteEvidenciasAprobadasPaginadas(
+                        depositoIds, EstadoSolicitud.APROBADA, TIPOS_PUBLICACION,
+                        PageRequest.of(0, maxEvidenciasRelacionadas + 1));
+        validarLimiteEvidencias(solicitudes, maxEvidenciasRelacionadas);
+        for (SolicitudCambio sc : solicitudes) {
             if (sc.getDeposito() != null && sc.getDeposito().getIdDeposito() != null) {
                 solicitudesPorDeposito
                         .computeIfAbsent(sc.getDeposito().getIdDeposito(), k -> new ArrayList<>())
@@ -328,7 +353,13 @@ public class PortalBeneficiarioConsultaService {
         }
 
         Map<Long, Set<Long>> historialSolicitudesPorDeposito = new HashMap<>();
-        for (HistorialDeposito h : historialRepository.findByDeposito_IdDepositoIn(depositoIds)) {
+        List<HistorialDeposito> historiales = maxEvidenciasRelacionadas == null
+                ? historialRepository.findByDeposito_IdDepositoIn(depositoIds)
+                : historialRepository.findByDeposito_IdDepositoIn(depositoIds,
+                        PageRequest.of(0, maxEvidenciasRelacionadas + 1,
+                                Sort.by(Sort.Direction.ASC, "idHistorial")));
+        validarLimiteEvidencias(historiales, maxEvidenciasRelacionadas);
+        for (HistorialDeposito h : historiales) {
             if (h.getDeposito() != null && h.getDeposito().getIdDeposito() != null && h.getIdSolicitudCambio() != null) {
                 historialSolicitudesPorDeposito
                         .computeIfAbsent(h.getDeposito().getIdDeposito(), k -> new HashSet<>())
@@ -337,9 +368,16 @@ public class PortalBeneficiarioConsultaService {
         }
 
         Map<Long, List<AuditoriaJudicial>> auditoriasPorDeposito = new HashMap<>();
-        for (AuditoriaJudicial aud : auditoriaRepository
-                .findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
-                        ENTIDAD_DEPOSITO, depositoIdStrings, ACCIONES_AUDITORIA_PUBLICACION)) {
+        List<AuditoriaJudicial> auditoriaRecords = maxEvidenciasRelacionadas == null
+                ? auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
+                        ENTIDAD_DEPOSITO, depositoIdStrings, ACCIONES_AUDITORIA_PUBLICACION)
+                : auditoriaRepository.findByEntidadAndIdEntidadInAndAccionIn(
+                        ENTIDAD_DEPOSITO, depositoIdStrings, ACCIONES_AUDITORIA_PUBLICACION,
+                        PageRequest.of(0, maxEvidenciasRelacionadas + 1,
+                                Sort.by(Sort.Direction.DESC, "fechaOperacion")
+                                        .and(Sort.by(Sort.Direction.DESC, "idAuditoria"))));
+        validarLimiteEvidencias(auditoriaRecords, maxEvidenciasRelacionadas);
+        for (AuditoriaJudicial aud : auditoriaRecords) {
             Long idDep = parseLongSafely(aud.getIdEntidad());
             if (idDep != null) {
                 auditoriasPorDeposito.computeIfAbsent(idDep, k -> new ArrayList<>()).add(aud);
@@ -364,6 +402,12 @@ public class PortalBeneficiarioConsultaService {
             fechaAprobacion.ifPresent(fecha -> result.add(new PublicacionAcreditada(version, fecha)));
         }
         return result;
+    }
+
+    private void validarLimiteEvidencias(List<?> evidencias, Integer maxEvidenciasRelacionadas) {
+        if (maxEvidenciasRelacionadas != null && evidencias.size() > maxEvidenciasRelacionadas) {
+            throw new ReporteLimiteExcedidoException();
+        }
     }
 
     private Optional<Instant> verificarPublicacionVersion(
