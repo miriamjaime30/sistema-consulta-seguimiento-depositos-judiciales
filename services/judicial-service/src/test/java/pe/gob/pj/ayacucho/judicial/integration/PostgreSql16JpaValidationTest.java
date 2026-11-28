@@ -2,11 +2,16 @@ package pe.gob.pj.ayacucho.judicial.integration;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
 import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
@@ -32,6 +37,10 @@ import pe.gob.pj.ayacucho.judicial.shared.domain.OutboxEvent;
 import pe.gob.pj.ayacucho.judicial.shared.repository.OutboxEventRepository;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,15 +54,36 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest
 @ActiveProfiles("postgres")
 @Transactional
-@EnabledIf("isPostgreSqlAvailable")
+@Testcontainers
 public class PostgreSql16JpaValidationTest {
 
-    static boolean isPostgreSqlAvailable() {
-        try (java.net.Socket s = new java.net.Socket()) {
-            s.connect(new java.net.InetSocketAddress("127.0.0.1", 5433), 500);
-            return true;
-        } catch (Exception e) {
-            return false;
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("judicial_jpa_validation_test")
+            .withUsername("judicial_admin")
+            .withPassword("judicial_admin_pass");
+
+    @DynamicPropertySource
+    static void configurePostgres(DynamicPropertyRegistry registry) {
+        prepareRuntimeRole();
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.flyway.user", POSTGRES::getUsername);
+        registry.add("spring.flyway.password", POSTGRES::getPassword);
+    }
+
+    private static void prepareRuntimeRole() {
+        if (!POSTGRES.isRunning()) {
+            POSTGRES.start();
+        }
+        try (Connection connection = DriverManager.getConnection(
+                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE ROLE judicial_app NOLOGIN");
+        } catch (SQLException failure) {
+            throw new IllegalStateException("No se pudo crear judicial_app antes de inicializar Spring", failure);
         }
     }
 
@@ -84,9 +114,26 @@ public class PostgreSql16JpaValidationTest {
     @Autowired
     private OutboxEventRepository outboxEventRepository;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @Test
     @DisplayName("Validar mapeo JPA con ddl-auto=validate y persistencia real de las 9 entidades en PostgreSQL 16")
     void testValidarMapeoYPersistencia9Entidades() {
+        Integer successfulMigrations = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM flyway_schema_history
+                WHERE success = TRUE
+                  AND version IN ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13')
+                """, Integer.class);
+        assertEquals(13, successfulMigrations, "Flyway debe haber aplicado V1–V13 correctamente");
+        Boolean v13Succeeded = jdbcTemplate.queryForObject("""
+                SELECT success
+                FROM flyway_schema_history
+                WHERE version = '13'
+                """, Boolean.class);
+        assertEquals(Boolean.TRUE, v13Succeeded, "V13 debe haber terminado correctamente");
+
         // 1. Beneficiario
         Beneficiario benef = Beneficiario.builder()
                 .dni("88991122")
