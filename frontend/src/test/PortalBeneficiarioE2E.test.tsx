@@ -91,8 +91,8 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
             numeroJuzgado: '2° JPL',
             estado: 'EN_TRAMITE',
             materia: 'ALIMENTOS',
-            juez: 'Dr. Paredes',
-            secretario: 'Sec. León',
+            juez: 'JUEZ-TEST-B',
+            secretario: 'SECRETARIO-TEST-B',
             relacionExpediente: 'ACTIVO',
             fechaInicio: '2026-10-05',
           })
@@ -204,7 +204,7 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
 
     fireEvent.click(screen.getByRole('link', { name: 'Ver expediente' }))
     await waitFor(() => {
-      expect(screen.getByText('Dr. Paredes')).toBeInTheDocument()
+      expect(screen.getByText('JUEZ-TEST-B')).toBeInTheDocument()
       expect(screen.getByText('Depósito DEP-700')).toBeInTheDocument()
     })
 
