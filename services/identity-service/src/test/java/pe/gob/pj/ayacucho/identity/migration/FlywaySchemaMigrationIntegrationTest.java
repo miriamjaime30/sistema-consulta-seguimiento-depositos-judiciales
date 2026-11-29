@@ -179,14 +179,14 @@ class FlywaySchemaMigrationIntegrationTest {
 
                 // 11. Verificar en PostgreSQL 16 que V3 impide duplicados case-insensitive en username y correo
                 stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
-                        "VALUES ('Ana', 'Rojas', 'arojas', 'arojas@pj.gob.pe', '$argon2id$test')");
+                        "VALUES ('Ana', 'Rojas', 'arojas', 'fixture-user-007@example.test', '$argon2id$test')");
                 org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
-                                "VALUES ('Ana', 'Rojas', 'ARojas', 'otro@pj.gob.pe', '$argon2id$test')")
+                                "VALUES ('Ana', 'Rojas', 'ARojas', 'fixture-user-027@example.test', '$argon2id$test')")
                 ).isInstanceOf(java.sql.SQLException.class);
                 org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                         stmt.execute("INSERT INTO usuario (nombres, apellidos, username, correo, password_hash) " +
-                                "VALUES ('Ana', 'Rojas', 'otro_user', 'AROJAS@PJ.GOB.PE', '$argon2id$test')")
+                                "VALUES ('Ana', 'Rojas', 'otro_user', 'fixture-user-007@example.test', '$argon2id$test')")
                 ).isInstanceOf(java.sql.SQLException.class);
             }
         }

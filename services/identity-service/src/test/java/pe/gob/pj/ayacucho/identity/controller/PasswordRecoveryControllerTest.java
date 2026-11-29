@@ -79,10 +79,10 @@ class PasswordRecoveryControllerTest {
 
         mockMvc.perform(post("/api/v1/auth/password-recovery/request")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("ciudadano@pj.gob.pe"))))
+                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("fixture-user-016@example.test"))))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.message", is(containsString("recibirá instrucciones"))))
-                .andExpect(content().string(not(containsString("ciudadano@pj.gob.pe"))));
+                .andExpect(content().string(not(containsString("fixture-user-016@example.test"))));
 
         verify(passwordRecoveryService).requestRecovery(any(PasswordRecoveryRequest.class), any());
     }
@@ -95,7 +95,7 @@ class PasswordRecoveryControllerTest {
 
         mockMvc.perform(post("/api/v1/auth/password-recovery/request")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("abuse@pj.gob.pe"))))
+                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("fixture-user-001@example.test"))))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.status", is(429)));
     }
@@ -108,7 +108,7 @@ class PasswordRecoveryControllerTest {
 
         mockMvc.perform(post("/api/v1/auth/password-recovery/request")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("user@pj.gob.pe"))))
+                        .content(objectMapper.writeValueAsString(new PasswordRecoveryRequest("fixture-user-033@example.test"))))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.status", is(503)));
     }
@@ -148,7 +148,7 @@ class PasswordRecoveryControllerTest {
 
         UUID userId = UUID.randomUUID();
         UserPrincipal principal = new UserPrincipal(
-                userId, "benef.test", "benef@pj.gob.pe",
+                userId, "benef.test", "fixture-user-011@example.test",
                 Set.of("BENEFICIARIO"), Set.of("BENEFICIARIO_DEPOSITO_CONSULTAR"));
         var auth = new UsernamePasswordAuthenticationToken(principal, null, List.of());
 
@@ -168,7 +168,7 @@ class PasswordRecoveryControllerTest {
     void changePasswordWithWrongCurrentReturns401() throws Exception {
         UUID userId = UUID.randomUUID();
         UserPrincipal principal = new UserPrincipal(
-                userId, "benef.test", "benef@pj.gob.pe",
+                userId, "benef.test", "fixture-user-011@example.test",
                 Set.of("BENEFICIARIO"), Set.of("BENEFICIARIO_DEPOSITO_CONSULTAR"));
         var auth = new UsernamePasswordAuthenticationToken(principal, null, List.of());
 

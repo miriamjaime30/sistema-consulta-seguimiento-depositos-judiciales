@@ -95,7 +95,7 @@ class UserControllerTest {
         @DisplayName("Usuario sin rol ADMINISTRADOR ni USUARIO_CREAR recibe HTTP 403 al intentar crear usuario")
         void unauthorizedUserGets403OnCreateUser() throws Exception {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", "ClaveSegura2026!", null
+                    "Carlos", "Perez", "cperez", "fixture-user-018@example.test", "ClaveSegura2026!", null
             );
 
             mockMvc.perform(post(BASE_URL)
@@ -127,11 +127,11 @@ class UserControllerTest {
         void createUserWithPermissionReturns201() throws Exception {
             UUID newId = UUID.randomUUID();
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", "ClaveSegura2026!", Set.of("PERSONAL_JUDICIAL")
+                    "Carlos", "Perez", "cperez", "fixture-user-018@example.test", "ClaveSegura2026!", Set.of("PERSONAL_JUDICIAL")
             );
 
             UserResponse response = new UserResponse(
-                    newId, "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", true,
+                    newId, "Carlos", "Perez", "cperez", "fixture-user-018@example.test", true,
                     Set.of("PERSONAL_JUDICIAL"), Instant.now(), Instant.now()
             );
 
@@ -144,7 +144,7 @@ class UserControllerTest {
                     .andExpect(header().string("Location", "http://localhost/api/v1/users/" + newId))
                     .andExpect(jsonPath("$.idUsuario", is(newId.toString())))
                     .andExpect(jsonPath("$.username", is("cperez")))
-                    .andExpect(jsonPath("$.correo", is("cperez@pj.gob.pe")))
+                    .andExpect(jsonPath("$.correo", is("fixture-user-018@example.test")))
                     .andExpect(jsonPath("$.estado", is(true)))
                     .andExpect(jsonPath("$.roles[0]", is("PERSONAL_JUDICIAL")));
         }
@@ -171,7 +171,7 @@ class UserControllerTest {
         @DisplayName("Duplicidad de usuario o correo retorna HTTP 409 Conflict")
         void duplicateUserReturns409() throws Exception {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", "ClaveSegura2026!", null
+                    "Carlos", "Perez", "cperez", "fixture-user-018@example.test", "ClaveSegura2026!", null
             );
 
             when(userService.createUser(any(), any(), any()))
@@ -197,7 +197,7 @@ class UserControllerTest {
         void adminListsUsers() throws Exception {
             UUID id = UUID.randomUUID();
             UserResponse user = new UserResponse(
-                    id, "Ana", "Torres", "atorres", "atorres@pj.gob.pe", true,
+                    id, "Ana", "Torres", "atorres", "fixture-user-008@example.test", true,
                     Set.of("ADMINISTRADOR"), Instant.now(), Instant.now()
             );
 
@@ -233,9 +233,9 @@ class UserControllerTest {
         @DisplayName("Con USUARIO_MODIFICAR actualiza datos y retorna HTTP 200 OK")
         void updateUserReturns200() throws Exception {
             UUID id = UUID.randomUUID();
-            UpdateUserRequest request = new UpdateUserRequest("Carlos Alberto", "Perez Gomez", "carlos.perez@pj.gob.pe");
+            UpdateUserRequest request = new UpdateUserRequest("Carlos Alberto", "Perez Gomez", "fixture-user-015@example.test");
             UserResponse response = new UserResponse(
-                    id, "Carlos Alberto", "Perez Gomez", "cperez", "carlos.perez@pj.gob.pe", true,
+                    id, "Carlos Alberto", "Perez Gomez", "cperez", "fixture-user-015@example.test", true,
                     Set.of("PERSONAL_JUDICIAL"), Instant.now(), Instant.now()
             );
 
@@ -246,7 +246,7 @@ class UserControllerTest {
                             .content(objectMapper.writeValueAsString(request)))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.nombres", is("Carlos Alberto")))
-                    .andExpect(jsonPath("$.correo", is("carlos.perez@pj.gob.pe")));
+                    .andExpect(jsonPath("$.correo", is("fixture-user-015@example.test")));
         }
 
         @Test
@@ -256,7 +256,7 @@ class UserControllerTest {
             UUID id = UUID.randomUUID();
             UpdateUserStatusRequest request = new UpdateUserStatusRequest(false);
             UserResponse response = new UserResponse(
-                    id, "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", false,
+                    id, "Carlos", "Perez", "cperez", "fixture-user-018@example.test", false,
                     Set.of("PERSONAL_JUDICIAL"), Instant.now(), Instant.now()
             );
 
@@ -300,7 +300,7 @@ class UserControllerTest {
             UUID id = UUID.randomUUID();
             AssignRolesRequest request = new AssignRolesRequest(Set.of("PERSONAL_VALIDADOR"));
             UserResponse response = new UserResponse(
-                    id, "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", true,
+                    id, "Carlos", "Perez", "cperez", "fixture-user-018@example.test", true,
                     Set.of("PERSONAL_VALIDADOR"), Instant.now(), Instant.now()
             );
 

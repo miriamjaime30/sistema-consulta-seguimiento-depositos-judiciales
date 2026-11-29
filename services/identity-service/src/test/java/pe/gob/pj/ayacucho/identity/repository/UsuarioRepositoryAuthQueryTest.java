@@ -95,7 +95,7 @@ class UsuarioRepositoryAuthQueryTest {
 
         Rol rolAdmin = new Rol("ADMINISTRADOR", "Admin role");
         entityManager.persist(rolAdmin);
-        Usuario admin = new Usuario("Admin", "Root", "admin.root", "admin@pj.gob.pe", "hash");
+        Usuario admin = new Usuario("Admin", "Root", "admin.root", "fixture-user-005@example.test", "hash");
         admin.addRol(rolAdmin);
         usuarioRepository.saveAndFlush(admin);
 

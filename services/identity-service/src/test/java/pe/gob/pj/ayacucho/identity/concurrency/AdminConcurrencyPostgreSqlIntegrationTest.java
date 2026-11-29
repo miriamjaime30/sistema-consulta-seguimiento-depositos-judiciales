@@ -73,7 +73,7 @@ class AdminConcurrencyPostgreSqlIntegrationTest {
             // Insertar Admin 1
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT INTO usuario (id_usuario, nombres, apellidos, username, correo, password_hash, estado) " +
-                    "VALUES (?, 'AdminUno', 'Paterno', 'admin.uno', 'admin.uno@pj.gob.pe', '$argon2id$v=19$test', TRUE) ON CONFLICT DO NOTHING")) {
+                    "VALUES (?, 'AdminUno', 'Paterno', 'admin.uno', 'fixture-user-003@example.test', '$argon2id$v=19$test', TRUE) ON CONFLICT DO NOTHING")) {
                 ps.setObject(1, admin1Id);
                 ps.executeUpdate();
             }
@@ -81,7 +81,7 @@ class AdminConcurrencyPostgreSqlIntegrationTest {
             // Insertar Admin 2
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT INTO usuario (id_usuario, nombres, apellidos, username, correo, password_hash, estado) " +
-                    "VALUES (?, 'AdminDos', 'Materno', 'admin.dos', 'admin.dos@pj.gob.pe', '$argon2id$v=19$test', TRUE) ON CONFLICT DO NOTHING")) {
+                    "VALUES (?, 'AdminDos', 'Materno', 'admin.dos', 'fixture-user-002@example.test', '$argon2id$v=19$test', TRUE) ON CONFLICT DO NOTHING")) {
                 ps.setObject(1, admin2Id);
                 ps.executeUpdate();
             }

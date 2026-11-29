@@ -97,9 +97,9 @@ class PasswordRecoveryServiceTest {
     @Test
     @DisplayName("Correo inexistente no revela estado, no invoca entrega y audita RECUPERACION_SOLICITADA")
     void requestForUnknownEmailIsSilentAndAudited() {
-        when(usuarioRepository.findByCorreoIgnoreCase("noexiste@pj.gob.pe")).thenReturn(Optional.empty());
+        when(usuarioRepository.findByCorreoIgnoreCase("fixture-user-023@example.test")).thenReturn(Optional.empty());
 
-        service.requestRecovery(new PasswordRecoveryRequest("noexiste@pj.gob.pe"), "10.1.1.5");
+        service.requestRecovery(new PasswordRecoveryRequest("fixture-user-023@example.test"), "10.1.1.5");
 
         verifyNoInteractions(deliveryPort);
         verify(passwordResetTokenRepository, never()).save(any());
@@ -111,12 +111,12 @@ class PasswordRecoveryServiceTest {
     @DisplayName("Usuario activo emite token 32B aleatorio, persiste solo hash SHA-256 y revoca previos")
     void requestForActiveUserHashesTokenAndRevokesPrevious() throws Exception {
         UUID userId = UUID.randomUUID();
-        Usuario activeUser = userWithId(userId, "operador.pj", "operador@pj.gob.pe", "$argon2id$old", true);
+        Usuario activeUser = userWithId(userId, "operador.pj", "fixture-user-026@example.test", "$argon2id$old", true);
 
-        when(usuarioRepository.findByCorreoIgnoreCase("operador@pj.gob.pe")).thenReturn(Optional.of(activeUser));
+        when(usuarioRepository.findByCorreoIgnoreCase("fixture-user-026@example.test")).thenReturn(Optional.of(activeUser));
         when(usuarioRepository.findById(userId)).thenReturn(Optional.of(activeUser));
 
-        service.requestRecovery(new PasswordRecoveryRequest("Operador@pj.gob.pe"), "10.1.1.8");
+        service.requestRecovery(new PasswordRecoveryRequest("fixture-user-026@example.test"), "10.1.1.8");
 
         ArgumentCaptor<PasswordResetToken> savedCaptor = ArgumentCaptor.forClass(PasswordResetToken.class);
         ArgumentCaptor<String> rawTokenCaptor = ArgumentCaptor.forClass(String.class);
@@ -125,7 +125,7 @@ class PasswordRecoveryServiceTest {
 
         verify(passwordResetTokenRepository).revokeAllActiveByUsuarioId(userId);
         verify(passwordResetTokenRepository).save(savedCaptor.capture());
-        verify(deliveryPort).sendPasswordResetToken(eq(userId), eq("operador@pj.gob.pe"), rawTokenCaptor.capture(), any());
+        verify(deliveryPort).sendPasswordResetToken(eq(userId), eq("fixture-user-026@example.test"), rawTokenCaptor.capture(), any());
         verify(auditoriaIdentityService).registrarEvento(
                 eq(userId), eq("operador.pj"), eq("RECUPERACION_SOLICITADA"), eq("USUARIO"),
                 eq(userId.toString()), auditDetailsCaptor.capture(), eq("10.1.1.8"));
@@ -143,7 +143,7 @@ class PasswordRecoveryServiceTest {
     void confirmRejectsInvalidStates() throws Exception {
         String raw = "token_raw_12345678901234567890";
         String hash = PasswordRecoveryServiceImpl.sha256Hex(raw);
-        Usuario active = userWithId(UUID.randomUUID(), "u1", "u1@pj.gob.pe", "$argon2id$h", true);
+        Usuario active = userWithId(UUID.randomUUID(), "u1", "fixture-user-029@example.test", "$argon2id$h", true);
 
         when(passwordEncoder.encode("NuevaClave#2026")).thenReturn("$argon2id$new");
 
@@ -168,7 +168,7 @@ class PasswordRecoveryServiceTest {
                 .isInstanceOf(InvalidRecoveryTokenException.class);
 
         // Usuario inactivo
-        Usuario disabled = userWithId(UUID.randomUUID(), "u2", "u2@pj.gob.pe", "$argon2id$h", false);
+        Usuario disabled = userWithId(UUID.randomUUID(), "u2", "fixture-user-030@example.test", "$argon2id$h", false);
         PasswordResetToken ofDisabled = new PasswordResetToken(disabled, hash, Instant.now().plusSeconds(300), "10.0.0.1");
         when(passwordResetTokenRepository.findByTokenHashWithLock(hash)).thenReturn(Optional.of(ofDisabled));
         assertThatThrownBy(() -> service.confirmRecovery(new PasswordRecoveryConfirmRequest(raw, "NuevaClave#2026"), "10.0.0.1"))
@@ -179,7 +179,7 @@ class PasswordRecoveryServiceTest {
     @DisplayName("Cambio de contraseña autenticado valida clave actual, impide reutilizarla, revoca refresh tokens y audita")
     void changePasswordValidatesAndRevokesSessions() throws Exception {
         UUID userId = UUID.randomUUID();
-        Usuario active = userWithId(userId, "benef.1", "benef@pj.gob.pe", "$argon2id$curr", true);
+        Usuario active = userWithId(userId, "benef.1", "fixture-user-011@example.test", "$argon2id$curr", true);
         when(usuarioRepository.findById(userId)).thenReturn(Optional.of(active));
 
         // Clave actual errónea
@@ -262,7 +262,7 @@ class PasswordRecoveryServiceTest {
         PasswordRecoveryRateLimitServiceImpl limiter =
                 new PasswordRecoveryRateLimitServiceImpl(failingRedis, properties);
 
-        assertThatThrownBy(() -> limiter.checkAndRecordRequest("10.1.1.1", "u@pj.gob.pe"))
+        assertThatThrownBy(() -> limiter.checkAndRecordRequest("10.1.1.1", "fixture-user-031@example.test"))
                 .isInstanceOf(DistributedProtectionUnavailableException.class);
         assertThatThrownBy(() -> limiter.checkAndRecordConfirm("10.1.1.1"))
                 .isInstanceOf(DistributedProtectionUnavailableException.class);

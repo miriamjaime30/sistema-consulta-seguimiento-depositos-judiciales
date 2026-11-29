@@ -84,7 +84,7 @@ class UserServiceTest {
         adminPrincipal = new UserPrincipal(
                 adminId,
                 "admin.principal",
-                "admin@pj.gob.pe",
+                "fixture-user-005@example.test",
                 Set.of("ADMINISTRADOR"),
                 Set.of("USUARIO_CREAR", "USUARIO_MODIFICAR")
         );
@@ -101,13 +101,13 @@ class UserServiceTest {
                     "Carlos",
                     "Perez Lopez",
                     "  CPerez  ",
-                    " CPerez@PJ.GOB.PE ",
+                    " fixture-user-018@example.test ",
                     "ClaveSegura2026!",
                     Set.of("PERSONAL_JUDICIAL")
             );
 
             when(usuarioRepository.existsByUsernameIgnoreCase("cperez")).thenReturn(false);
-            when(usuarioRepository.existsByCorreoIgnoreCase("cperez@pj.gob.pe")).thenReturn(false);
+            when(usuarioRepository.existsByCorreoIgnoreCase("fixture-user-018@example.test")).thenReturn(false);
             when(passwordEncoder.encode("ClaveSegura2026!")).thenReturn("$argon2id$v=19$m=65536,t=3,p=1$stubbedHash");
 
             Rol rolJudicial = new Rol("PERSONAL_JUDICIAL", "Personal judicial");
@@ -125,7 +125,7 @@ class UserServiceTest {
 
             assertThat(response).isNotNull();
             assertThat(response.username()).isEqualTo("cperez");
-            assertThat(response.correo()).isEqualTo("cperez@pj.gob.pe");
+            assertThat(response.correo()).isEqualTo("fixture-user-018@example.test");
             assertThat(response.nombres()).isEqualTo("Carlos");
             assertThat(response.apellidos()).isEqualTo("Perez Lopez");
             assertThat(response.estado()).isTrue();
@@ -142,7 +142,7 @@ class UserServiceTest {
         @DisplayName("Rechaza username que contenga el carácter '@' (H-ID11-04)")
         void createUserRejectsAtSymbolInUsername() {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez@pj", "cperez@pj.gob.pe", "ClaveSegura2026!", null
+                    "Carlos", "Perez", "cperez@pj", "fixture-user-018@example.test", "ClaveSegura2026!", null
             );
 
             assertThatThrownBy(() -> userService.createUser(request, adminPrincipal, "10.0.0.1"))
@@ -156,7 +156,7 @@ class UserServiceTest {
         @DisplayName("Rechaza creación si el username ya existe ignorando mayúsculas (H-ID11-04)")
         void createUserRejectsDuplicateUsernameCaseInsensitive() {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "CPEREZ", "nuevo@pj.gob.pe", "ClaveSegura2026!", null
+                    "Carlos", "Perez", "CPEREZ", "fixture-user-025@example.test", "ClaveSegura2026!", null
             );
 
             when(usuarioRepository.existsByUsernameIgnoreCase("cperez")).thenReturn(true);
@@ -172,15 +172,15 @@ class UserServiceTest {
         @DisplayName("Rechaza creación si el correo ya existe ignorando mayúsculas (H-ID11-04, DT-04)")
         void createUserRejectsDuplicateEmailCaseInsensitive() {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez", "Existente@PJ.GOB.PE", "ClaveSegura2026!", null
+                    "Carlos", "Perez", "cperez", "fixture-user-020@example.test", "ClaveSegura2026!", null
             );
 
             when(usuarioRepository.existsByUsernameIgnoreCase("cperez")).thenReturn(false);
-            when(usuarioRepository.existsByCorreoIgnoreCase("existente@pj.gob.pe")).thenReturn(true);
+            when(usuarioRepository.existsByCorreoIgnoreCase("fixture-user-020@example.test")).thenReturn(true);
 
             assertThatThrownBy(() -> userService.createUser(request, adminPrincipal, "10.0.0.1"))
                     .isInstanceOf(UserAlreadyExistsException.class)
-                    .hasMessageContaining("El correo electrónico 'existente@pj.gob.pe' ya se encuentra registrado");
+                    .hasMessageContaining("El correo electrónico 'fixture-user-020@example.test' ya se encuentra registrado");
 
             verify(usuarioRepository, never()).save(any());
         }
@@ -189,11 +189,11 @@ class UserServiceTest {
         @DisplayName("Rechaza creación si un rol solicitado no existe en el catálogo")
         void createUserRejectsNonExistentRole() {
             CreateUserRequest request = new CreateUserRequest(
-                    "Carlos", "Perez", "cperez", "cperez@pj.gob.pe", "ClaveSegura2026!", Set.of("ROL_FANTASMA")
+                    "Carlos", "Perez", "cperez", "fixture-user-018@example.test", "ClaveSegura2026!", Set.of("ROL_FANTASMA")
             );
 
             when(usuarioRepository.existsByUsernameIgnoreCase("cperez")).thenReturn(false);
-            when(usuarioRepository.existsByCorreoIgnoreCase("cperez@pj.gob.pe")).thenReturn(false);
+            when(usuarioRepository.existsByCorreoIgnoreCase("fixture-user-018@example.test")).thenReturn(false);
             when(passwordEncoder.encode(anyString())).thenReturn("$argon2id$v=19$stub");
             when(rolRepository.findByNombreRol("ROL_FANTASMA")).thenReturn(Optional.empty());
 
@@ -210,17 +210,17 @@ class UserServiceTest {
             UserPrincipal nonAdminPrincipal = new UserPrincipal(
                     UUID.randomUUID(),
                     "operador.clerk",
-                    "clerk@pj.gob.pe",
+                    "fixture-user-017@example.test",
                     Set.of("PERSONAL_JUDICIAL"),
                     Set.of("USUARIO_CREAR")
             );
 
             CreateUserRequest request = new CreateUserRequest(
-                    "Nuevo", "Admin", "nadmin", "nadmin@pj.gob.pe", "ClaveSegura2026!", Set.of("ADMINISTRADOR")
+                    "Nuevo", "Admin", "nadmin", "nfixture-user-005@example.test", "ClaveSegura2026!", Set.of("ADMINISTRADOR")
             );
 
             when(usuarioRepository.existsByUsernameIgnoreCase("nadmin")).thenReturn(false);
-            when(usuarioRepository.existsByCorreoIgnoreCase("nadmin@pj.gob.pe")).thenReturn(false);
+            when(usuarioRepository.existsByCorreoIgnoreCase("nfixture-user-005@example.test")).thenReturn(false);
             when(passwordEncoder.encode(anyString())).thenReturn("$argon2id$v=19$stub");
 
             assertThatThrownBy(() -> userService.createUser(request, nonAdminPrincipal, "10.0.0.1"))
@@ -238,7 +238,7 @@ class UserServiceTest {
         @Test
         @DisplayName("listUsers retorna página de usuarios mapeada")
         void listUsersReturnsMappedPage() {
-            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "mgomez@pj.gob.pe", "hash");
+            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "fixture-user-021@example.test", "hash");
             u.setIdUsuario(UUID.randomUUID());
             Pageable pageable = PageRequest.of(0, 10);
             when(usuarioRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(u)));
@@ -253,7 +253,7 @@ class UserServiceTest {
         @DisplayName("getUserById retorna usuario si existe o lanza UserNotFoundException")
         void getUserByIdReturnsUserOrThrows() {
             UUID id = UUID.randomUUID();
-            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "mgomez@pj.gob.pe", "hash");
+            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "fixture-user-021@example.test", "hash");
             u.setIdUsuario(id);
             when(usuarioRepository.findById(id)).thenReturn(Optional.of(u));
 
@@ -270,18 +270,18 @@ class UserServiceTest {
         @DisplayName("updateUser actualiza nombres, apellidos y correo validando unicidad")
         void updateUserSuccess() {
             UUID id = UUID.randomUUID();
-            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "mgomez@pj.gob.pe", "hash");
+            Usuario u = new Usuario("Maria", "Gomez", "mgomez", "fixture-user-021@example.test", "hash");
             u.setIdUsuario(id);
             when(usuarioRepository.findById(id)).thenReturn(Optional.of(u));
-            when(usuarioRepository.existsByCorreoIgnoreCase("nuevo.correo@pj.gob.pe")).thenReturn(false);
+            when(usuarioRepository.existsByCorreoIgnoreCase("fixture-user-024@example.test")).thenReturn(false);
             when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            UpdateUserRequest request = new UpdateUserRequest("Maria Elena", "Gomez Silva", "nuevo.correo@pj.gob.pe");
+            UpdateUserRequest request = new UpdateUserRequest("Maria Elena", "Gomez Silva", "fixture-user-024@example.test");
             UserResponse resp = userService.updateUser(id, request, adminPrincipal, "127.0.0.1");
 
             assertThat(resp.nombres()).isEqualTo("Maria Elena");
             assertThat(resp.apellidos()).isEqualTo("Gomez Silva");
-            assertThat(resp.correo()).isEqualTo("nuevo.correo@pj.gob.pe");
+            assertThat(resp.correo()).isEqualTo("fixture-user-024@example.test");
             verify(auditoriaIdentityService).registrarEvento(
                     eq(adminId), eq("admin.principal"), eq("USUARIO_MODIFICADO"),
                     eq("usuario"), eq(id.toString()), any(), eq("127.0.0.1")
@@ -310,7 +310,7 @@ class UserServiceTest {
         @DisplayName("Protección contra pérdida del último administrador: no permite desactivar al único admin activo")
         void preventsLastAdminDeactivation() {
             UUID targetAdminId = UUID.randomUUID();
-            Usuario targetAdmin = new Usuario("Admin2", "Ap", "admin2", "admin2@pj.gob.pe", "hash");
+            Usuario targetAdmin = new Usuario("Admin2", "Ap", "admin2", "fixture-user-004@example.test", "hash");
             targetAdmin.setIdUsuario(targetAdminId);
             targetAdmin.addRol(new Rol("ADMINISTRADOR", "Admin role"));
             targetAdmin.setEstado(true);
@@ -332,7 +332,7 @@ class UserServiceTest {
         @DisplayName("Desactivar cuenta revoca inmediatamente todos los refresh tokens en BD y registra auditoría")
         void deactivationRevokesRefreshTokensInDatabase() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "vjudicial@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "fixture-user-034@example.test", "hash");
             target.setIdUsuario(targetId);
             target.addRol(new Rol("PERSONAL_VALIDADOR", "Validador"));
             target.setEstado(true);
@@ -356,7 +356,7 @@ class UserServiceTest {
         @DisplayName("Activar cuenta cambia estado a true y registra auditoría")
         void activationUpdatesStatusToTrue() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "vjudicial@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "fixture-user-034@example.test", "hash");
             target.setIdUsuario(targetId);
             target.setEstado(false);
 
@@ -378,7 +378,7 @@ class UserServiceTest {
         @DisplayName("Simulación de concurrencia: segunda transacción serializada falla si detecta que la primera desactivó al penúltimo admin")
         void concurrentDeactivationFailsIfSecondLeavesNoAdmins() {
             UUID targetAdmin2Id = UUID.randomUUID();
-            Usuario admin2 = new Usuario("Admin2", "Ap", "admin2", "admin2@pj.gob.pe", "hash");
+            Usuario admin2 = new Usuario("Admin2", "Ap", "admin2", "fixture-user-004@example.test", "hash");
             admin2.setIdUsuario(targetAdmin2Id);
             admin2.addRol(new Rol("ADMINISTRADOR", "Admin"));
             admin2.setEstado(true);
@@ -404,7 +404,7 @@ class UserServiceTest {
         @DisplayName("Atomicidad: fallo durante la revocación de tokens aborta la desactivación")
         void tokenRevocationFailureAbortsDeactivation() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "vjudicial@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "fixture-user-034@example.test", "hash");
             target.setIdUsuario(targetId);
             target.setEstado(true);
 
@@ -425,7 +425,7 @@ class UserServiceTest {
         @DisplayName("Atomicidad: fallo durante la persistencia de auditoría propaga excepción garantizando rollback")
         void auditFailurePropagatesExceptionAbortingTransaction() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "vjudicial@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Validador", "Perez", "vjudicial", "fixture-user-034@example.test", "hash");
             target.setIdUsuario(targetId);
             target.setEstado(true);
 
@@ -449,7 +449,7 @@ class UserServiceTest {
         @DisplayName("Asigna roles correctamente y registra auditoría")
         void assignRolesSuccess() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Usuario", "Prueba", "uprueba", "uprueba@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Usuario", "Prueba", "uprueba", "fixture-user-032@example.test", "hash");
             target.setIdUsuario(targetId);
 
             Rol rolJudicial = new Rol("PERSONAL_JUDICIAL", "Personal judicial");
@@ -471,7 +471,7 @@ class UserServiceTest {
         @DisplayName("Protección contra pérdida del último administrador por remoción de rol")
         void preventsRemovingAdminRoleFromLastAdmin() {
             UUID targetAdminId = UUID.randomUUID();
-            Usuario targetAdmin = new Usuario("Admin2", "Ap", "admin2", "admin2@pj.gob.pe", "hash");
+            Usuario targetAdmin = new Usuario("Admin2", "Ap", "admin2", "fixture-user-004@example.test", "hash");
             targetAdmin.setIdUsuario(targetAdminId);
             targetAdmin.addRol(new Rol("ADMINISTRADOR", "Admin role"));
             targetAdmin.setEstado(true);
@@ -498,7 +498,7 @@ class UserServiceTest {
             UserPrincipal nonAdminPrincipal = new UserPrincipal(
                     UUID.randomUUID(),
                     "operador.clerk",
-                    "clerk@pj.gob.pe",
+                    "fixture-user-017@example.test",
                     Set.of("PERSONAL_JUDICIAL"),
                     Set.of("USUARIO_MODIFICAR")
             );
@@ -518,7 +518,7 @@ class UserServiceTest {
         @SuppressWarnings("unchecked")
         void assignRolesAuditsDeltasCorrectly() {
             UUID targetId = UUID.randomUUID();
-            Usuario target = new Usuario("Usuario", "Prueba", "uprueba", "uprueba@pj.gob.pe", "hash");
+            Usuario target = new Usuario("Usuario", "Prueba", "uprueba", "fixture-user-032@example.test", "hash");
             target.setIdUsuario(targetId);
             Rol rolValidador = new Rol("PERSONAL_VALIDADOR", "Validador");
             target.addRol(rolValidador);

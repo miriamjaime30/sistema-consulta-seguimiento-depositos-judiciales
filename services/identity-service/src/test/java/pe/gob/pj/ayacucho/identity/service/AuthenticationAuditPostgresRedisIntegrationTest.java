@@ -123,7 +123,7 @@ class AuthenticationAuditPostgresRedisIntegrationTest {
             activeUser = usuarioRepository.findByUsernameIgnoreCase("aud.operador")
                     .orElseGet(() -> {
                         Usuario u = new Usuario("Operador", "Auditor", "aud.operador",
-                                "aud.operador@pj.gob.pe", passwordEncoder.encode("ClaveValida2026!"));
+                                "fixture-user-010@example.test", passwordEncoder.encode("ClaveValida2026!"));
                         u.addRol(rolJudicial);
                         return usuarioRepository.saveAndFlush(u);
                     });
@@ -131,7 +131,7 @@ class AuthenticationAuditPostgresRedisIntegrationTest {
             inactiveUser = usuarioRepository.findByUsernameIgnoreCase("aud.inactivo")
                     .orElseGet(() -> {
                         Usuario u = new Usuario("Inactivo", "Auditor", "aud.inactivo",
-                                "aud.inactivo@pj.gob.pe", passwordEncoder.encode("ClaveInactiva2026!"));
+                                "fixture-user-009@example.test", passwordEncoder.encode("ClaveInactiva2026!"));
                         u.setEstado(false);
                         u.addRol(rolJudicial);
                         return usuarioRepository.saveAndFlush(u);
