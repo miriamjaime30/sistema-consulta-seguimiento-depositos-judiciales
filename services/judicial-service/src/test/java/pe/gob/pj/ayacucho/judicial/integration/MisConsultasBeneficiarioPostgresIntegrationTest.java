@@ -153,7 +153,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
         int s = SEQ.incrementAndGet();
         return beneficiarioRepository.saveAndFlush(Beneficiario.builder()
                 .idUsuario(idUsuario)
-                .dni(String.format("%08d", 80000000 + s))
+                .dni("TST" + String.format("%05d", s))
                 .nombres(nombres)
                 .apellidos("Ayacucho")
                 .build());
@@ -312,7 +312,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                 .andExpect(jsonPath("$.totalElements").value(0));
 
         // B1 en /mis-depositos ve exclusivamente depB1 (ni depB2 del mismo expediente, ni depSinBenef, ni depManualSinValidar)
-        mockMvc.perform(get("/api/v1/mis-depositos?idBeneficiario={ajeno}&dni=99999999", b2.getIdBeneficiario())
+        mockMvc.perform(get("/api/v1/mis-depositos?idBeneficiario={ajeno}&dni=DNI-TEST-QUERY-001", b2.getIdBeneficiario())
                         .header("Authorization", "Bearer " + tokenB1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1))

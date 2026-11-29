@@ -140,7 +140,7 @@ class AsociacionRevocacionCuatroOjosPostgresIntegrationTest {
     private BeneficiarioExpediente crearAsociacionActiva(UUID usuarioCreador) {
         int suffix = SEQ.incrementAndGet();
         Beneficiario benef = beneficiarioRepository.save(Beneficiario.builder()
-                .dni(String.format("%08d", 40000000 + suffix))
+                .dni("TST" + String.format("%05d", suffix))
                 .nombres("Lucía")
                 .apellidos("Paredes")
                 .build());

@@ -136,10 +136,10 @@ public class PostgreSql16JpaValidationTest {
 
         // 1. Beneficiario
         Beneficiario benef = Beneficiario.builder()
-                .dni("88991122")
+                .dni("TESTDNI1")
                 .nombres("Ana María")
                 .apellidos("Quispe Huamán")
-                .telefono("966123456")
+                .telefono("PHONE-TEST-001")
                 .correo("fixture-user-006@example.test")
                 .idUsuario(UUID.randomUUID())
                 .build();

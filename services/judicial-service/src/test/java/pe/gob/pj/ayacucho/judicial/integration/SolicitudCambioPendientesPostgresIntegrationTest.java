@@ -211,7 +211,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
                 .build());
 
         Beneficiario benefDeposito = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("41000001")
+                .dni("TESTDNI1")
                 .nombres("Carlos")
                 .apellidos("Mendoza")
                 .build());
@@ -283,7 +283,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
         // 3. Grupo B-revocación: 10 solicitudes PENDIENTE REVOCACION_ASOCIACION + 1 subsanada (total revocación = 11)
         for (int i = 0; i < 10; i++) {
             Beneficiario benef = beneficiarioRepository.save(Beneficiario.builder()
-                    .dni(String.format("4200%04d", i))
+                    .dni("TST" + String.format("%05d", i))
                     .nombres("Beneficiario" + i)
                     .apellidos("Sintetico")
                     .build());
@@ -310,7 +310,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
 
         // Solicitud subsanada mediante flujo real del servicio (OBSERVADA -> PENDIENTE, rondaRevision=2)
         Beneficiario benefSub = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("42009999")
+                .dni("TESTDNI2")
                 .nombres("Subsanada")
                 .apellidos("Sintetica")
                 .build());
@@ -355,7 +355,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
         excludedNonPendingIds.add(solicitudRepository.save(aprDep).getIdSolicitudCambio());
 
         Beneficiario benefExcl1 = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("43000001").nombres("Excl1").apellidos("Obs").build());
+                .dni("TESTDNI3").nombres("Excl1").apellidos("Obs").build());
         BeneficiarioExpediente relExcl1 = asociacionRepository.save(BeneficiarioExpediente.builder()
                 .beneficiario(benefExcl1).expediente(expediente).relacionExpediente("TITULAR")
                 .fechaAsociacion(T0.minusSeconds(7200)).fechaInicio(T0.minusSeconds(7200))
@@ -368,7 +368,7 @@ class SolicitudCambioPendientesPostgresIntegrationTest {
         excludedNonPendingIds.add(solicitudRepository.save(obsRev).getIdSolicitudCambio());
 
         Beneficiario benefExcl2 = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("43000002").nombres("Excl2").apellidos("Rech").build());
+                .dni("TESTDNI4").nombres("Excl2").apellidos("Rech").build());
         BeneficiarioExpediente relExcl2 = asociacionRepository.save(BeneficiarioExpediente.builder()
                 .beneficiario(benefExcl2).expediente(expediente).relacionExpediente("TITULAR")
                 .fechaAsociacion(T0.minusSeconds(7200)).fechaInicio(T0.minusSeconds(7200))

@@ -267,7 +267,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
         expedienteId = exp.getIdExpediente();
 
         Beneficiario ben = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("46001122")
+                .dni("TESTDNI1")
                 .nombres("Lucía")
                 .apellidos("Mendoza")
                 .build());

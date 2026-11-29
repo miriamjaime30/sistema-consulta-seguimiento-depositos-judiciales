@@ -208,11 +208,11 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
         expedienteId = exp.getIdExpediente();
 
         Beneficiario benActivo = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("44001122").nombres("Rosa").apellidos("Huamán").build());
+                .dni("TESTDNI1").nombres("Rosa").apellidos("Huamán").build());
         beneficiarioActivoId = benActivo.getIdBeneficiario();
 
         Beneficiario benInactivo = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("44001123").nombres("Luis").apellidos("Gómez").build());
+                .dni("TESTDNI2").nombres("Luis").apellidos("Gómez").build());
         beneficiarioInactivoId = benInactivo.getIdBeneficiario();
 
         BeneficiarioExpediente relActiva = asociacionRepository.save(BeneficiarioExpediente.builder()

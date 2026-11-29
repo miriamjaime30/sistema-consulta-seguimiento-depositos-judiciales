@@ -141,7 +141,7 @@ class DepositoVersionesHistorialPostgresIntegrationTest {
                 .build());
 
         Beneficiario beneficiario = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("43001122")
+                .dni("TESTDNI1")
                 .nombres("Lucía")
                 .apellidos("Vargas")
                 .build());

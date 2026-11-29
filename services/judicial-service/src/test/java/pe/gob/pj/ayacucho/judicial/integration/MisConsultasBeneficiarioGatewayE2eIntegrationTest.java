@@ -462,7 +462,7 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         int s = SEQ.incrementAndGet();
         return beneficiarioRepository.saveAndFlush(Beneficiario.builder()
                 .idUsuario(idUsuario)
-                .dni(String.format("%08d", 70000000 + s))
+                .dni("TST" + String.format("%05d", s))
                 .nombres(nombres)
                 .apellidos("Ayacucho")
                 .build());
@@ -651,7 +651,7 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
 
         // 1) GET /api/v1/mis-expedientes
         HttpResponse<String> misExpList = gatewayGet(
-                "/api/v1/mis-expedientes?idBeneficiario=" + b2.getIdBeneficiario() + "&dni=99999999",
+                "/api/v1/mis-expedientes?idBeneficiario=" + b2.getIdBeneficiario() + "&dni=DNI-TEST-QUERY-001",
                 tokenB1, spoofedHeaders);
         assertThat(misExpList.statusCode()).isEqualTo(200);
         assertThat(misExpList.headers().firstValue(CORRELATION_HEADER).orElse("")).isEqualTo("e2e-b1-portal-001");

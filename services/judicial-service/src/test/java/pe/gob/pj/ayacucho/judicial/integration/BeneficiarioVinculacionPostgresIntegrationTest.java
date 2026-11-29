@@ -111,7 +111,7 @@ class BeneficiarioVinculacionPostgresIntegrationTest {
     @MockBean
     private IdentityUserClient identityUserClient;
 
-    private static final AtomicInteger DNI_SEQ = new AtomicInteger(70000000);
+    private static final AtomicInteger DNI_SEQ = new AtomicInteger(0);
 
     private String stubJudicialLinker(UUID actorId, String username) {
         String token = "jwt." + actorId;
@@ -126,7 +126,7 @@ class BeneficiarioVinculacionPostgresIntegrationTest {
     }
 
     private Beneficiario crearBeneficiarioSinVinculo() {
-        String dni = String.format("%08d", DNI_SEQ.incrementAndGet());
+        String dni = "TST" + String.format("%05d", DNI_SEQ.incrementAndGet());
         return beneficiarioRepository.saveAndFlush(Beneficiario.builder()
                 .dni(dni)
                 .nombres("Carlos")

@@ -250,7 +250,7 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
         expedienteId = exp.getIdExpediente();
 
         Beneficiario ben = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("45001122")
+                .dni("TESTDNI1")
                 .nombres("Elena")
                 .apellidos("Quispe")
                 .build());
@@ -766,7 +766,7 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
                 .materia("ALIMENTOS")
                 .build());
         Beneficiario benRace = beneficiarioRepository.save(Beneficiario.builder()
-                .dni("45009988")
+                .dni("TESTDNI2")
                 .nombres("Carlos")
                 .apellidos("Palomino")
                 .build());
