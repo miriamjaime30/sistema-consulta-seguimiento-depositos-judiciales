@@ -25,6 +25,7 @@ class RabbitMqPropertiesBindingTest {
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withPropertyValues(
                     "spring.config.location=optional:file:./src/main/resources/application.yml,optional:file:./services/judicial-service/src/main/resources/application.yml",
+                    "RABBITMQ_PASSWORD=rabbit_dev_pass",
                     "spring.main.allow-bean-definition-overriding=true"
             )
             .withAllowBeanDefinitionOverriding(true)
@@ -44,8 +45,8 @@ class RabbitMqPropertiesBindingTest {
     }
 
     @Test
-    @DisplayName("1. Resolución por defecto de credenciales utiliza rabbit_dev y NUNCA guest")
-    void defaultProperties_usesCanonicalRabbitDev_andNeverGuest() {
+    @DisplayName("1. Credenciales de prueba explícitas utilizan rabbit_dev y NUNCA guest")
+    void testProperties_usesCanonicalRabbitDev_andNeverGuest() {
         contextRunner.run(context -> {
             RabbitProperties properties = context.getBean(RabbitProperties.class);
 

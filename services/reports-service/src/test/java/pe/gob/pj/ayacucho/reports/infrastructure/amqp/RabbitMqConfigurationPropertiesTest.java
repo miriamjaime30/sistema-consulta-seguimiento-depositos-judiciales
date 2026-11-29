@@ -19,11 +19,12 @@ class RabbitMqConfigurationPropertiesTest {
             .withAllowBeanDefinitionOverriding(true)
             .withConfiguration(AutoConfigurations.of(RabbitAutoConfiguration.class))
             .withUserConfiguration(RabbitMqConfiguration.class)
+            .withPropertyValues("RABBITMQ_PASSWORD=rabbit_dev_pass")
             .withBean(ObjectMapper.class, ObjectMapper::new);
 
     @Test
-    @DisplayName("1. Resolución por defecto de credenciales utiliza rabbit_dev y NUNCA guest")
-    void defaultProperties_usesCanonicalRabbitDev_andNeverGuest() {
+    @DisplayName("1. Credenciales de prueba explícitas utilizan rabbit_dev y NUNCA guest")
+    void testProperties_usesCanonicalRabbitDev_andNeverGuest() {
         contextRunner.run(context -> {
             RabbitProperties properties = context.getBean(RabbitProperties.class);
 
