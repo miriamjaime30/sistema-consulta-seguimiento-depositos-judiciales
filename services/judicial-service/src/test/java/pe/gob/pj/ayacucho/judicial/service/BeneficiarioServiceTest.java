@@ -48,7 +48,7 @@ class BeneficiarioServiceTest {
             "Juan",
             "Pérez Quispe",
             "PHONE-TEST-001",
-            "juan.perez@email.com",
+            "beneficiary@example.test",
             "Jr. 28 de Julio 123"
         );
         beneficiarioPersistido = Beneficiario.builder()
@@ -57,7 +57,7 @@ class BeneficiarioServiceTest {
             .nombres("Juan")
             .apellidos("Pérez Quispe")
             .telefono("PHONE-TEST-001")
-            .correo("juan.perez@email.com")
+            .correo("beneficiary@example.test")
             .direccion("Jr. 28 de Julio 123")
             .build();
     }

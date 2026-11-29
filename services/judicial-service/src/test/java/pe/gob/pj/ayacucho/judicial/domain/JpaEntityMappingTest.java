@@ -59,7 +59,7 @@ class JpaEntityMappingTest {
             .nombres("Juan Carlos")
             .apellidos("Quispe Huamán")
             .telefono("PHONE-TEST-001")
-            .correo("juan.quispe@correo.pe")
+            .correo("mapping@example.test")
             .idUsuario(UUID.randomUUID())
             .build();
         benef = beneficiarioRepo.save(benef);
