@@ -150,8 +150,8 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
           fechaUltimaAprobacion: '2026-11-15T10:55:00Z',
           verificado: false,
           organoJurisdiccional: '1° Juzgado de Familia',
-          secretario: 'Sec. Ramos',
-          demandante: 'María Gómez',
+          secretario: 'SECRETARIO-TEST-A',
+          demandante: 'DEMANDANTE-TEST-A',
           demandado: 'Juan Pérez',
           motivoDeposito: 'Pensión alimenticia noviembre',
         })
