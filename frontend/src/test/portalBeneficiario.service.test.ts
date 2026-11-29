@@ -59,7 +59,7 @@ describe('Unit 1: PortalBeneficiarioService, AuthService recovery/change-passwor
         })
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ idDeposito: 501, idExpediente: 77, numeroExpediente: '00105-2026', numeroDeposito: 'DEP-501', monto: 450, verificado: false }), {
+        new Response(JSON.stringify({ idDeposito: 501, idExpediente: 77, numeroExpediente: '00105-2026', numeroDeposito: 'DEP-501', monto: 78.90, verificado: false }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })

@@ -202,7 +202,7 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
               numeroExpediente: '00088-2026-0-0501-JR-FC-01',
               numeroDeposito: 'DEP-901',
               moneda: 'PEN',
-              monto: 650.5,
+              monto: 67.89,
               estadoDeposito: 'DISPONIBLE_COBRO',
               fechaEmision: '2026-11-15',
               verificado: true,
