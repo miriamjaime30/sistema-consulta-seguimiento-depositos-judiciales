@@ -140,7 +140,7 @@ public class PostgreSql16JpaValidationTest {
                 .nombres("Ana María")
                 .apellidos("Quispe Huamán")
                 .telefono("966123456")
-                .correo("ana.quispe@pj.gob.pe")
+                .correo("fixture-user-006@example.test")
                 .idUsuario(UUID.randomUUID())
                 .build();
         benef = beneficiarioRepository.save(benef);
