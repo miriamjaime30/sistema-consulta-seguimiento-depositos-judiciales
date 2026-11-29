@@ -187,8 +187,8 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
           numeroJuzgado: '1° JPL',
           estado: 'EN_TRAMITE',
           materia: 'ALIMENTOS',
-          juez: 'Dr. Quispe',
-          secretario: 'Sec. Flores',
+          juez: 'JUEZ-TEST-A',
+          secretario: 'SECRETARIO-TEST-A',
           relacionExpediente: 'ACTIVO',
           fechaInicio: '2026-09-01',
         })
@@ -229,7 +229,7 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Dr. Quispe')).toBeInTheDocument()
+      expect(screen.getByText('JUEZ-TEST-A')).toBeInTheDocument()
       expect(screen.getByText('Depósito DEP-901')).toBeInTheDocument()
       expect(screen.getByText('Verificado')).toBeInTheDocument()
     })
