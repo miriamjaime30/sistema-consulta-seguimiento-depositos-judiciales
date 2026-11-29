@@ -127,7 +127,7 @@ class GatewayHeaderAndCorrelationIntegrationTest {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + validJwt)
                 .header("X-User-Id", "99999999-9999-4999-8999-999999999999")
                 .header("X-User-Role", "ADMINISTRADOR")
-                .header("x-user-correo", "atacante@externo.org")
+                .header("x-user-correo", "spoofed@example.test")
                 .header("X-Roles", "ADMINISTRADOR")
                 .header("X-Authorities", "DEPOSITO_VALIDAR")
                 .header("X-Forwarded-User", "root")
