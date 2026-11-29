@@ -84,7 +84,7 @@ class DepositoServiceTest {
     void setUp() {
         idUsuario = UUID.randomUUID();
         expediente = Expediente.builder().idExpediente(1L).numeroExpediente("00347-2024-0-AYAC-JR-FA-01").build();
-        beneficiario = Beneficiario.builder().idBeneficiario(10L).dni("12345678").nombres("Juan").apellidos("Pérez").build();
+        beneficiario = Beneficiario.builder().idBeneficiario(10L).dni("TESTDNI1").nombres("Juan").apellidos("Pérez").build();
         deposito = DepositoJudicial.builder()
             .idDeposito(100L)
             .expediente(expediente)

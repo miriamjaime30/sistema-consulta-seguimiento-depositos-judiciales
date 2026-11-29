@@ -52,7 +52,7 @@ class DepositoVersionRepositoryTest {
             .build());
 
         Beneficiario beneficiario = beneficiarioRepository.save(Beneficiario.builder()
-            .dni("40998877")
+            .dni("TESTDNI1")
             .nombres("María")
             .apellidos("Quispe")
             .build());

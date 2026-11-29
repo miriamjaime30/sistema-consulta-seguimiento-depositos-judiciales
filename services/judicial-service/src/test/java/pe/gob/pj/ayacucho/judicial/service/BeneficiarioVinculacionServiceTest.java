@@ -92,7 +92,7 @@ class BeneficiarioVinculacionServiceTest {
     private Beneficiario buildBeneficiario(Long id, UUID linkedUser) {
         return Beneficiario.builder()
                 .idBeneficiario(id)
-                .dni("44556677")
+                .dni("TESTDNI1")
                 .nombres("Ana María")
                 .apellidos("Quispe Mendoza")
                 .correo("ana.quispe@example.com")

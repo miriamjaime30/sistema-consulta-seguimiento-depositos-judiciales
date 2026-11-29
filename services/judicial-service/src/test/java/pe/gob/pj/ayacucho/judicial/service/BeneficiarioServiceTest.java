@@ -44,19 +44,19 @@ class BeneficiarioServiceTest {
     void setUp() {
         idUsuario = UUID.randomUUID();
         request = new RegistrarBeneficiarioRequest(
-            "12345678",
+            "TESTDNI1",
             "Juan",
             "Pérez Quispe",
-            "987654321",
+            "PHONE-TEST-001",
             "juan.perez@email.com",
             "Jr. 28 de Julio 123"
         );
         beneficiarioPersistido = Beneficiario.builder()
             .idBeneficiario(1L)
-            .dni("12345678")
+            .dni("TESTDNI1")
             .nombres("Juan")
             .apellidos("Pérez Quispe")
-            .telefono("987654321")
+            .telefono("PHONE-TEST-001")
             .correo("juan.perez@email.com")
             .direccion("Jr. 28 de Julio 123")
             .build();
@@ -65,14 +65,14 @@ class BeneficiarioServiceTest {
     @Test
     @DisplayName("Registrar beneficiario con DNI nuevo debe persistir y registrar auditoría")
     void registrar_dniNuevo_persisteYAudita() {
-        when(beneficiarioRepository.findByDni("12345678")).thenReturn(Optional.empty());
+        when(beneficiarioRepository.findByDni("TESTDNI1")).thenReturn(Optional.empty());
         when(beneficiarioRepository.save(any(Beneficiario.class))).thenReturn(beneficiarioPersistido);
 
         BeneficiarioResponse response = beneficiarioService.registrar(request, idUsuario, "127.0.0.1");
 
         assertThat(response).isNotNull();
         assertThat(response.idBeneficiario()).isEqualTo(1L);
-        assertThat(response.dni()).isEqualTo("12345678");
+        assertThat(response.dni()).isEqualTo("TESTDNI1");
         assertThat(response.nombres()).isEqualTo("Juan");
 
         verify(beneficiarioRepository).save(any(Beneficiario.class));
@@ -82,7 +82,7 @@ class BeneficiarioServiceTest {
     @Test
     @DisplayName("Registrar con DNI duplicado debe lanzar DataIntegrityViolationException y no guardar")
     void registrar_dniDuplicado_lanzaExcepcion() {
-        when(beneficiarioRepository.findByDni("12345678")).thenReturn(Optional.of(beneficiarioPersistido));
+        when(beneficiarioRepository.findByDni("TESTDNI1")).thenReturn(Optional.of(beneficiarioPersistido));
 
         assertThatThrownBy(() -> beneficiarioService.registrar(request, idUsuario, "127.0.0.1"))
             .isInstanceOf(DataIntegrityViolationException.class)

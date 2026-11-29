@@ -99,7 +99,7 @@ class PortalBeneficiarioConsultaServiceTest {
         beneficiario = Beneficiario.builder()
                 .idBeneficiario(7L)
                 .idUsuario(authUserId)
-                .dni("44556677")
+                .dni("TESTDNI1")
                 .nombres("Lucía")
                 .apellidos("Paredes")
                 .build();

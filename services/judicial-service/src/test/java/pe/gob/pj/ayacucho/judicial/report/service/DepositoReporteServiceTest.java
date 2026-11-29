@@ -62,7 +62,7 @@ class DepositoReporteServiceTest {
         ReportePdfData dataMock = new ReportePdfData(
                 "Juan Pérez",
                 "DNI",
-                "12345678",
+                "DNI-TEST-001",
                 "Todos los expedientes asignados",
                 null,
                 Instant.parse("2026-11-27T10:00:00Z"),
@@ -141,7 +141,7 @@ class DepositoReporteServiceTest {
     @DisplayName("No entrega PDF ni hash cuando falla el renderizado y registra resultado de error")
     void generarReporte_falloRenderizado_auditaErrorSinHash() {
         UUID userId = UUID.randomUUID();
-        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
                 Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
         when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
         when(pdfReportGenerator.generarPdf(data)).thenThrow(new ReporteLimiteExcedidoException());
@@ -159,7 +159,7 @@ class DepositoReporteServiceTest {
     @DisplayName("Rechaza límite de registros antes de renderizar y audita la operación")
     void generarReporte_excedeLimiteRegistros() {
         UUID userId = UUID.randomUUID();
-        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
                 Instant.parse("2026-11-27T10:00:00Z"), List.of(
                 new ReporteDepositoItem(1L, "D1", BigDecimal.ONE, "PEN", "A", Instant.now(), "E", "J", "S", 1L, "OK"),
                 new ReporteDepositoItem(2L, "D2", BigDecimal.ONE, "PEN", "A", Instant.now(), "E", "J", "S", 1L, "OK")
@@ -186,7 +186,7 @@ class DepositoReporteServiceTest {
     @DisplayName("Limita concurrencia y registra el rechazo sin bloquear otra generación")
     void generarReporte_limitaConcurrencia() throws Exception {
         UUID userId = UUID.randomUUID();
-        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
                 Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
         var singleGeneration = new pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties();
         singleGeneration.setMaxGeneracionesConcurrentes(1);
@@ -219,7 +219,7 @@ class DepositoReporteServiceTest {
     @DisplayName("Libera el permiso de admisión si falla la consulta read-only")
     void generarReporte_liberaPermisoCuandoFallaConsulta() {
         UUID userId = UUID.randomUUID();
-        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
                 Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
         when(consultaService.prepararDatosReporte(userId, null))
                 .thenThrow(new IllegalStateException("consulta fallida"))
@@ -239,7 +239,7 @@ class DepositoReporteServiceTest {
     @DisplayName("Mantiene el permiso ocupado hasta completar la auditoría exitosa")
     void generarReporte_conservaPermisoHastaFinalizarAuditoria() throws Exception {
         UUID userId = UUID.randomUUID();
-        ReportePdfData data = new ReportePdfData("Ana", "DNI", "12345678", "Ámbito", null,
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
                 Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
         var onePermit = new pe.gob.pj.ayacucho.judicial.report.config.ReportePdfProperties();
         onePermit.setMaxGeneracionesConcurrentes(1);

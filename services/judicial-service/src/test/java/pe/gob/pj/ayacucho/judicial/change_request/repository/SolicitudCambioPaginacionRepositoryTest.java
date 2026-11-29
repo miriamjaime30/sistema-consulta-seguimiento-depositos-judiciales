@@ -75,7 +75,7 @@ class SolicitudCambioPaginacionRepositoryTest {
             .build());
 
         Beneficiario beneficiario = beneficiarioRepository.save(Beneficiario.builder()
-            .dni("45892314")
+            .dni("TESTDNI1")
             .nombres("Ana")
             .apellidos("Rojas")
             .build());

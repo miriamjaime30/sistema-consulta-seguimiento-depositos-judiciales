@@ -197,7 +197,7 @@ class GlobalExceptionHandlerTest {
                 "unique other",
                 new org.hibernate.exception.ConstraintViolationException(
                     "unique other",
-                    new SQLException("ERROR: duplicate key value violates unique constraint \"beneficiario_dni_key\" Key (dni)=(12345678)", "23505"),
+                    new SQLException("ERROR: duplicate key value violates unique constraint \"beneficiario_dni_key\" Key (dni)=(DNI-TEST-001)", "23505"),
                     "beneficiario_dni_key"))
         );
 

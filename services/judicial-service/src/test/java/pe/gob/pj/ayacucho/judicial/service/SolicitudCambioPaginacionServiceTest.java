@@ -304,7 +304,7 @@ class SolicitudCambioPaginacionServiceTest {
 
         BeneficiarioExpediente rel = BeneficiarioExpediente.builder()
             .idRelacion(55L)
-            .beneficiario(Beneficiario.builder().idBeneficiario(10L).dni("12345678").nombres("Luis").apellidos("Paz").build())
+            .beneficiario(Beneficiario.builder().idBeneficiario(10L).dni("TESTDNI1").nombres("Luis").apellidos("Paz").build())
             .expediente(Expediente.builder().idExpediente(20L).numeroExpediente("00100-2026-0-AYAC-JR-FA-01").anio(2026).build())
             .relacionExpediente("TITULAR")
             .estadoAsociacion(EstadoAsociacion.ACTIVO)

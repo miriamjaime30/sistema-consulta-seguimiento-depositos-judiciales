@@ -55,10 +55,10 @@ class JpaEntityMappingTest {
     void debePersistirYRecuperarLasNueveEntidades() {
         // 1. Beneficiario
         Beneficiario benef = Beneficiario.builder()
-            .dni("45892314")
+            .dni("TESTDNI1")
             .nombres("Juan Carlos")
             .apellidos("Quispe Huamán")
-            .telefono("966123456")
+            .telefono("PHONE-TEST-001")
             .correo("juan.quispe@correo.pe")
             .idUsuario(UUID.randomUUID())
             .build();

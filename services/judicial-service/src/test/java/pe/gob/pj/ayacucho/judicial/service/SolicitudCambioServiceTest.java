@@ -125,7 +125,7 @@ class SolicitudCambioServiceTest {
             .build();
         asociacionActiva = BeneficiarioExpediente.builder()
             .idRelacion(50L)
-            .beneficiario(Beneficiario.builder().idBeneficiario(10L).dni("87654321").nombres("Ana").apellidos("Rojas").build())
+            .beneficiario(Beneficiario.builder().idBeneficiario(10L).dni("TESTDNI1").nombres("Ana").apellidos("Rojas").build())
             .expediente(Expediente.builder().idExpediente(20L).numeroExpediente("00100-2024-0-AYAC-JR-FA-01").anio(2024).build())
             .relacionExpediente("DEMANDANTE")
             .estadoAsociacion(EstadoAsociacion.ACTIVO)
