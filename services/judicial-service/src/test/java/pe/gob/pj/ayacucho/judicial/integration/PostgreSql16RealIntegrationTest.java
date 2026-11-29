@@ -380,7 +380,7 @@ public class PostgreSql16RealIntegrationTest {
                 Savepoint sp1 = conn.setSavepoint();
                 SQLException exMonto = assertThrows(SQLException.class, () -> {
                     try (PreparedStatement ps = conn.prepareStatement(
-                            "UPDATE deposito_version SET monto = 2000.00 WHERE id_version = ?")) {
+                            "UPDATE deposito_version SET monto = 17.25 WHERE id_version = ?")) {
                         ps.setLong(1, idVersion2);
                         ps.executeUpdate();
                     }
@@ -826,7 +826,7 @@ public class PostgreSql16RealIntegrationTest {
                 Savepoint sp3 = appConn.setSavepoint();
                 SQLException exUpdVersion = assertThrows(SQLException.class, () -> {
                     try (Statement st = appConn.createStatement()) {
-                        st.executeUpdate("UPDATE deposito_version SET monto = 999.00 WHERE id_version = 1");
+                        st.executeUpdate("UPDATE deposito_version SET monto = 28.50 WHERE id_version = 1");
                     }
                 });
                 appConn.rollback(sp3);
