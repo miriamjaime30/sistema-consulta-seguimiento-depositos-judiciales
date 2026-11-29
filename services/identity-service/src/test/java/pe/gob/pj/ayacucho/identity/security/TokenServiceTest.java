@@ -33,6 +33,7 @@ import pe.gob.pj.ayacucho.identity.repository.RefreshTokenRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.security.interfaces.RSAPrivateKey;
 import java.time.Clock;
 import java.time.Instant;
@@ -113,6 +114,12 @@ class TokenServiceTest {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
         return HexFormat.of().formatHex(digest);
+    }
+
+    private String generateRawRefreshTokenFixture() {
+        byte[] tokenBytes = new byte[32];
+        new SecureRandom().nextBytes(tokenBytes);
+        return HexFormat.of().formatHex(tokenBytes);
     }
 
     // =========================================================================
@@ -260,7 +267,7 @@ class TokenServiceTest {
         @Test
         @DisplayName("Rotación exitosa: revoca anterior, asigna reemplazado_por y emite nuevo par")
         void rotateTokensSuccess() throws Exception {
-            String rawTokenViejo = "TASK62K_REMOVED_TEST_FIXTURE";
+            String rawTokenViejo = generateRawRefreshTokenFixture();
             String hashViejo = calculateSha256(rawTokenViejo);
 
             UUID oldTokenId = UUID.randomUUID();
@@ -295,7 +302,7 @@ class TokenServiceTest {
         @Test
         @DisplayName("Detección de reúso malicioso (CA-03.2): revoca todas las sesiones y lanza TokenCompromisedException")
         void reuseOfRevokedTokenTriggersFullRevocation() throws Exception {
-            String rawTokenReusado = "TASK62K_REMOVED_TEST_FIXTURE";
+            String rawTokenReusado = generateRawRefreshTokenFixture();
             String hash = calculateSha256(rawTokenReusado);
 
             RefreshToken tokenYaRevocado = new RefreshToken(usuario, hash, NOW.plus(5, ChronoUnit.DAYS), "1.1.1.1", "Agent");

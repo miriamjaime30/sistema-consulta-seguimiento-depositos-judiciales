@@ -9,8 +9,12 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
 import pe.gob.pj.ayacucho.identity.domain.*;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -144,11 +148,15 @@ class DataJpaRepositoriesTest {
 
     @Test
     @DisplayName("RefreshTokenRepository: retención de tokens al retirarlos de colección (sin orphanRemoval, H-MAY-02)")
-    void refreshTokenRetentionWithoutOrphanRemoval() {
+    void refreshTokenRetentionWithoutOrphanRemoval() throws Exception {
         Usuario usuario = new Usuario("Ana", "Rojas", "arojas", "arojas@example.test", "hash");
         usuario = usuarioRepository.saveAndFlush(usuario);
 
-        String hashToken = "TASK62K_REMOVED_TEST_FIXTURE";
+        byte[] rawTokenBytes = new byte[32];
+        new SecureRandom().nextBytes(rawTokenBytes);
+        String rawToken = HexFormat.of().formatHex(rawTokenBytes);
+        String hashToken = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
         RefreshToken token = new RefreshToken(usuario, hashToken, Instant.now().plus(7, ChronoUnit.DAYS), "10.0.0.1", "Browser");
         usuario.addRefreshToken(token);
         usuario = usuarioRepository.saveAndFlush(usuario);

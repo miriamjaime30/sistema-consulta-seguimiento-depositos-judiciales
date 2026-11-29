@@ -11,6 +11,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import pe.gob.pj.ayacucho.identity.domain.AuditoriaIdentity;
 import pe.gob.pj.ayacucho.identity.repository.AuditoriaIdentityRepository;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -125,7 +127,10 @@ class AuditoriaIdentityServiceTest {
     @Test
     @DisplayName("AUD-F4: Redacta claves compuestas, Bearer y JWT en valores anidados sin falsos positivos en tokenId")
     void sanitizerHardeningRedactsCompoundKeysBearerAndJwtWithoutFalsePositives() {
-        String fakeJwt = "TASK62K_REMOVED_TEST_FIXTURE";
+        Base64.Encoder urlEncoder = Base64.getUrlEncoder().withoutPadding();
+        String fakeJwt = urlEncoder.encodeToString("{\"alg\":\"RS256\"}".getBytes(StandardCharsets.UTF_8))
+                + "." + urlEncoder.encodeToString("{\"sub\":\"fixture-only\"}".getBytes(StandardCharsets.UTF_8))
+                + "." + urlEncoder.encodeToString("deliberately-invalid-signature".getBytes(StandardCharsets.UTF_8));
         Map<String, Object> payload = new HashMap<>();
         payload.put("tokenId", "uuid-session-111");
         payload.put("tokenAnteriorId", "uuid-session-100");

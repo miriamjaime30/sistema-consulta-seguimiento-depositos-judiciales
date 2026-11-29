@@ -714,8 +714,9 @@ class BruteForceProtectionServiceTest {
         @SuppressWarnings("unchecked")
         void neverLeaksSensitiveIdentifiersEmailsKeysOrRawMessages() {
             String sensitiveEmail = "magistrado.reservado@example.test";
+            String fakeTokenSentinel = "TEST-JWT-SENTINEL-NOT-A-CREDENTIAL";
             String rawDriverMessage = "NOSCRIPT / ERR for key auth:attempts:" + sensitiveEmail
-                    + " auth:blocked:" + sensitiveEmail + " secretToken=TASK62K_REMOVED_TEST_FIXTURE";
+                    + " auth:blocked:" + sensitiveEmail + " secretToken=" + fakeTokenSentinel;
 
             RedisSystemException pollutedException =
                     new RedisSystemException(rawDriverMessage, new RedisException(rawDriverMessage));
@@ -737,7 +738,7 @@ class BruteForceProtectionServiceTest {
                     .doesNotContain("@example.test")
                     .doesNotContain("auth:attempts")
                     .doesNotContain("auth:blocked")
-                    .doesNotContain("TASK62K_REMOVED_TEST_FIXTURE");
+                    .doesNotContain(fakeTokenSentinel);
             assertThat(thrown.getCause()).isNull();
 
             assertThat(logAppender.list).hasSize(1);
@@ -749,7 +750,7 @@ class BruteForceProtectionServiceTest {
                     .doesNotContain("@example.test")
                     .doesNotContain("auth:attempts")
                     .doesNotContain("auth:blocked")
-                    .doesNotContain("TASK62K_REMOVED_TEST_FIXTURE");
+                    .doesNotContain(fakeTokenSentinel);
             assertThat(logEvent.getThrowableProxy()).isNull();
         }
 
