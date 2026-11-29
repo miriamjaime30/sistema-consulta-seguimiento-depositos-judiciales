@@ -195,7 +195,7 @@ describe('Unit 1: PortalBeneficiarioService, AuthService recovery/change-passwor
     const reqHeaders = fetchMock.mock.calls[0][1]?.headers as Headers
     expect(reqHeaders.has('Authorization')).toBe(false)
 
-    await authService.confirmPasswordRecovery({ token: 'TASK62K_REMOVED_TEST_FIXTURE', newPassword: 'NuevaClave#2026' })
+    await authService.confirmPasswordRecovery({ token: 'TEST-RECOVERY-TOKEN-FIXTURE-ONLY', newPassword: 'NuevaClave#2026' })
     const confHeaders = fetchMock.mock.calls[1][1]?.headers as Headers
     expect(confHeaders.has('Authorization')).toBe(false)
 

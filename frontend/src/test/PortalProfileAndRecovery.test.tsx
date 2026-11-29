@@ -145,7 +145,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
   })
 
   it('ResetPasswordPage lee ?token= desde URL, maneja errores 422 y confirma HTTP 204 hacia /login', async () => {
-    const tokenEjemplo = 'rec-TASK62K_REMOVED_TEST_FIXTURE'
+    const tokenEjemplo = 'TEST-RECOVERY-TOKEN-NOT-A-CREDENTIAL'
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
