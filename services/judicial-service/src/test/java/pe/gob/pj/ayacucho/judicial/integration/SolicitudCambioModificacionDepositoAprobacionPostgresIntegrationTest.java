@@ -647,7 +647,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 null, null, null);
         long idSolInconsistente = registrarModificacionService(depInconsistente.getIdDeposito(), "Juzgado Consistencia");
         // Introducir discrepancia directa en BD sobre monto en deposito_judicial
-        jdbcTemplate.update("UPDATE deposito_judicial SET monto = 2200.00 WHERE id_deposito = ?", depInconsistente.getIdDeposito());
+        jdbcTemplate.update("UPDATE deposito_judicial SET monto = 31.75 WHERE id_deposito = ?", depInconsistente.getIdDeposito());
 
         assertThatThrownBy(() -> solicitudService.aprobar(idSolInconsistente, VALIDADOR_1_ID, "10.0.0.6"))
                 .isInstanceOf(EstadoInvalidoException.class)
@@ -884,7 +884,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 null, null, null);
         long solMnt = registrarModificacionService(depMnt.getIdDeposito(), "Juzgado Fin Mnt");
         jdbcTemplate.update(
-                "UPDATE deposito_judicial SET monto = 2550.00 WHERE id_deposito = ?",
+                "UPDATE deposito_judicial SET monto = 42.80 WHERE id_deposito = ?",
                 depMnt.getIdDeposito());
         assertThatThrownBy(() -> solicitudService.aprobar(solMnt, VALIDADOR_1_ID, "10.0.0.13"))
                 .isInstanceOf(EstadoInvalidoException.class)
