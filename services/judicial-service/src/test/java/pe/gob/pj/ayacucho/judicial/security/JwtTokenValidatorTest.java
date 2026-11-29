@@ -80,7 +80,7 @@ class JwtTokenValidatorTest {
             .expirationTime(Date.from(exp))
             .jwtID(UUID.randomUUID().toString())
             .claim("username", "carlos.mendoza")
-            .claim("correo", "carlos.mendoza@pj.gob.pe");
+            .claim("correo", "fixture-user-014@example.test");
 
         if (nbf != null) {
             builder.notBeforeTime(Date.from(nbf));
