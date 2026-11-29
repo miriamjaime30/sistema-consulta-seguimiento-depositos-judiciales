@@ -235,10 +235,10 @@ class JudicialIdentityAttributionIntegrationTest {
         @DisplayName("POST /api/v1/beneficiarios atribuye correctamente el UUID")
         void registrarBeneficiario_atribuyeUuid() throws Exception {
             RegistrarBeneficiarioRequest req = new RegistrarBeneficiarioRequest(
-                    "45678901", "Juana", "Quispe Mamani", "966123456", "juana@example.test", "Jr. Lima 123"
+                    "45678901", "Juana", "Quispe Mamani", "PHONE-TEST-001", "juana@example.test", "Jr. Lima 123"
             );
             BeneficiarioResponse resp = new BeneficiarioResponse(
-                    20L, userUuid, "45678901", "Juana", "Quispe Mamani", "966123456", "juana@example.test", "Jr. Lima 123", Instant.now()
+                    20L, userUuid, "45678901", "Juana", "Quispe Mamani", "PHONE-TEST-001", "juana@example.test", "Jr. Lima 123", Instant.now()
             );
 
             when(beneficiarioService.registrar(any(), eq(userUuid), any())).thenReturn(resp);

@@ -195,7 +195,7 @@ class JudicialControllersRbacSecurityTest {
 
     private String validBeneficiarioJson() throws Exception {
         return objectMapper.writeValueAsString(new RegistrarBeneficiarioRequest(
-                "12345678", "María", "López Quispe", "999888777",
+                "12345678", "María", "López Quispe", "PHONE-TEST-001",
                 "maria@example.test", "Jr. Lima 100"
         ));
     }
