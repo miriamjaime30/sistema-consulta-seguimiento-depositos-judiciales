@@ -1,0 +1,39 @@
+# =====================================================================
+# SCS - Corte Superior de Justicia de Ayacucho
+# Root .gitignore
+# =====================================================================
+
+# ── Secretos y variables de entorno ──────────────────────────────
+.env
+.env.local
+.env.*
+!.env.example
+!**/.env.example
+*.env
+!.env.example
+
+# Private keys, certificates with private material, and local secret stores
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+.secrets/
+
+# ── Logs ─────────────────────────────────────────────────────────
+*.log
+
+# Build outputs and downloaded dependencies
+**/target/
+**/node_modules/
+**/dist/
+**/build/
+
+# Local editor state
+.vscode/
+.idea/
+
+# ── OS y editores temporales ─────────────────────────────────────
+.DS_Store
+Thumbs.db
