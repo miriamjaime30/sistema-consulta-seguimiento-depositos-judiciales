@@ -7,63 +7,63 @@
 -- ====================================================================
 
 -- --------------------------------------------------------------------
--- 0. Carga de Contraseñas desde Variables de Entorno (Sin Hardcoding)
--- Fallback a valores por defecto estándar de desarrollo local.
+-- 0. Required passwords from environment; no development defaults.
+-- Compose validates non-empty values before starting PostgreSQL.
 -- --------------------------------------------------------------------
 \getenv IDENTITY_ADMIN_PASS IDENTITY_DB_ADMIN_PASSWORD
 \if :{?IDENTITY_ADMIN_PASS}
 \else
-  \set IDENTITY_ADMIN_PASS 'dev_admin_pass'
+  \echo 'ERROR: Required environment variable IDENTITY_DB_ADMIN_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv IDENTITY_APP_PASS IDENTITY_DB_PASSWORD
 \if :{?IDENTITY_APP_PASS}
 \else
-  \set IDENTITY_APP_PASS 'dev_identity_pass'
+  \echo 'ERROR: Required environment variable IDENTITY_DB_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv JUDICIAL_ADMIN_PASS JUDICIAL_DB_ADMIN_PASSWORD
 \if :{?JUDICIAL_ADMIN_PASS}
 \else
-  \set JUDICIAL_ADMIN_PASS 'dev_admin_pass'
+  \echo 'ERROR: Required environment variable JUDICIAL_DB_ADMIN_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv JUDICIAL_APP_PASS JUDICIAL_DB_PASSWORD
 \if :{?JUDICIAL_APP_PASS}
 \else
-  \set JUDICIAL_APP_PASS 'dev_judicial_pass'
+  \echo 'ERROR: Required environment variable JUDICIAL_DB_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv REPORTS_ADMIN_PASS REPORTS_DB_ADMIN_PASSWORD
 \if :{?REPORTS_ADMIN_PASS}
 \else
-  \set REPORTS_ADMIN_PASS 'dev_admin_pass'
+  \echo 'ERROR: Required environment variable REPORTS_DB_ADMIN_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv REPORTS_MIGRATOR_PASS REPORTS_DB_MIGRATOR_PASSWORD
 \if :{?REPORTS_MIGRATOR_PASS}
 \else
-  \set REPORTS_MIGRATOR_PASS 'dev_migrator_pass'
+  \echo 'ERROR: Required environment variable REPORTS_DB_MIGRATOR_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv REPORTS_APP_PASS REPORTS_DB_PASSWORD
 \if :{?REPORTS_APP_PASS}
 \else
-  \set REPORTS_APP_PASS 'dev_reports_pass'
+  \echo 'ERROR: Required environment variable REPORTS_DB_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv NOTIFICATIONS_ADMIN_PASS NOTIFICATIONS_DB_ADMIN_PASSWORD
 \if :{?NOTIFICATIONS_ADMIN_PASS}
 \else
-  \set NOTIFICATIONS_ADMIN_PASS 'dev_admin_pass'
+  \echo 'ERROR: Required environment variable NOTIFICATIONS_DB_ADMIN_PASSWORD is missing.'
+  \quit 3
 \endif
-
 \getenv NOTIFICATIONS_APP_PASS NOTIFICATIONS_DB_PASSWORD
 \if :{?NOTIFICATIONS_APP_PASS}
 \else
-  \set NOTIFICATIONS_APP_PASS 'dev_notifications_pass'
+  \echo 'ERROR: Required environment variable NOTIFICATIONS_DB_PASSWORD is missing.'
+  \quit 3
 \endif
-
 -- --------------------------------------------------------------------
 -- 1. Creación de Roles de Administración (DDL/Flyway) y Aplicación (DML)
 -- Ningún rol posee superusuario ni CREATEDB (Principio de Mínimo Privilegio).

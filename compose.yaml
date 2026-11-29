@@ -18,17 +18,17 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres_dev_master_pass}
+      POSTGRES_PASSWORD: "${POSTGRES_SUPERUSER_PASSWORD:?Set POSTGRES_SUPERUSER_PASSWORD in .env}"
       POSTGRES_DB: postgres
-      IDENTITY_DB_ADMIN_PASSWORD: ${IDENTITY_DB_ADMIN_PASSWORD:-dev_admin_pass}
-      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-dev_identity_pass}
-      JUDICIAL_DB_ADMIN_PASSWORD: ${JUDICIAL_DB_ADMIN_PASSWORD:-dev_admin_pass}
-      JUDICIAL_DB_PASSWORD: ${JUDICIAL_DB_PASSWORD:-dev_judicial_pass}
-      REPORTS_DB_ADMIN_PASSWORD: ${REPORTS_DB_ADMIN_PASSWORD:-dev_admin_pass}
-      REPORTS_DB_MIGRATOR_PASSWORD: ${REPORTS_DB_MIGRATOR_PASSWORD:-dev_migrator_pass}
-      REPORTS_DB_PASSWORD: ${REPORTS_DB_PASSWORD:-dev_reports_pass}
-      NOTIFICATIONS_DB_ADMIN_PASSWORD: ${NOTIFICATIONS_DB_ADMIN_PASSWORD:-dev_admin_pass}
-      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-dev_notifications_pass}
+      IDENTITY_DB_ADMIN_PASSWORD: "${IDENTITY_DB_ADMIN_PASSWORD:?Set IDENTITY_DB_ADMIN_PASSWORD in .env}"
+      IDENTITY_DB_PASSWORD: "${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD in .env}"
+      JUDICIAL_DB_ADMIN_PASSWORD: "${JUDICIAL_DB_ADMIN_PASSWORD:?Set JUDICIAL_DB_ADMIN_PASSWORD in .env}"
+      JUDICIAL_DB_PASSWORD: "${JUDICIAL_DB_PASSWORD:?Set JUDICIAL_DB_PASSWORD in .env}"
+      REPORTS_DB_ADMIN_PASSWORD: "${REPORTS_DB_ADMIN_PASSWORD:?Set REPORTS_DB_ADMIN_PASSWORD in .env}"
+      REPORTS_DB_MIGRATOR_PASSWORD: "${REPORTS_DB_MIGRATOR_PASSWORD:?Set REPORTS_DB_MIGRATOR_PASSWORD in .env}"
+      REPORTS_DB_PASSWORD: "${REPORTS_DB_PASSWORD:?Set REPORTS_DB_PASSWORD in .env}"
+      NOTIFICATIONS_DB_ADMIN_PASSWORD: "${NOTIFICATIONS_DB_ADMIN_PASSWORD:?Set NOTIFICATIONS_DB_ADMIN_PASSWORD in .env}"
+      NOTIFICATIONS_DB_PASSWORD: "${NOTIFICATIONS_DB_PASSWORD:?Set NOTIFICATIONS_DB_PASSWORD in .env}"
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -51,9 +51,9 @@ services:
     image: redis:7-alpine
     container_name: scs_redis
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-dev_redis_pass}", "--appendonly", "yes"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}", "--appendonly", "yes"]
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-dev_redis_pass}
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
@@ -77,7 +77,7 @@ services:
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rabbit_dev}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit_dev_pass}
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}"
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
     ports:
       - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"

@@ -34,7 +34,7 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     virtual-host: ${RABBITMQ_VHOST:/}
     username: ${RABBITMQ_USER:${RABBITMQ_USERNAME:rabbit_dev}}
-    password: ${RABBITMQ_PASSWORD:rabbit_dev_pass}
+    password: ${RABBITMQ_PASSWORD}
     publisher-confirm-type: correlated
     publisher-returns: true
     template:

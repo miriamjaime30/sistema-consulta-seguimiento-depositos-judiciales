@@ -19,8 +19,8 @@ spring:
   # Conexión Runtime de la Aplicación (Mínimo Privilegio: reports_app)
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:reports_db}}
-    username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:reports_app}}
-    password: ${SPRING_DATASOURCE_PASSWORD:${POSTGRES_PASSWORD:dev_reports_pass}}
+    username: ${SPRING_DATASOURCE_USERNAME:${POSTGRES_USER:${REPORTS_DB_USER:reports_app}}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${POSTGRES_PASSWORD:${REPORTS_DB_PASSWORD:}}}
     driver-class-name: org.postgresql.Driver
     hikari:
       initialization-fail-timeout: -1
@@ -34,8 +34,8 @@ spring:
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:false}
     url: ${SPRING_FLYWAY_URL:${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:reports_db}}}
-    user: ${SPRING_FLYWAY_USER:${FLYWAY_USER:reports_migrator}}
-    password: ${SPRING_FLYWAY_PASSWORD:${FLYWAY_PASSWORD:dev_migrator_pass}}
+    user: ${SPRING_FLYWAY_USER:${FLYWAY_USER:${REPORTS_DB_MIGRATOR_USER:reports_migrator}}}
+    password: ${SPRING_FLYWAY_PASSWORD:${FLYWAY_PASSWORD:${REPORTS_DB_MIGRATOR_PASSWORD:}}}
     baseline-on-migrate: false
     schemas: reports
     locations: classpath:db/migration
@@ -46,7 +46,7 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     virtual-host: ${RABBITMQ_VHOST:/}
     username: ${RABBITMQ_USER:${RABBITMQ_USERNAME:rabbit_dev}}
-    password: ${RABBITMQ_PASSWORD:rabbit_dev_pass}
+    password: ${RABBITMQ_PASSWORD}
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
