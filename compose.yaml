@@ -2,6 +2,8 @@
 # SCS - Corte Superior de Justicia de Ayacucho
 # Sistema Web de Consulta y Seguimiento de Depósitos Judiciales
 # Definición de Infraestructura Local con Docker Compose
+# Destinado al desarrollo local; proporcione las variables obligatorias en el entorno local.
+# Para despliegues, use el mecanismo de gestión de secretos correspondiente.
 # =====================================================================
 
 name: scs-corte-superior
