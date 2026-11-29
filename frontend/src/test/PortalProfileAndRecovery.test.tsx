@@ -127,7 +127,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     expect(emailInput).toHaveAttribute('aria-invalid', 'true')
 
     // Error de servidor (503) visible sin afirmar envío de correo
-    fireEvent.change(emailInput, { target: { value: 'beneficiario@pj.gob.pe' } })
+    fireEvent.change(emailInput, { target: { value: 'fixture-user-013@example.test' } })
     fireEvent.click(screen.getByRole('button', { name: /Solicitar Recuperación/i }))
 
     await waitFor(() => {

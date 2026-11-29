@@ -133,7 +133,7 @@ export const ForgotPasswordPage: React.FC = () => {
             onChange={(e) => handleChange(e.target.value)}
             onBlur={handleBlur}
             error={touched ? fieldError : undefined}
-            placeholder="ejemplo@pj.gob.pe"
+            placeholder="fixture-user-019@example.test"
             autoComplete="email"
             autoCorrect="off"
             autoCapitalize="none"
