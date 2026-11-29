@@ -42,6 +42,10 @@ cp .env.example .env
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
+## Configuración de Producción
+
+El perfil `prod` requiere la variable `JWT_RSA_PRIVATE_KEY_PEM` para la clave privada RSA. Debe suministrarse como secreto desde el mecanismo seguro del entorno de despliegue; no se debe incluir su valor en archivos versionados ni en la imagen de la aplicación.
+
 ## Pruebas
 
 ```bash
