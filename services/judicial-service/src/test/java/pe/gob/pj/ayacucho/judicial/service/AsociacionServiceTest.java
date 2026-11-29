@@ -64,7 +64,7 @@ class AsociacionServiceTest {
         asociacionService = new AsociacionService(
             asociacionRepository, beneficiarioRepository, expedienteRepository, auditoria, objectMapper);
         idUsuario = UUID.randomUUID();
-        beneficiario = Beneficiario.builder().idBeneficiario(10L).dni("TESTDNI1").nombres("Ana").apellidos("Rojas").build();
+        beneficiario = Beneficiario.builder().idBeneficiario(10L).dni("TESTDNI1").nombres("PERSONA_TEST").apellidos("APELLIDO_TEST").build();
         expediente = Expediente.builder().idExpediente(20L).numeroExpediente("00100-2024-0-AYAC-JR-FA-01").anio(2024).build();
         asociacionActiva = BeneficiarioExpediente.builder()
             .idRelacion(1L)
