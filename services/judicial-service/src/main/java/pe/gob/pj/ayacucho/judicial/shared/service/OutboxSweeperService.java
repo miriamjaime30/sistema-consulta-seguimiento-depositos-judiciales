@@ -4,8 +4,6 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,18 +40,6 @@ public class OutboxSweeperService {
         this.outboxEventRepository = outboxEventRepository;
         this.jitterBackoff = jitterBackoff;
         this.metrics = metrics;
-    }
-
-    /**
-     * Tarea periódica de barrido de leases vencidos.
-     */
-    @Scheduled(fixedDelayString = "${app.outbox.sweeper.fixed-delay-ms:30000}")
-    public void scheduledSweep() {
-        try {
-            barrerLeasesExpirados();
-        } catch (Exception e) {
-            log.error("Error durante el ciclo periódico del sweeper de outbox", e);
-        }
     }
 
     /**
