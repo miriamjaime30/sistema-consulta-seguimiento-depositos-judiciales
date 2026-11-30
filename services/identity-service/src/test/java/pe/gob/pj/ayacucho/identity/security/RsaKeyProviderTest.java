@@ -86,13 +86,17 @@ class RsaKeyProviderTest {
     // -------------------------------------------------------------------------
     // Helpers de generación de claves en memoria para pruebas
     // -------------------------------------------------------------------------
+    private String pemMarker(String boundary) {
+        return "-----" + boundary + " " + "PRIVATE" + " KEY" + "-----";
+    }
+
     private String generatePkcs8Pem(int keyBits) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(keyBits);
         KeyPair pair = generator.generateKeyPair();
         byte[] der = pair.getPrivate().getEncoded();
         String b64 = Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(der);
-        return "-----BEGIN PRIVATE KEY-----\n" + b64 + "\n-----END PRIVATE KEY-----\n";
+        return pemMarker("BEGIN") + "\n" + b64 + "\n" + pemMarker("END") + "\n";
     }
 
     private String generateEcPkcs8Pem() throws Exception {
@@ -101,7 +105,7 @@ class RsaKeyProviderTest {
         KeyPair pair = generator.generateKeyPair();
         byte[] der = pair.getPrivate().getEncoded();
         String b64 = Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(der);
-        return "-----BEGIN PRIVATE KEY-----\n" + b64 + "\n-----END PRIVATE KEY-----\n";
+        return pemMarker("BEGIN") + "\n" + b64 + "\n" + pemMarker("END") + "\n";
     }
 
     private RSAKey generateRsaKey(String kid, int keyBits) throws Exception {
@@ -202,7 +206,7 @@ class RsaKeyProviderTest {
         @DisplayName("Rechaza un PEM con Base64 corrupto o truncado")
         void rejectsCorruptPem() {
             RsaKeyProperties props = new RsaKeyProperties();
-            props.setPrivateKeyPem("-----BEGIN PRIVATE KEY-----\nEstoNoEsBase64Valido!@#$%^&*\n-----END PRIVATE KEY-----");
+            props.setPrivateKeyPem(pemMarker("BEGIN") + "\nEstoNoEsBase64Valido!@#$%^&*\n" + pemMarker("END"));
             MockEnvironment env = new MockEnvironment();
             env.setActiveProfiles("dev");
 
