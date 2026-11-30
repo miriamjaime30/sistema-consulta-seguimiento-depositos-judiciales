@@ -49,6 +49,14 @@ class DataJpaRepositoriesTest {
     @Autowired
     private RefreshTokenRepository refreshTokenRepository;
 
+    private String generateRefreshTokenHashFixture() throws Exception {
+        byte[] rawTokenBytes = new byte[32];
+        new SecureRandom().nextBytes(rawTokenBytes);
+        String rawToken = HexFormat.of().formatHex(rawTokenBytes);
+        return HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+    }
+
     @Autowired
     private AuditoriaIdentityRepository auditoriaIdentityRepository;
 
@@ -152,11 +160,7 @@ class DataJpaRepositoriesTest {
         Usuario usuario = new Usuario("Ana", "Rojas", "arojas", "arojas@example.test", "hash");
         usuario = usuarioRepository.saveAndFlush(usuario);
 
-        byte[] rawTokenBytes = new byte[32];
-        new SecureRandom().nextBytes(rawTokenBytes);
-        String rawToken = HexFormat.of().formatHex(rawTokenBytes);
-        String hashToken = HexFormat.of().formatHex(
-                MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+        String hashToken = generateRefreshTokenHashFixture();
         RefreshToken token = new RefreshToken(usuario, hashToken, Instant.now().plus(7, ChronoUnit.DAYS), "10.0.0.1", "Browser");
         usuario.addRefreshToken(token);
         usuario = usuarioRepository.saveAndFlush(usuario);
@@ -173,11 +177,11 @@ class DataJpaRepositoriesTest {
 
     @Test
     @DisplayName("RefreshTokenRepository: revocación masiva con sincronización de contexto (@Modifying clearAutomatically, H-MEN-01)")
-    void refreshTokenBulkRevocationSynchronizesPersistenceContext() {
+    void refreshTokenBulkRevocationSynchronizesPersistenceContext() throws Exception {
         Usuario usuario = new Usuario("Luis", "Torres", "ltorres", "ltorres@example.test", "hash");
         usuario = usuarioRepository.saveAndFlush(usuario);
 
-        String hash1 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        String hash1 = generateRefreshTokenHashFixture();
         Instant expira = Instant.now().plus(7, ChronoUnit.DAYS);
         RefreshToken token1 = new RefreshToken(usuario, hash1, expira, "192.168.1.10", "Mozilla/5.0");
         refreshTokenRepository.saveAndFlush(token1);

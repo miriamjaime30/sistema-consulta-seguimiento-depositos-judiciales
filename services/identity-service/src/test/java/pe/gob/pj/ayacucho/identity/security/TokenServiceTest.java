@@ -325,7 +325,7 @@ class TokenServiceTest {
         @Test
         @DisplayName("Token expirado con expiraEn anterior a now (CA-03.3): marca revocado y lanza InvalidTokenException")
         void expiredTokenBeforeNowIsRevokedAndRejected() throws Exception {
-            String rawExpirado = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
+            String rawExpirado = generateRawRefreshTokenFixture();
             String hash = calculateSha256(rawExpirado);
 
             RefreshToken tokenExpirado = new RefreshToken(usuario, hash, NOW.minusSeconds(10), "1.1.1.1", "Agent");
@@ -343,7 +343,7 @@ class TokenServiceTest {
         @Test
         @DisplayName("Token con expiraEn exactamente igual a now (H-MEN-01): marca revocado y lanza InvalidTokenException")
         void expiredTokenExactlyAtNowIsRevokedAndRejected() throws Exception {
-            String rawExpiradoExacto = "ccddeeff00112233445566778899aabbccddeeff00112233445566778899aabb";
+            String rawExpiradoExacto = generateRawRefreshTokenFixture();
             String hash = calculateSha256(rawExpiradoExacto);
 
             // expiraEn es exactamente NOW (expiraEn <= now)
@@ -362,7 +362,7 @@ class TokenServiceTest {
         @Test
         @DisplayName("Token no encontrado en base de datos: lanza InvalidTokenException")
         void tokenNotFound() throws Exception {
-            String rawInexistente = "1234567890123456789012345678901234567890123456789012345678901234";
+            String rawInexistente = generateRawRefreshTokenFixture();
             String hash = calculateSha256(rawInexistente);
 
             when(refreshTokenRepository.findByTokenHashWithLock(hash)).thenReturn(Optional.empty());
