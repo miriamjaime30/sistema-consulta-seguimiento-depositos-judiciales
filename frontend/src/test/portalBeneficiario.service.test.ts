@@ -133,7 +133,7 @@ describe('Unit 1: PortalBeneficiarioService, AuthService recovery/change-passwor
         )
       )
       .mockResolvedValueOnce(
-        new Response(new Blob(['%PDF-1.7 test'], { type: 'application/pdf' }), {
+        new Response('%PDF-1.7 test', {
           status: 200,
           headers: {
             'Content-Type': 'application/pdf',
