@@ -7,6 +7,12 @@
 **Alcance:** `judicial-service`, `reports-service`, seeder `k6`, privacidad y contratos de entrada  
 **Contexto de Origen:** `TASK-64J-REMEDIATION-01` / `TASK-64J-REMEDIATION-01-DECISION` / `TASK-64J-REMEDIATION-05`
 
+> **Estado de publicación (14/12/2026):**
+>
+> - **Diseño documentado:** la decisión descrita en este ADR está aprobada y conserva su finalidad.
+> - **Implementación local, no publicada:** `V14__add_tipo_identidad_beneficiario.sql`, `K6BeneficiarioSinteticoController`, `K6JudicialEnvironmentGuard`, `K6IdentityBootstrapRunner`, `K6EnvironmentGuard`, `BeneficiarioService.registrarSintetico()` y el lanzador de `performance/k6/` existen solo en el árbol local.
+> - **Publicado en `main`:** ninguno de esos componentes. `judicial_db` llega hasta `V13` y el perfil `k6` **no** está integrado en el código publicado ni desplegado. Las referencias del ADR a esos componentes describen el diseño y la implementación local, no la versión publicada.
+
 ---
 
 ## 1. Contexto
