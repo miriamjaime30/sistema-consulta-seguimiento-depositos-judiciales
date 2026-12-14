@@ -19,7 +19,9 @@
 | `GET /actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` | Propio Gateway | `permitAll()` |
 | `OPTIONS /**` | Propio Gateway | `permitAll()` (CORS) |
 
-> **Rutas internas / perfil `k6`:** `K6BeneficiarioSinteticoController` en `judicial-service` y los endpoints `/actuator/prometheus` (expuestos en `identity-service` y `judicial-service`) no tienen ruta pública en `api-gateway/application.yml`; el perfil `k6` solo se activa explícitamente bajo `@Profile("k6")` y guardas `K6JudicialEnvironmentGuard` / `K6EnvironmentGuard`.
+> **Rutas internas / perfil `k6`:** los endpoints `/actuator/prometheus` (expuestos en `identity-service` y `judicial-service`) no tienen ruta pública en `api-gateway/application.yml`.
+>
+> **Perfil `k6` (solo en el árbol local, no publicado en `main`):** `K6BeneficiarioSinteticoController` en `judicial-service`, la activación bajo `@Profile("k6")` y las guardas `K6JudicialEnvironmentGuard` y `K6EnvironmentGuard` existen únicamente en el árbol local. **No** forman parte del código publicado en `main` ni constituyen una capacidad desplegada; su diseño se documenta en [ADR-016](./decisions/ADR-016-identificador-sintetico-beneficiario-k6.md).
 
 ---
 
