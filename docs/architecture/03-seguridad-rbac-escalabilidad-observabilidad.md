@@ -68,8 +68,9 @@ Configurado en `.github/workflows/ci.yml` sobre `pull_request` y `push` a `main`
 
 | Capacidad | Estado real | Evidencia / brecha |
 |---|---|---|
-| **Health checks (`/actuator/health`, probes)** | **Implementado** | Configurado en los 4 servicios y en `compose.yaml` (`show-details: never` en Gateway y Reports; `when-authorized` en Identity). |
-| **Métricas Prometheus (`/actuator/prometheus`)** | **Parcial** | Expuesto en `identity-service` y `judicial-service` (`include: health,prometheus,info`), con métricas personalizadas `OutboxMetrics` en `judicial-service`; **no expuesto** en `api-gateway` ni `reports-service` (`include: health,info`). |
+| **Health checks (`/actuator/health`, probes)** | **Implementado** | Configurado en los 4 servicios y en `compose.yaml` (`show-details: never` en Gateway y Reports). En `identity-service` y `judicial-service`, `GET /actuator/health` es público pero solo devuelve el estado agregado; componentes y detalles se muestran únicamente al rol `ADMINISTRADOR` (`show-details`/`show-components: when-authorized`, `roles: ADMINISTRADOR`). |
+| **Métricas Prometheus (`/actuator/prometheus`)** | **Parcial** | Expuesto en `identity-service` y `judicial-service` (`include: health,prometheus,info`), con métricas personalizadas `OutboxMetrics` en `judicial-service`; **restringido a `ROLE_ADMINISTRADOR`** (ver fila siguiente). **No expuesto** en `api-gateway` ni `reports-service` (`include: health,info`). |
+| **Política de acceso a Actuator en `identity-service` y `judicial-service` (M2)** | **Implementado** | Solo `GET /actuator/health` es anónimo. El índice `/actuator`, `/actuator/info`, `/actuator/prometheus` y cualquier otra ruta `/actuator/**` exigen `ROLE_ADMINISTRADOR` (HTTP 401 sin token y 403 sin el rol, ambos RFC 7807). Sustituye el acceso anónimo a `info` y `prometheus` previsto en H-ID12-02/DT-10. Evidencia: `SecurityConfig.java` (Identity), `WebSecurityConfig.java` (Judicial) y `ActuatorSecurityIntegrationTest` en ambos servicios. |
 | **Prometheus / Grafana / Loki (stack de recolección y tableros)** | **Planificado / No desplegado** | No existen servicios ni configuraciones de Prometheus, Grafana o Loki en `compose.yaml`, `compose.k6.yaml` ni `.github/workflows/ci.yml`. |
 | **Trazas distribuidas y correlación** | **Parcial** | Existe propagación de `X-Correlation-Id` en `api-gateway` y `correlationId` en `JudicialEventEnvelope`, pero **no** hay OpenTelemetry/Zipkin/Jaeger configurado. |
 
@@ -77,6 +78,6 @@ Configurado en `.github/workflows/ci.yml` sobre `pull_request` y `push` a `main`
 
 ## 6. Limitaciones conocidas y roadmap
 
-1. **Observabilidad:** habilitar `/actuator/prometheus` en `api-gateway` y `reports-service`, desplegar Prometheus + Grafana + Loki y exportar trazas distribuidas (OpenTelemetry).
+1. **Observabilidad:** habilitar `/actuator/prometheus` en `api-gateway` y `reports-service`, desplegar Prometheus + Grafana + Loki y exportar trazas distribuidas (OpenTelemetry). Como `/actuator/prometheus` exige `ROLE_ADMINISTRADOR`, el despliegue del recolector deberá definir cómo se autentica (credencial de servicio) o trasladar Actuator a un puerto de gestión interno (`management.server.port`).
 2. **Rendimiento (`TASK-64K`):** aprovisionar VM Linux desechable independiente, poblar `RepoDigests` reales en `performance/k6/launcher-policy.json` y ejecutar `smoke`/`load`/`stress` tras cumplir `docs/k6/infrastructure-readiness-01.md`.
 3. **Caché de lectura y pruebas E2E:** evaluar Cache-Aside en Redis para lecturas frecuentes en `judicial-service`/`reports-service` y añadir pruebas E2E reales en navegador (Playwright) en CI.

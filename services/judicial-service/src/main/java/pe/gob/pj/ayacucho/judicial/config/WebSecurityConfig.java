@@ -5,6 +5,7 @@ import pe.gob.pj.ayacucho.judicial.security.JudicialAuthenticationEntryPoint;
 import pe.gob.pj.ayacucho.judicial.security.JwtAuthenticationFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -41,8 +42,11 @@ public class WebSecurityConfig {
                 .accessDeniedHandler(accessDeniedHandler)
             )
             .authorizeHttpRequests(auth -> auth
-                // Actuator y sondas de salud
-                .requestMatchers("/actuator/health", "/actuator/info", "/actuator/prometheus").permitAll()
+                // Actuator (M2): solo la sonda de salud es pública y únicamente por GET;
+                // sin rol ADMINISTRADOR expone solo el estado agregado (management.endpoint.health.roles)
+                .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                // Índice, info, prometheus y cualquier otro endpoint Actuator: solo ADMINISTRADOR
+                .requestMatchers("/actuator", "/actuator/**").hasRole("ADMINISTRADOR")
                 // Toda consulta procesal y de depósitos requiere autenticación JWT válida con permiso granular específico
                 .anyRequest().authenticated()
             )

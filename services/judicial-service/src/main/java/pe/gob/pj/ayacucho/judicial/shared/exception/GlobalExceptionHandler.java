@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import pe.gob.pj.ayacucho.judicial.report.service.ReporteConcurrenciaExcedidaException;
 import pe.gob.pj.ayacucho.judicial.report.service.ReporteLimiteExcedidoException;
 
@@ -54,6 +55,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleNotFound(RuntimeException ex, HttpServletRequest req) {
         log.debug("Recurso no encontrado: {}", ex.getMessage());
         return problem(HttpStatus.NOT_FOUND, "Recurso no encontrado", "not-found", ex.getMessage(), req);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ProblemDetail> handleNoResourceFound(NoResourceFoundException ex, HttpServletRequest req) {
+        log.debug("Ruta inexistente: {}", req != null ? req.getRequestURI() : "");
+        return problem(HttpStatus.NOT_FOUND, "Recurso no encontrado", "not-found",
+            "El recurso solicitado no existe.", req);
     }
 
     // ── 409 Conflict ──────────────────────────────────────────────────────────
