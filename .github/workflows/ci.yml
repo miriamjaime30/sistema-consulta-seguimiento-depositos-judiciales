@@ -60,6 +60,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Save JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/target/site/jacoco/
+          if-no-files-found: warn
+          retention-days: 14
+
   frontend:
     name: frontend / lint / tests / build
     runs-on: ubuntu-24.04
@@ -84,11 +93,11 @@ jobs:
         working-directory: frontend
         run: npm run lint
 
-      - name: Run Vitest and create JUnit report
+      - name: Run Vitest with coverage and create JUnit report
         working-directory: frontend
         run: |
           mkdir -p reports
-          npm test -- --reporter=default --reporter=junit --outputFile.junit=reports/vitest-junit.xml
+          npm test -- --coverage --reporter=default --reporter=junit --outputFile.junit=reports/vitest-junit.xml
 
       - name: Save frontend test report
         if: always()
@@ -96,6 +105,15 @@ jobs:
         with:
           name: test-reports-frontend
           path: frontend/reports/vitest-junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Save frontend coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-frontend
+          path: frontend/coverage/
           if-no-files-found: warn
           retention-days: 14
 
