@@ -10,9 +10,9 @@
   - **Trabajo realizado:** Análisis, diseño, desarrollo, integración y validación del software
   - **Resultado:** Sistema implementado con evidencias de pruebas y limitaciones documentadas
 - **Entidad de referencia:** Corte Superior de Justicia de Ayacucho (CSJ Ayacucho)
-- **Repositorio de trabajo:** `TASK-62K-rewrite` (rama `task-62e-sanitized`, HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028`)
+- **Repositorio de trabajo:** `TASK-62K-rewrite` (rama `task-62e-sanitized`, HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028` durante la consolidación y la verificación local). El paquete documental se publicó después en el commit `285305a9b22ad153e534da66a2da082f32b8d4a2` (14/12/2026, PR #1), que solo añade documentación y conserva el mismo código.
 - **Fecha de consolidación:** 1 de diciembre de 2026
-- **Actualización:** 13 de diciembre de 2026: pruebas de carga locales con k6 (§15.3); ejecuciones históricas de integración y de Vitest posteriores a `TASK-68` (§15.2); estado de CI/CD, dominio, DNS y CDN (§6.2, §16) y escalabilidad (§17)
+- **Actualización:** 13 de diciembre de 2026: pruebas de carga locales con k6 (§15.3); ejecuciones históricas de integración y de Vitest posteriores a `TASK-68` (§15.2); estado de CI/CD, dominio, DNS y CDN (§6.2, §16) y escalabilidad (§17); 14 de diciembre de 2026: resultados de CI en GitHub Actions sobre el código publicado (§15.4, §16)
 - **Stack tecnológico:** Java 21, Spring Boot 3.3.6, Spring Cloud Gateway, PostgreSQL 16, Redis 7, RabbitMQ 3, Flyway, React 19, TypeScript, Vite 8, Vitest, Docker Compose
 
 > **Nota sobre el alcance de esta documentación (14/12/2026)**
@@ -31,7 +31,9 @@ El Sistema Web de Consulta y Seguimiento de Depósitos Judiciales (**SCS**) impl
 
 Durante la ejecución del proyecto se implementaron y verificaron offline cuatro servicios backend (`api-gateway`, `identity-service`, `judicial-service`, `reports-service`) y el cliente frontend (`frontend/`), junto con su documentación arquitectónica (`docs/architecture/01..03.md`), decisiones de arquitectura (`ADR-015`, `ADR-016`) y preparación controlada para pruebas de carga (`TASK-64J`).
 
-En la verificación offline consolidada **TASK-68** (01/12/2026) se ejecutaron **904 pruebas automatizadas** (**903 aprobadas**, **1 error de entorno loopback** en `RestClientIdentityUserClientTest` de `judicial-service` atribuible a restricción de sockets del sandbox, **0 omitidas**), incluidas **120/120** pruebas Vitest, con **0 errores** en `oxlint` y compilación `tsc -b && vite build` exitosa. Permanecen como pendientes de entorno/infraestructura una ejecución completa de la integración con Testcontainers (solo existen ejecuciones históricas parciales, §15.2.1), las pruebas E2E en navegador real, la ejecución en runtime de `TASK-64K` (**`NO APTO`**), el despliegue continuo (CD) y el despliegue productivo, así como dominio, DNS y CDN (**no implementados**).
+En la verificación offline consolidada **TASK-68** (01/12/2026) se ejecutaron **904 pruebas automatizadas** (**903 aprobadas**, **1 error de entorno loopback** en `RestClientIdentityUserClientTest` de `judicial-service` atribuible a restricción de sockets del sandbox, **0 omitidas**), incluidas **120/120** pruebas Vitest, con **0 errores** en `oxlint` y compilación `tsc -b && vite build` exitosa. Permanecen como pendientes de entorno/infraestructura una ejecución completa de la integración con Testcontainers sobre el árbol local, que incluye código no publicado (solo existen ejecuciones históricas parciales, §15.2.1; para el código publicado, véase §15.4), las pruebas E2E en navegador real, la ejecución en runtime de `TASK-64K` (**`NO APTO`**), el despliegue continuo (CD) y el despliegue productivo, así como dominio, DNS y CDN (**no implementados**).
+
+El 14 de diciembre de 2026, la CI de GitHub Actions del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`) ejecutó sobre el código publicado **1207 pruebas** (1087 de backend y 120 de frontend), con **0 fallos, 0 errores y 0 omitidas** según los informes de sus artefactos (§15.4). De ellas, 356 pertenecen a suites de integración o E2E: 283 en clases que declaran Testcontainers y 73 sin contenedores. Esta evidencia corresponde al código publicado en el PR, no al árbol local ni a las clases que solo existen en él. La ejecución posterior a la fusión en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service`, con causa no verificada.
 
 El 13 de diciembre de 2026 se ejecutaron además **pruebas de carga locales controladas con k6** (§15.3): en un portátil, perfil `dev`, un único token y beneficiario y dos endpoints de lectura, el sistema sostuvo mesetas reales de 91 s con **15 VUs** (2.654 peticiones, ≈ 29,2 peticiones/s, p95 29,4 ms) y **20 VUs** (3.524 peticiones, ≈ 38,7 peticiones/s, p95 33,7 ms), **sin errores HTTP**. Son mediciones locales y acotadas: no equivalen a usuarios reales ni a un entorno productivo.
 
@@ -247,7 +249,7 @@ El código actual contiene **54 clases concretas de integración**: 5 en `api-ga
 | `reports-service` | 02/12/2026 | 15 / 15 | 146 · 0 · 0 | **Sí** (PostgreSQL 16; RabbitMQ 3 en 3 clases) | Posterior al último cambio del servicio, salvo `01-init-databases.sql`, modificado después |
 | **Total** | 02–07/12 | **38 / 54** | 290 · 8 · 39 | | |
 
-En consecuencia, **no puede afirmarse que todas las clases de integración se hayan ejecutado correctamente**: 16 clases de `judicial-service` (8 con error y 8 omitidas por falta de Docker) carecen de ejecución válida, y no existe una ejecución única y reciente del conjunto.
+En consecuencia, **no puede afirmarse que todas las clases de integración se hayan ejecutado correctamente**: 16 clases de `judicial-service` (8 con error y 8 omitidas por falta de Docker) carecen de ejecución válida, y no existe una ejecución única y reciente del conjunto. Esta limitación se refiere al árbol local, que incluye código no publicado. Para el código publicado en el PR #1 (commit `285305a9b22ad153e534da66a2da082f32b8d4a2`), la CI del 14/12/2026 aprobó 1207 pruebas sin fallos, errores ni omisiones, de las cuales 356 pertenecen a suites de integración o E2E (283 en clases que declaran Testcontainers y 73 sin contenedores). Esos informes cubren las clases de prueba de ese commit, no las clases añadidas o modificadas solo en el árbol local, por lo que **no** acreditan la ejecución de todas las clases de integración del árbol local. La ejecución posterior a la fusión en `main` (run `49292353860`) falló, con causa no verificada (§15.4).
 
 ### 15.3. Pruebas de carga locales controladas con k6 (13 de diciembre de 2026)
 
@@ -285,6 +287,33 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 
 **Lo que esta evidencia permite y no permite afirmar:** en las condiciones descritas, el sistema atendió **20 VUs (≈ 38,7 peticiones de lectura por segundo) durante 91 s sin errores** y con p95 de 33,7 ms. **No** demuestra capacidad para 20 usuarios reales en todos los flujos, ni para 100, 1.000, 15.000 o 20.000 usuarios, ni el comportamiento en un entorno productivo. Los informes completos y los datos crudos se conservan fuera del repositorio (`%TEMP%\scs-k6\resultados\`).
 
+### 15.4. Resultados de CI en GitHub Actions sobre el código publicado (14 de diciembre de 2026)
+
+> **Naturaleza de la evidencia:** ejecución del workflow `CI` para el PR #1 (rama `task-62e-sanitized`, run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`), fusionado después en `main`. Las cifras proceden de los informes Surefire y JUnit de los cinco artefactos `test-reports-*`, cuyo tamaño y SHA-256 coinciden con los publicados por la API de GitHub; **no** se deducen del estado de los jobs. Corresponden al código publicado, no al árbol local.
+
+| Componente | Artefacto (intento) | Ejecutadas | Aprobadas | Fallos | Errores | Omitidas |
+|---|---|---|---|---|---|---|
+| `api-gateway` | `test-reports-api-gateway` (1) | `67` | `67` | `0` | `0` | `0` |
+| `identity-service` | `test-reports-identity-service` (1) | `350` | `350` | `0` | `0` | `0` |
+| `judicial-service` | `test-reports-judicial-service` (1) | `393` | `393` | `0` | `0` | `0` |
+| `reports-service` | `test-reports-reports-service` (2) | `277` | `277` | `0` | `0` | `0` |
+| Frontend (Vitest, `21` archivos) | `test-reports-frontend` (1) | `120` | `120` | `0` | `0` | `0` |
+| **Total** | | **`1207`** | **`1207`** | **`0`** | **`0`** | **`0`** |
+
+- **Backend:** `1087` pruebas. **Frontend:** `120` pruebas, correspondientes a los `21` archivos de prueba publicados.
+- **Integración y E2E de servicios:** `356` pruebas en suites de integración o E2E: `283` en clases que declaran Testcontainers (`23` en `identity-service`, `114` en `judicial-service` y `146` en `reports-service`) y `73` sin contenedores (`40` de `api-gateway` con backends simulados, `25` de `identity-service` y `8` de `judicial-service`).
+- **Contenedores:** los informes de `reports-service` identifican PostgreSQL 16 y RabbitMQ 3. En `identity-service` y `judicial-service` el uso de Docker se respalda en la ejecución satisfactoria en CI de esas clases, sin omisiones, aunque sus informes no identifican explícitamente las imágenes.
+- **Clases sin informe:** solo `JwtTestHelper` (`api-gateway`) y `AbstractPostgreSqlIntegrationTest` (`reports-service`), que no contienen pruebas.
+- **Intentos:** el job de `reports-service` falló en el intento 1 antes de ejecutar pruebas y se aprobó al reejecutarlo (intento 2). Los otros cuatro se aprobaron en el intento 1.
+
+**Limitaciones:**
+
+1. **CI posterior a la fusión:** la ejecución sobre `main` (run `49292353860`) **falló** en `api-gateway` y `judicial-service` durante «Build and test», sin generar informes de pruebas. Su causa **no está verificada**. La CI aprobada es la del PR; la CI de `main` tras la fusión **no consta como aprobada**.
+2. Las `3049` pruebas Vitest locales (§15.2) corresponden al árbol local con cambios no publicados y **no** se atribuyen a `main`.
+3. No existe evidencia de cobertura de código.
+4. `PortalBeneficiarioE2E.test.tsx` utiliza JSDOM y **no** constituye una prueba E2E en navegador real.
+5. Los artefactos de la ejecución caducan en GitHub el 28/12/2026.
+
 ---
 
 ## 16. Infraestructura, despliegue y CI/CD
@@ -292,7 +321,7 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 - **Despliegue local:** definido en [compose.yaml](../compose.yaml) (`postgres:16-alpine`, `redis:7-alpine`, `rabbitmq:3-management-alpine`) y [Dockerfile.backend](../Dockerfile.backend) (usuario `10001:10001`).
 - **Despliegue productivo:** **no implementado**.
 - **Dominio, DNS y CDN:** **no implementados** (ver §6.2). Como diseño posible, **no implementado**, la SPA estática podría servirse desde una CDN y la API publicarse tras el gateway en un subdominio con TLS gestionado.
-- **CI (`.github/workflows/ci.yml`):** workflow configurado para `pull_request` y `push` en `main` (`backend` matrix con `./mvnw verify` + `docker build`; `frontend` con `npm ci`, `lint`, `test`, `build`, `docker build` sin publicar imágenes). No existe evidencia de ejecución reciente en GitHub Actions para la rama `task-62e-sanitized`.
+- **CI (`.github/workflows/ci.yml`):** workflow configurado para `pull_request` y `push` en `main` (`backend` matrix con `./mvnw verify` + `docker build`; `frontend` con `npm ci`, `lint`, `test`, `build`, `docker build` sin publicar imágenes). La CI del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`, rama `task-62e-sanitized`) finalizó con los 5 jobs aprobados, el de `reports-service` tras reejecutarse (§15.4). La ejecución posterior a la fusión en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service` durante «Build and test», con causa no verificada; por tanto, la CI de `main` no consta como aprobada.
 - **CD (despliegue continuo):** **no implementado**. El workflow construye las imágenes Docker sin publicarlas en ningún registro y no despliega en ningún entorno; por tanto, el proyecto dispone de **CI configurada**, no de CI/CD completo.
 - **Infraestructura desechable k6 (`TASK-64J`):** planificada y evaluada económicamente ([infrastructure-readiness-01.md](./k6/infrastructure-readiness-01.md), [infrastructure-cost-remediation-01.md](./k6/infrastructure-cost-remediation-01.md)), con aprovisionamiento pausado.
 
@@ -310,7 +339,7 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 
 ## 18. Limitaciones y riesgos
 
-1. Integración incompleta: no existe una ejecución única y reciente de las 54 clases de integración; en `judicial-service`, 16 de 23 clases carecen de ejecución válida (8 errores y 8 omitidas por falta de Docker, 05/12/2026; §15.2.1). `TASK-64K` no ejecutada.
+1. Integración incompleta en el árbol local (con código no publicado): no existe una ejecución única y reciente de sus 54 clases de integración; en `judicial-service`, 16 de 23 clases carecen de ejecución válida (8 errores y 8 omitidas por falta de Docker, 05/12/2026; §15.2.1). `TASK-64K` no ejecutada. Para el código publicado, véase §15.4.
 2. Error de loopback en `RestClientIdentityUserClientTest` dentro del sandbox Windows.
 3. Ausencia de pruebas E2E reales en navegador (Playwright/Cypress).
 4. Observabilidad incompleta (sin Grafana/Loki/Prometheus desplegados ni trazas OTel).
@@ -320,6 +349,7 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 8. Sin despliegue continuo (CD), despliegue productivo, dominio, DNS ni CDN.
 9. Escalabilidad horizontal y de base de datos solo diseñada: sin réplicas, balanceador ni mediciones de escalado.
 10. Módulo de constancias oficiales solo diseñado (documento de partida, §4): no implementado; únicamente existe el permiso `CONSTANCIA_SOLICITAR`, sin endpoints ni interfaz.
+11. CI posterior a la fusión en `main` (run `49292353860`) fallida en dos jobs, con causa no verificada; sin informe de cobertura de código.
 
 ---
 
@@ -336,6 +366,7 @@ El proyecto **SCS** alcanza una base arquitectónica y de código sólida, verif
 3. Implementar pruebas E2E reales con Playwright, desplegar Prometheus + Grafana + Loki + OpenTelemetry y evaluar Cache-Aside en Redis para lecturas frecuentes.
 4. Confirmar con instrumentación de la JVM (registro de GC/JIT) la causa de las ráfagas de CPU de `judicial-service` y estudiar el crecimiento de memoria de `identity-service`.
 5. Repetir las pruebas de carga con datos y usuarios representativos (varios beneficiarios y tokens, más flujos), mesetas más largas y en infraestructura no compartida.
+6. Determinar la causa del fallo del run `49292353860` en `main`, obtener una ejecución aprobada tras la fusión e incorporar medición de cobertura de código.
 
 ---
 
