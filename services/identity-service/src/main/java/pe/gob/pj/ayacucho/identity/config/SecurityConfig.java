@@ -36,9 +36,12 @@ import java.util.Objects;
  *         <li>{@code GET /.well-known/jwks.json}: Claves públicas JWKS para verificación descentralizada (RF-06).</li>
  *         <li>{@code POST /api/v1/auth/login}: Inicio de sesión (RF-01).</li>
  *         <li>{@code POST /api/v1/auth/refresh}: Renovación con rotación de Refresh Token (RF-03).</li>
- *         <li>{@code /actuator/health}, {@code /actuator/prometheus}, {@code /actuator/info}: Observabilidad autorizada (H-ID12-02, DT-10, AC-02).</li>
+ *         <li>{@code GET /actuator/health}: Sonda de salud pública; sin rol ADMINISTRADOR solo expone el estado agregado
+ *             (sin componentes ni detalles), según {@code management.endpoint.health.roles} (M2).</li>
  *       </ul>
  *   </li>
+ *   <li>Endpoints Actuator restringidos al rol ADMINISTRADOR (M2, revisa H-ID12-02/DT-10): {@code /actuator} (índice),
+ *       {@code /actuator/info}, {@code /actuator/prometheus} y cualquier otra ruta {@code /actuator/**}.</li>
  *   <li>Protección estricta de {@code POST /api/v1/auth/logout} y de cualquier otra ruta ({@code anyRequest().authenticated()}),
  *       exigiendo Access Token JWT válido para cierre de sesión y validación de titularidad (TASK-RBAC-02 §2.5).</li>
  *   <li>Incorporación del filtro {@link JwtAuthenticationFilter} antes de {@link UsernamePasswordAuthenticationFilter}.</li>
@@ -80,10 +83,10 @@ public class SecurityConfig {
                         "/api/v1/auth/refresh",
                         "/api/v1/auth/password-recovery/request",
                         "/api/v1/auth/password-recovery/confirm").permitAll()
-                .requestMatchers(
-                        "/actuator/health",
-                        "/actuator/prometheus",
-                        "/actuator/info").permitAll()
+                // Actuator (M2): solo la sonda de salud es pública y únicamente por GET
+                .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                // Índice, info, prometheus y cualquier otro endpoint Actuator: solo ADMINISTRADOR
+                .requestMatchers("/actuator", "/actuator/**").hasRole("ADMINISTRADOR")
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

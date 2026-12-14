@@ -88,7 +88,10 @@ management:
         include: health,prometheus,info
   endpoint:
     health:
+      # M2: detalles y componentes solo para ADMINISTRADOR; el resto (incluido anónimo) ve solo el estado
       show-details: when-authorized
+      show-components: when-authorized
+      roles: ADMINISTRADOR
   metrics:
     tags:
       application: ${spring.application.name}
