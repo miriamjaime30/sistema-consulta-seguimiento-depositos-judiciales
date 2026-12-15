@@ -92,7 +92,8 @@ for net, ips in sorted(static_ips.items()):
 # 3. Secretos: archivos individuales con los nombres exactos que resuelve configtree.
 expected_targets = {
     "identity-service": {"IDENTITY_DB_PASSWORD", "IDENTITY_DB_ADMIN_PASSWORD", "REDIS_PASSWORD", "JWT_RSA_PRIVATE_KEY_PEM"},
-    "judicial-service": {"spring.datasource.password", "spring.flyway.password", "RABBITMQ_PASSWORD"},
+    "judicial-service": {"spring.datasource.password", "spring.flyway.password", "RABBITMQ_PASSWORD",
+                         "spring.data.redis.password"},
     "reports-service": {"SPRING_DATASOURCE_PASSWORD", "SPRING_FLYWAY_PASSWORD", "RABBITMQ_PASSWORD"},
     "identity-bootstrap": {"IDENTITY_DB_PASSWORD"},
     "redis": {"redis_auth.conf", "redis_password"},

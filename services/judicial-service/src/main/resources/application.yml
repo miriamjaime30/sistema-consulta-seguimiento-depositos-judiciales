@@ -40,6 +40,18 @@ spring:
     template:
       mandatory: true
 
+  # ── Caché Cache-Aside (consultas de expedientes) ─────────────────
+  # redis en el despliegue (SPRING_CACHE_TYPE=redis); simple (memoria local) por defecto.
+  cache:
+    type: ${SPRING_CACHE_TYPE:simple}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+      repositories:
+        enabled: false
+
 # ── Servidor ──────────────────────────────────────────────────────
 server:
   port: 8082
@@ -55,6 +67,8 @@ app:
     base-url: ${IDENTITY_SERVICE_BASE_URL:http://identity-service:8081}
     connect-timeout-ms: ${IDENTITY_CONNECT_TIMEOUT_MS:1500}
     read-timeout-ms: ${IDENTITY_READ_TIMEOUT_MS:2000}
+  cache:
+    ttl-expedientes: ${CACHE_TTL_EXPEDIENTES:PT10M}
   reportes:
     pdf:
       max-registros: 500
@@ -92,6 +106,10 @@ management:
       show-details: when-authorized
       show-components: when-authorized
       roles: ADMINISTRADOR
+  health:
+    # La caché es opcional (CacheErrorHandler cae a PostgreSQL): Redis caído no marca el servicio DOWN.
+    redis:
+      enabled: false
   metrics:
     tags:
       application: ${spring.application.name}

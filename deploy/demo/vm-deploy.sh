@@ -16,7 +16,7 @@
 # ═══════════════════════════════════════════════════════════════════
 set -euo pipefail
 
-BRANCH="${1:-deploy/demo-publica}"
+BRANCH="${1:-deploy/vm-azure}"
 REPO_URL="${SCS_REPO_URL:-https://github.com/miriamjaime30/sistema-consulta-seguimiento-depositos-judiciales.git}"
 SITE="${SCS_SITE_ADDRESS:?Defina SCS_SITE_ADDRESS (dominio sin https://)}"
 APP=/opt/scs/app
@@ -133,5 +133,6 @@ fi
 log "Servicios"
 "${C[@]}" up -d
 "${C[@]}" ps
+git -C "$APP" rev-parse HEAD > /opt/scs/.deployed_sha
 echo
 echo "Listo: https://$SITE  (commit $SHA)"

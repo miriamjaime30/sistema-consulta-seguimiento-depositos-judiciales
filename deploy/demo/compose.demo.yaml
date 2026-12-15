@@ -168,6 +168,9 @@ services:
       RABBITMQ_USER: ${SCS_RABBITMQ_USER:?SCS_RABBITMQ_USER es obligatorio}
       IDENTITY_SERVICE_BASE_URL: http://identity-service:8080
       JUDICIAL_DISTRICT_CODE: ${SCS_JUDICIAL_DISTRICT_CODE:-DEMO}
+      # Caché Cache-Aside de consultas de expedientes (TTL 10 min, prefijo scs:judicial:).
+      SPRING_CACHE_TYPE: redis
+      REDIS_HOST: redis
     secrets:
       # judicial no tiene perfil prod: sin marcador en el yml, el archivo lleva el nombre de la propiedad.
       - source: judicial_db_password
@@ -176,9 +179,12 @@ services:
         target: spring.flyway.password
       - source: rabbitmq_app_password
         target: RABBITMQ_PASSWORD
+      - source: redis_password
+        target: spring.data.redis.password
     depends_on:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
       identity-service: {condition: service_healthy}
     networks:
       app: {}

@@ -7,6 +7,9 @@ on:
   push:
     branches:
       - main
+      # Rama desplegada en la VM de Azure: el CD (deploy/demo/cd/scs-cd.sh) solo despliega
+      # un commit de esta rama cuando todos estos jobs terminan en verde.
+      - deploy/vm-azure
 
 permissions:
   contents: read
