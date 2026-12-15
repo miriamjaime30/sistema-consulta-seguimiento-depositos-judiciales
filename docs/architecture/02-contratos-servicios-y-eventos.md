@@ -1,6 +1,7 @@
 # 02 — Contratos de Servicios y Eventos
 
-**Repositorio:** `TASK-62K-rewrite` (rama `task-62e-sanitized`, HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028`)  
+**Base verificada:** rama `main`, commit `9227e35` (tras la fusión de M1/PR #4 y M2/PR #5); el contenido descrito no cambia en `cf860d8` (PR #6, solo scripts k6).  
+**Naturaleza:** documento consolidado *as-built* a partir del código implementado; la trazabilidad con los requisitos originales está en [04 — Trazabilidad](./04-trazabilidad-requisitos.md).  
 **Nota de alcance:** Todos los contratos listados provienen directamente de `services/api-gateway/src/main/resources/application.yml`, controladores Java, `JudicialEventEnvelope.java`, `JudicialEventRouting.java`, `RabbitMqConfig.java` y `reports-service/src/main/resources/application.yml`.
 
 ---
@@ -19,7 +20,7 @@
 | `GET /actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` | Propio Gateway | `permitAll()` |
 | `OPTIONS /**` | Propio Gateway | `permitAll()` (CORS) |
 
-> **Rutas internas / perfil `k6`:** los endpoints `/actuator/prometheus` (expuestos en `identity-service` y `judicial-service`) no tienen ruta pública en `api-gateway/application.yml`.
+> **Rutas internas de Actuator:** los endpoints `/actuator/prometheus` (habilitados en `identity-service` y `judicial-service`) no tienen ruta pública en `api-gateway/application.yml`. Desde M2 (PR #5), en ambos servicios solo `GET /actuator/health` es anónimo; `/actuator`, `/actuator/info`, `/actuator/prometheus` y el resto de `/actuator/**` exigen `ROLE_ADMINISTRADOR` (ver [03 §5](./03-seguridad-rbac-escalabilidad-observabilidad.md)).
 >
 > **Perfil `k6` (solo en el árbol local, no publicado en `main`):** `K6BeneficiarioSinteticoController` en `judicial-service`, la activación bajo `@Profile("k6")` y las guardas `K6JudicialEnvironmentGuard` y `K6EnvironmentGuard` existen únicamente en el árbol local. **No** forman parte del código publicado en `main` ni constituyen una capacidad desplegada; su diseño se documenta en [ADR-016](./decisions/ADR-016-identificador-sintetico-beneficiario-k6.md).
 
@@ -52,7 +53,7 @@
 |---|---|---|---|
 | `ExpedienteController` (`/api/v1/expedientes`) | `POST /`, `PUT /{id}`, `GET /{id}`, `GET /numero/{numero}` | `POST /` y `PUT /{id}`: `hasAuthority('DEPOSITO_REGISTRAR')`; `GET /{id}` y `GET /numero/{numero}`: `hasAuthority('EXPEDIENTE_CONSULTAR')` | `200`, `201`, `400`, `403`, `404`, `409`. |
 | `DepositoController` (`/api/v1/depositos`) | `POST /`, `GET /{id}`, `GET /{id}/version-vigente`, `GET /{id}/versiones`, `POST /{id}/versiones` | `POST /` y `POST /{id}/versiones`: `hasAuthority('DEPOSITO_REGISTRAR')`; `GET /{id}`, `GET /{id}/version-vigente` y `GET /{id}/versiones`: `hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')` | `POST /{id}/versiones` está retirado definitivamente (`410 Gone`, `ProblemDetail`, redirige a `/api/v1/solicitudes-cambio`); `POST /` emite eventos Outbox. |
-| `BeneficiarioController` (`/api/v1/beneficiarios`) | `POST /`, `GET /{id}`, `PUT /{id}/vinculacion-usuario`, `POST /{id}/vinculacion-usuario/corregir`, `POST /{id}/vinculacion-usuario/desvincular` | `DEPOSITO_REGISTRAR`, `DEPOSITO_VALIDAR`, `BENEFICIARIO_VINCULAR_USUARIO` | Validación productiva de DNI `\d{8}`; perfil `k6` usa endpoint sintético separado (`ADR-016`). |
+| `BeneficiarioController` (`/api/v1/beneficiarios`) | `POST /`, `GET /{id}`, `PUT /{id}/vinculacion-usuario`, `POST /{id}/vinculacion-usuario/corregir`, `POST /{id}/vinculacion-usuario/desvincular` | `DEPOSITO_REGISTRAR`, `DEPOSITO_VALIDAR`, `BENEFICIARIO_VINCULAR_USUARIO` | Validación productiva de DNI `\d{8}`. El endpoint sintético del perfil `k6` descrito en `ADR-016` **no está publicado en `main`**. |
 | `AsociacionController` (`/api/v1/asociaciones`) | `POST /`, `POST /{id}/desvincular`, `POST /{id}/solicitudes-revocacion`, `POST .../{idSol}/subsanar`, `POST /{id}/revocar`, `GET /{id}`, `GET /expediente/{id}`, `GET /historial` | `DEPOSITO_REGISTRAR`, `ASOCIACION_REVOCAR_SOLICITAR`, `ASOCIACION_CONSULTAR` | Flujo de revocación sujeto a cuatro ojos. |
 | `SolicitudCambioController` (`/api/v1/solicitudes-cambio`) | `POST /`, `GET /pendientes`, `GET /{id}`, `GET /{id}/actuaciones`, `POST /{id}/aprobar`, `POST /{id}/observar`, `POST /{id}/rechazar`, `POST /{id}/subsanar` | `DEPOSITO_REGISTRAR` / `ASOCIACION_REVOCAR_SOLICITAR` (registro); `DEPOSITO_VALIDAR` / `ASOCIACION_REVOCAR_VALIDAR` (bandeja y decisión) | `GET /pendientes` recibe `page` (`>=0`), `size` (`1..100`, default `20`) y `tipoCambio` opcional; devuelve `PageResponse<SolicitudCambioResponse>` (`403` si solicita `tipoCambio` sin autoridad). |
 | `MisConsultasBeneficiarioController` (`/api/v1`) | `GET /mis-expedientes`, `GET /mis-expedientes/{id}`, `GET /mis-depositos`, `GET /mis-depositos/{id}`, `GET /mis-depositos/{id}/historial` | `hasRole('BENEFICIARIO')` + `BENEFICIARIO_EXPEDIENTE_CONSULTAR` / `BENEFICIARIO_DEPOSITO_CONSULTAR` | Aislamiento estricto por identidad del usuario autenticado en el JWT. |
