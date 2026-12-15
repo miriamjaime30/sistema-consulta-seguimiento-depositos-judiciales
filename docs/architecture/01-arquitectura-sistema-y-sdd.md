@@ -1,8 +1,9 @@
 # 01 — Arquitectura del Sistema y Especificación de Diseño (SDD)
 
 **Sistema:** Sistema Web de Consulta y Seguimiento de Depósitos Judiciales (**SCS**) — Corte Superior de Justicia de Ayacucho  
-**Repositorio:** `TASK-62K-rewrite` (rama `task-62e-sanitized`, HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028`)  
-**Alcance documental:** Arquitectura implementada realmente en código fuente, distinguiendo explícitamente componentes **implementados**, **parciales** y **planificados/pendientes**.
+**Base verificada:** rama `main`, commit `9227e35` (tras la fusión de M1/PR #4 y M2/PR #5); el contenido descrito no cambia en `cf860d8` (PR #6, solo scripts k6).  
+**Alcance documental:** Arquitectura implementada realmente en código fuente, distinguiendo explícitamente componentes **implementados**, **parciales** y **planificados/pendientes**.  
+**Origen del SDD (*as-built*):** el diseño original, previo al desarrollo, es [Documento_Original_v0.docx](../Documento_Original_v0.docx) (requisitos `RF-01..RF-40`, `RNF-01..RNF-20`, casos de uso `CU-01..CU-40`, criterios de aceptación, modelo de datos y diagramas de diseño). Este SDD (documentos `01..04`) se **consolidó a posteriori a partir de ese diseño y del código implementado**; no afirma que su contenido existiera tal cual antes del desarrollo. La trazabilidad requisito → diseño → implementación → verificación está en [04 — Trazabilidad de requisitos](./04-trazabilidad-requisitos.md) (§3), y la comparación entre el diseño original y lo construido, junto con los criterios de aceptación, en sus §7 y §8.
 
 ---
 
@@ -36,18 +37,20 @@ El seguimiento de expedientes judiciales, depósitos, asociaciones de beneficiar
 
 ---
 
-## 3. Requisitos funcionales y no funcionales (estado real)
+## 3. Capacidades del sistema (estado real)
 
-| Categoría | Requisito | Estado | Evidencia en código |
+> Los identificadores `RF-xx` y `RNF-xx` se reservan para los requisitos originales de `Documento_Original_v0.docx`. Las capacidades de esta tabla se identifican como `CAP-xx` (antes numeradas aquí como `RF-01..RF-05` y `RNF-01..RNF-03`); su relación con los requisitos originales está en [04 §4](./04-trazabilidad-requisitos.md#4-capacidades-del-sdd-cap-xx-y-su-relación-con-los-requisitos-originales).
+
+| Capacidad | Descripción | Estado | Evidencia en código |
 |---|---|---|---|
-| **RF-01** | Autenticación JWT RS256, `refresh` con detección de compromiso y `logout` | **Implementado** | `identity-service/.../AuthController.java`, `TokenServiceImpl.java` |
-| **RF-02** | Protección anti-fuerza bruta y límite de recuperación de contraseña | **Implementado** | `BruteForceProtectionServiceImpl.java`, `PasswordRecoveryRateLimitServiceImpl.java` (Redis) |
-| **RF-03** | Gestión de expedientes, depósitos, beneficiarios, asociaciones y solicitudes cuatro ojos | **Implementado** | `judicial-service/.../controller/*.java`, `V1..V13*.sql` |
-| **RF-04** | Portal de beneficiario (`/mis-expedientes`, `/mis-depositos`, PDF informativo) y bandeja `/pendientes` | **Implementado** | `MisConsultasBeneficiarioController.java`, `MisDepositosReporteController.java`, `frontend/src/components/judicial/SolicitudesValidacionPanel.tsx` |
-| **RF-05** | Proyección asíncrona de eventos judiciales en `reports-service` | **Implementado** | `OutboxPublisherService.java` -> RabbitMQ -> `ExpedienteEventoConsumer.java` / `InboxEventProcessor.java` |
-| **RNF-01** | Desacoplamiento de datos por servicio (`identity_db`, `judicial_db`, `reports_db`) | **Implementado** | `docker/postgres/01-init-databases.sql`, Flyway independiente por servicio |
-| **RNF-02** | Validación de JWT en Gateway + saneamiento de cabeceras suplantadas | **Implementado** | `api-gateway/.../SecurityConfig.java`, `UntrustedIdentityHeadersGlobalFilter.java` |
-| **RNF-03** | Observabilidad centralizada (Prometheus/Grafana/Loki) y caché de lectura Redis | **Parcial / Planificado** | Solo `/actuator/prometheus` en `identity` y `judicial`; sin stack Prometheus/Grafana/Loki ni `@Cacheable` |
+| **CAP-01** | Autenticación JWT RS256, `refresh` con detección de compromiso y `logout` | **Implementado** | `identity-service/.../AuthController.java`, `TokenServiceImpl.java` |
+| **CAP-02** | Protección anti-fuerza bruta y límite de recuperación de contraseña | **Implementado** | `BruteForceProtectionServiceImpl.java`, `PasswordRecoveryRateLimitServiceImpl.java` (Redis) |
+| **CAP-03** | Gestión de expedientes, depósitos, beneficiarios, asociaciones y solicitudes cuatro ojos | **Implementado** | `judicial-service/.../controller/*.java`, `V1..V13*.sql` |
+| **CAP-04** | Portal de beneficiario (`/mis-expedientes`, `/mis-depositos`, PDF informativo) y bandeja `/pendientes` | **Implementado** | `MisConsultasBeneficiarioController.java`, `MisDepositosReporteController.java`, `frontend/src/components/judicial/SolicitudesValidacionPanel.tsx` |
+| **CAP-05** | Proyección asíncrona de eventos judiciales en `reports-service` | **Implementado** | `OutboxPublisherService.java` -> RabbitMQ -> `ExpedienteEventoConsumer.java` / `InboxEventProcessor.java` |
+| **CAP-06** | Desacoplamiento de datos por servicio (`identity_db`, `judicial_db`, `reports_db`) | **Implementado** | `docker/postgres/01-init-databases.sql`, Flyway independiente por servicio |
+| **CAP-07** | Validación de JWT en Gateway + saneamiento de cabeceras suplantadas | **Implementado** | `api-gateway/.../SecurityConfig.java`, `UntrustedIdentityHeadersGlobalFilter.java` |
+| **CAP-08** | Observabilidad centralizada (Prometheus/Grafana/Loki) y caché de lectura Redis | **Parcial / Planificado** | `/actuator/prometheus` solo en `identity` y `judicial`, restringido a `ROLE_ADMINISTRADOR` desde M2 (PR #5); sin stack Prometheus/Grafana/Loki ni `@Cacheable` |
 
 ---
 
@@ -68,7 +71,7 @@ El seguimiento de expedientes judiciales, depósitos, asociaciones de beneficiar
 ### 4.3. Infraestructura local y despliegue
 - `compose.yaml` levanta los servicios base (`postgres:16-alpine`, `redis:7-alpine`, `rabbitmq:3-management-alpine`) en la red bridge `scs_network` vinculados a `127.0.0.1`.
 - Los microservicios Java usan `Dockerfile.backend` (Java 21 Temurin JRE, usuario no-root `10001:10001`, healthcheck `/actuator/health`).
-- Para pruebas aisladas de carga se diseñó un archivo Compose específico (`compose.k6.yaml`), que no se incluye en este paquete documental por sus dependencias locales; véase `docs/k6/infrastructure-readiness-01.md`.
+- Para pruebas aisladas de carga se diseñó un archivo Compose específico (`compose.k6.yaml`), que **no está publicado en `main`** (tampoco el perfil `k6` de los servicios ni la migración `V14`; ver [ADR-016](./decisions/ADR-016-identificador-sintetico-beneficiario-k6.md)); véase `docs/k6/infrastructure-readiness-01.md`.
 
 ---
 

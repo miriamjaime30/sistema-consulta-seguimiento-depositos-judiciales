@@ -12,7 +12,7 @@
 - **Entidad de referencia:** Corte Superior de Justicia de Ayacucho (CSJ Ayacucho)
 - **Repositorio de trabajo:** `TASK-62K-rewrite` (rama `task-62e-sanitized`, HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028` durante la consolidación y la verificación local). El paquete documental se publicó después en el commit `285305a9b22ad153e534da66a2da082f32b8d4a2` (14/12/2026, PR #1), que solo añade documentación y conserva el mismo código.
 - **Fecha de consolidación:** 1 de diciembre de 2026
-- **Actualización:** 13 de diciembre de 2026: pruebas de carga locales con k6 (§15.3); ejecuciones históricas de integración y de Vitest posteriores a `TASK-68` (§15.2); estado de CI/CD, dominio, DNS y CDN (§6.2, §16) y escalabilidad (§17); 14 de diciembre de 2026: resultados de CI en GitHub Actions sobre el código publicado (§15.4, §16)
+- **Actualización:** 13 de diciembre de 2026: pruebas de carga locales con k6 (§15.3); ejecuciones históricas de integración y de Vitest posteriores a `TASK-68` (§15.2); estado de CI/CD, dominio, DNS y CDN (§6.2, §16) y escalabilidad (§17); 14 de diciembre de 2026: resultados de CI en GitHub Actions sobre el código publicado (§15.4, §16), CI de `main` tras el PR #6 (§15.4.3), pruebas E2E y de integración de servicios (§15.5) y pruebas k6 en un entorno aislado construido desde `main` `cf860d8` (§15.6)
 - **Stack tecnológico:** Java 21, Spring Boot 3.3.6, Spring Cloud Gateway, PostgreSQL 16, Redis 7, RabbitMQ 3, Flyway, React 19, TypeScript, Vite 8, Vitest, Docker Compose
 
 > **Nota sobre el alcance de esta documentación (14/12/2026)**
@@ -29,13 +29,15 @@
 
 El Sistema Web de Consulta y Seguimiento de Depósitos Judiciales (**SCS**) implementa una arquitectura orientada a microservicios y portal web SPA para gestionar el ciclo de vida de expedientes, depósitos judiciales, asociaciones de beneficiarios y solicitudes de cambio bajo el principio de **cuatro ojos**, además de permitir la consulta segura por parte de los beneficiarios y la proyección asíncrona de eventos hacia un servicio de reportes.
 
-Durante la ejecución del proyecto se implementaron y verificaron offline cuatro servicios backend (`api-gateway`, `identity-service`, `judicial-service`, `reports-service`) y el cliente frontend (`frontend/`), junto con su documentación arquitectónica (`docs/architecture/01..03.md`), decisiones de arquitectura (`ADR-015`, `ADR-016`) y preparación controlada para pruebas de carga (`TASK-64J`).
+Durante la ejecución del proyecto se implementaron y verificaron offline el API Gateway (`api-gateway`) y tres servicios de dominio (`identity-service`, `judicial-service`, `reports-service`) y el cliente frontend (`frontend/`), junto con su documentación arquitectónica (`docs/architecture/01..04.md`), decisiones de arquitectura (`ADR-015`, `ADR-016`) y preparación controlada para pruebas de carga (`TASK-64J`).
 
 En la verificación offline consolidada **TASK-68** (01/12/2026) se ejecutaron **904 pruebas automatizadas** (**903 aprobadas**, **1 error de entorno loopback** en `RestClientIdentityUserClientTest` de `judicial-service` atribuible a restricción de sockets del sandbox, **0 omitidas**), incluidas **120/120** pruebas Vitest, con **0 errores** en `oxlint` y compilación `tsc -b && vite build` exitosa. Permanecen como pendientes de entorno/infraestructura una ejecución completa de la integración con Testcontainers sobre el árbol local, que incluye código no publicado (solo existen ejecuciones históricas parciales, §15.2.1; para el código publicado, véase §15.4), las pruebas E2E en navegador real, la ejecución en runtime de `TASK-64K` (**`NO APTO`**), el despliegue continuo (CD) y el despliegue productivo, así como dominio, DNS y CDN (**no implementados**).
 
-El 14 de diciembre de 2026, la CI de GitHub Actions del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`) ejecutó sobre el código publicado **1207 pruebas** (1087 de backend y 120 de frontend), con **0 fallos, 0 errores y 0 omitidas** según los informes de sus artefactos (§15.4). De ellas, 356 pertenecen a suites de integración o E2E: 283 en clases que declaran Testcontainers y 73 sin contenedores. Esta evidencia corresponde al código publicado en el PR, no al árbol local ni a las clases que solo existen en él. La ejecución posterior a la fusión en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service`, con causa no verificada. La ejecución posterior a la fusión del PR #2 (run `49308722143`) consta como aprobada, con las mismas 1207 pruebas verificadas en sus informes (§15.4.1).
+El 14 de diciembre de 2026, la CI de GitHub Actions del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`) ejecutó sobre el código publicado **1207 pruebas** (1087 de backend y 120 de frontend), con **0 fallos, 0 errores y 0 omitidas** según los informes de sus artefactos (§15.4). De ellas, 356 pertenecen a suites de integración o E2E: 283 en clases que declaran Testcontainers y 73 sin contenedores. Esta evidencia corresponde al código publicado en el PR, no al árbol local ni a las clases que solo existen en él. La ejecución posterior a la fusión en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service`, con causa no verificada. La ejecución posterior a la fusión del PR #2 (run `49308722143`) consta como aprobada, con las mismas 1207 pruebas verificadas en sus informes (§15.4.1). Después se fusionaron M1 (PR #4, cobertura JaCoCo y Vitest) y M2 (PR #5, protección de Actuator): la CI del PR #5 (run `49370934381`) aprobó **1259/1259** pruebas, pero la ejecución por `push` a `main` tras su fusión (run `49371948873`) **falló** en una prueba de `reports-service` con causa no verificada (§15.4.2). Después se fusionó el PR #6, que solo corrige tres scripts k6 (`performance/k6/`): la CI de ese PR (run `49426663098`) y la ejecución por `push` a `main` sobre su merge commit `cf860d8` (run `49427533206`) aprobaron los 5 jobs con **1259/1259** pruebas (§15.4.3). La run `49427533206` es la última ejecución de `main` y consta como **aprobada**; la causa del fallo de la run `49371948873` sigue **sin verificar**.
 
 El 13 de diciembre de 2026 se ejecutaron además **pruebas de carga locales controladas con k6** (§15.3): en un portátil, perfil `dev`, un único token y beneficiario y dos endpoints de lectura, el sistema sostuvo mesetas reales de 91 s con **15 VUs** (2.654 peticiones, ≈ 29,2 peticiones/s, p95 29,4 ms) y **20 VUs** (3.524 peticiones, ≈ 38,7 peticiones/s, p95 33,7 ms), **sin errores HTTP**. Son mediciones locales y acotadas: no equivalen a usuarios reales ni a un entorno productivo.
+
+El 14 de diciembre de 2026 se ejecutaron **98/98 pruebas E2E y de integración de servicios** sobre código idéntico al de `main` (§15.5): 33 con contenedores Testcontainers (etapas 1, 3, 4 y 5: autenticación real, consultas del beneficiario a través del Gateway, cuatro ojos y Outbox→RabbitMQ→Inbox) y 65 de seguridad de Actuator ejecutadas sin arrancar contenedores. **No** son pruebas E2E en navegador real. Ese mismo día se ejecutaron pruebas k6 en un **entorno aislado y efímero construido desde `main` `cf860d8`** (§15.6), con niveles de **5, 10, 25, 50 y 100 VUs**: 102.948 solicitudes, **0 errores HTTP**, p95 entre 35,9 y 50,5 ms y ningún reinicio ni OOM. Siguen siendo mediciones **locales** (un equipo, un token, un expediente, un depósito y cuatro endpoints de lectura); **100 VUs sintéticos no equivalen a 100 usuarios reales concurrentes** y `TASK-64K` sigue **`NO APTO`**.
 
 ---
 
@@ -73,7 +75,7 @@ La solución se justifica mediante:
 ## 6. Alcance y exclusiones
 
 ### 6.1. Alcance implementado
-- Cuatro servicios Spring Boot (`api-gateway`, `identity-service`, `judicial-service`, `reports-service`) y una SPA React (`frontend`).
+- API Gateway (`api-gateway`) y tres servicios de dominio Spring Boot (`identity-service`, `judicial-service`, `reports-service`), más una SPA React (`frontend`).
 - Persistencia relacional con migraciones Flyway versionadas publicadas en `main`: `V1..V9` en `identity_db`, `V1..V13` en `judicial_db` y `V1..V8` en `reports_db`. Las migraciones `V14` y `V15` de `judicial_db` existen solo en el árbol local y **no** forman parte del código publicado (§10).
 - Flujo completo de autenticación, RBAC, cuatro ojos (`/api/v1/solicitudes-cambio/pendientes`), portal de beneficiario (`/api/v1/mis-expedientes`, `/api/v1/mis-depositos`), reportes PDF informativos y mensajería Outbox/Inbox.
 
@@ -94,28 +96,34 @@ El proyecto siguió un desarrollo incremental por dominios y tareas trazables (`
 - **Seguridad y contratos verificados desde el código:** validaciones `@PreAuthorize`, saneamiento de cabeceras en Gateway y pruebas unitarias/MockMvc.
 - **Revisiones técnicas independientes de solo lectura:** auditorías sobre seguridad, readiness de infraestructura, evaluación de costos y documentación arquitectónica.
 
+**Desarrollo basado en especificación y SDD *as-built*.** Se distinguen dos niveles de diseño:
+- **Diseño original, previo al desarrollo:** [Documento_Original_v0.docx](./Documento_Original_v0.docx) define los requisitos (`RF-01..RF-40`, `RNF-01..RNF-20`), los casos de uso (`CU-01..CU-40`), 8 criterios de aceptación, matrices de trazabilidad, el modelo de datos y diagramas de actividades, secuencia, estados, componentes, despliegue e integración. El desarrollo partió de este documento.
+- **SDD *as-built*, consolidado después:** los documentos [01](./architecture/01-arquitectura-sistema-y-sdd.md)–[04](./architecture/04-trazabilidad-requisitos.md) se elaboraron a partir de ese diseño original y del código implementado. No son una especificación previa: recogen también decisiones tomadas durante la implementación (por ejemplo, Outbox/Inbox, ADR-015 y ADR-016).
+
+El documento [04](./architecture/04-trazabilidad-requisitos.md) traza cada requisito hasta su diseño, implementación y verificación (§3). Además compara el diseño original con lo construido (§7: la generación de PDF pasó a `judicial-service`, `reports-service` proyecta eventos en lugar de generar reportes, y constancias, notificaciones, HTTPS, DNS/CDN y CD no se implementaron) y relaciona los 8 criterios de aceptación originales con pruebas (§8: 4 cubiertos, 3 cubiertos parcialmente y 1 sin prueba que lo demuestre completo).
+
 ---
 
 ## 8. Requerimientos funcionales y no funcionales
 
-El detalle completo y su trazabilidad al código se encuentran en [01-arquitectura-sistema-y-sdd.md](./architecture/01-arquitectura-sistema-y-sdd.md) (§3):
+Los requisitos de referencia son los originales de [Documento_Original_v0.docx](./Documento_Original_v0.docx), con su numeración `RF-01..RF-40` y `RNF-01..RNF-20`. Su trazabilidad individual se encuentra en [04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md) (§3), con estos totales sobre `main` (`9227e35`; el código de servicios y frontend es idéntico en `cf860d8`, porque el PR #6 solo modificó scripts k6):
 
-- **Funcionales implementados:**
-  - `RF-01`: Autenticación RS256, rotación/detección de compromiso en `refresh` y `logout`.
-  - `RF-02`: Bloqueo por fuerza bruta y rate-limiting en recuperación de contraseña (Redis).
-  - `RF-03`: Gestión de expedientes, depósitos versionados, beneficiarios, asociaciones y solicitudes cuatro ojos.
-  - `RF-04`: Portal del beneficiario (`/mis-expedientes`, `/mis-depositos`, PDF informativo) y bandeja `/pendientes` con filtro `tipoCambio` y RBAC.
-  - `RF-05`: Publicación Outbox y proyección/ingesta asíncrona en `reports-service`.
-- **No funcionales:**
-  - `RNF-01`: Aislamiento de bases de datos por servicio (**implementado**).
-  - `RNF-02`: Validación JWT en Gateway y eliminación de cabeceras `X-User*` no confiables (**implementado**).
-  - `RNF-03`: Observabilidad centralizada y Cache-Aside (**parcial / planificado**, ver §17).
+| Estado | RF (40) | RNF (20) | Total (60) |
+|---|---|---|---|
+| Verificado | 22 | 8 | **30** |
+| Parcial | 10 | 8 | **18** |
+| Pendiente | 8 | 4 | **12** |
+
+- **Pendientes:** `RF-07` (actualizar datos de beneficiarios), `RF-27` (fecha de última verificación), `RF-32..RF-34` (constancias), `RF-35..RF-37` (notificaciones), `RNF-02` (HTTPS), `RNF-08` (disponibilidad), `RNF-16` (respaldos) y `RNF-17` (compatibilidad de navegadores sin evidencia).
+- **Parciales:** `RF-03` (se asignan roles a usuarios, pero no hay gestión de permisos por rol), `RF-14`, `RF-17` (solo se modifican campos descriptivos; los datos financieros y el estado no se pueden modificar), `RF-18`, `RF-20`, `RF-24` (solo se prueba la fecha de validación), `RF-26` (existen el historial y la matriz de transiciones, pero ningún flujo aplica transiciones de estado; la anulación aprobada no pasa el depósito a `ANULADO`), `RF-30`, `RF-39` (historial completo en depósitos; en expedientes, instantáneas por versión en `reports-service`, que dependen de un consumidor desactivado por defecto y no identifican quién hizo el cambio), `RF-40`, `RNF-06`, `RNF-09`, `RNF-10`, `RNF-11`, `RNF-12`, `RNF-18`, `RNF-19` y `RNF-20` (detalle en 04 §3).
+- **Capacidades del SDD:** las capacidades que este informe y el documento 01 numeraban antes como `RF-01..RF-05` y `RNF-01..RNF-03` se identifican ahora como `CAP-01..CAP-08` ([01 §3](./architecture/01-arquitectura-sistema-y-sdd.md), [04 §4](./architecture/04-trazabilidad-requisitos.md)), para no confundirlas con los requisitos originales.
+- **Cumplimiento frente a cobertura:** el estado «Verificado» exige implementación y una prueba automatizada aprobada (o inspección estructural en `RNF-15`); la cobertura de código (§15.4.2) es informativa y no acredita por sí misma el cumplimiento de ningún requisito.
 
 ---
 
 ## 9. Arquitectura del sistema
 
-La especificación completa SDD y sus cinco diagramas Mermaid residen en [01-arquitectura-sistema-y-sdd.md](./architecture/01-arquitectura-sistema-y-sdd.md) (§4–5). De forma resumida:
+El SDD consolidado *as-built* se compone de los documentos [01](./architecture/01-arquitectura-sistema-y-sdd.md)–[04](./architecture/04-trazabilidad-requisitos.md); la arquitectura y sus cinco diagramas Mermaid están en [01-arquitectura-sistema-y-sdd.md](./architecture/01-arquitectura-sistema-y-sdd.md) (§4–5), y la comparación con el diseño original en [04 §7](./architecture/04-trazabilidad-requisitos.md). De forma resumida:
 
 ```mermaid
 flowchart TB
@@ -197,7 +205,7 @@ Documentado en detalle en [03-seguridad-rbac-escalabilidad-observabilidad.md](./
 
 - **`api-gateway`:** WebFlux reactivo, enrutamiento declarativo, filtros globales de saneamiento y correlación, `ProblemDetails` sanitizado.
 - **`identity-service`:** emisión JWT RS256, gestión de usuarios/roles/permisos, auditoría inmutable (`V7`/`V8`), recuperación de contraseña y protección Redis (`BruteForceProtectionServiceImpl`, `PasswordRecoveryRateLimitServiceImpl`).
-- **`judicial-service`:** dominio judicial completo, bandeja paginada `/pendientes`, reportes PDF informativos (`MisDepositosReporteController`), Outbox transaccional y endpoint sintético exclusivo de `@Profile("k6")` (`ADR-016`).
+- **`judicial-service`:** expedientes, depósitos versionados, beneficiarios, asociaciones y solicitudes de cambio con cuatro ojos (con las limitaciones de RF-07, RF-14, RF-17, RF-18, RF-20, RF-24, RF-26 y RF-39 descritas en §8 y en [04 §3](./architecture/04-trazabilidad-requisitos.md)), bandeja paginada `/pendientes`, reportes PDF informativos (`MisDepositosReporteController`), Outbox transaccional. El endpoint sintético del perfil `k6` diseñado en `ADR-016` existe solo en el árbol local y **no** está publicado en `main`.
 - **`reports-service`:** consumidor AMQP (desactivado por defecto), *Inbox durable*, detección de colisiones causales y consultas de trazabilidad/resumen.
 - **`frontend`:** SPA React 19 + TypeScript + Vite (`21` archivos Vitest en `TASK-68`; `81` archivos el 13/12/2026), manejo de `PageResponse`, `AbortController`, renovación silenciosa de sesión y guardas RBAC en rutas y componentes.
 
@@ -225,17 +233,18 @@ Se implementaron **14 páginas** en `frontend/src/pages/`:
 | **`identity-service`** | `mvnw.cmd -o test` (`AuthenticationServiceTest` sí incluida; `10` `*IntegrationTest` + `1` `*E2eTest` excluidas) | **`352`** | **`352`** | `0` / `0` | `0` | **Exit `0`** (`01:06m`) |
 | **`judicial-service`** | `mvnw.cmd -o test` (`21` `*IntegrationTest` + `PostgreSql16JpaValidationTest` excluidas) | **`296`** | **`295`** | `0` / **`1`** | `0` | **Exit `1`** (`55.838s`) |
 | **`reports-service`** | `mvnw.cmd -o test` (`16` `*IntegrationTest` + `AbstractPostgreSqlIntegrationTest` excluidas) | **`131`** | **`131`** | `0` / `0` | `0` | **Exit `0`** (`37.221s`) |
-| **TOTAL `TASK-68`** | **Frontend + 4 Servicios Backend** | **`904`** | **`903`** | **`0` / `1` error entorno** | **`0`** | **Parcial en Judicial** |
+| **TOTAL `TASK-68`** | **Frontend + Gateway + 3 servicios de dominio** | **`904`** | **`903`** | **`0` / `1` error entorno** | **`0`** | **Parcial en Judicial** |
 
 > **Nota sobre el error en `judicial-service`:** `RestClientIdentityUserClientTest.getBeneficiaryEligibility_sinBearer_failClosed:109` arrojó `java.io.IOException: Unable to establish loopback connection` al instanciar `java.net.http.HttpClient` dentro del sandbox de Windows. **No** representa un fallo funcional confirmado ni una prueba aprobada; requiere reejecución fuera del sandbox para su validación definitiva.
 
 ### 15.2. Otras pruebas y estado de verificación (no sumadas a `TASK-68`)
-- **Python k6 offline (`REMEDIATION-09`):** `77` pruebas (`74` aprobadas, `3` omitidas por falta de privilegios de symlinks/junctions en Windows).
-- **Node k6 offline (`REMEDIATION-09`):** `5/5` aprobadas (`test_beneficiary_api.mjs`). La suite actual de ese archivo, ampliada durante la preparación de las cargas locales, se ejecutó el 13/12/2026 con `30/30` aprobadas.
+- **Python k6 offline (`REMEDIATION-09`, solo en el árbol local; estas pruebas y el lanzador que verifican **no** están en `main`):** `77` pruebas (`74` aprobadas, `3` omitidas por falta de privilegios de symlinks/junctions en Windows).
+- **Node k6 offline (`REMEDIATION-09`, solo en el árbol local; `test_beneficiary_api.mjs` **no** está en `main`):** `5/5` aprobadas (`test_beneficiary_api.mjs`). La suite actual de ese archivo, ampliada durante la preparación de las cargas locales, se ejecutó el 13/12/2026 con `30/30` aprobadas.
 - **Frontend (Vitest, 13/12/2026, posterior a `TASK-68`):** `3049/3049` pruebas en `81` archivos (JSDOM) en la última ejecución completa registrada, ejecución local registrada fuera del repositorio sobre el código actual del frontend; no se suma a `TASK-68`. Durante el 13/12 se realizaron `17` ejecuciones completas: `13` finalizaron sin fallos y `4` registraron un fallo intermitente (`3048/3049`) relacionado con timeouts o esperas agotadas. Por tanto, el resultado final es satisfactorio, aunque persiste una variabilidad ocasional que debe considerarse en la evaluación de estabilidad.
 - **Integración (`*IntegrationTest` / `*E2eTest`):** no incluida en `TASK-68`, que excluyó las `52` clases `*IntegrationTest.java` existentes entonces (requieren Docker). Las ejecuciones históricas posteriores, parciales, se detallan en §15.2.1.
 - **E2E real de navegador:** **no implementada/verificada** (`PortalBeneficiarioE2E.test.tsx` utiliza JSDOM + `fetch` simulado).
-- **Rendimiento runtime (`TASK-64K`, infraestructura desechable):** **`NO APTO` / no ejecutada**. Las pruebas locales de §15.3 no sustituyen esta tarea.
+- **E2E e integración de servicios (14/12/2026):** 98/98 pruebas en cinco etapas, sin navegador: 33 con contenedores Testcontainers (etapas 1, 3, 4 y 5) y 65 de seguridad de Actuator ejecutadas sin arrancar contenedores (§15.5).
+- **Rendimiento runtime (`TASK-64K`, infraestructura desechable):** **`NO APTO` / no ejecutada**. Las pruebas locales de §15.3 y §15.6 no sustituyen esta tarea.
 
 #### 15.2.1. Ejecuciones históricas de integración (informes Surefire, no incluidas en `TASK-68`)
 
@@ -255,7 +264,7 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 
 > **Naturaleza de la evidencia:** medición **local** en un portátil (Windows, Docker Desktop), con los servicios del entorno local `compose.dev.yaml` (proyecto `scs-dev`, una instancia por servicio) en perfil `dev` (registro SQL y de seguridad en `DEBUG`). **No es una prueba de producción ni sustituye a `TASK-64K`**, que sigue **`NO APTO` / no ejecutada** en infraestructura desechable. Todas las VUs compartieron **un único token y un único beneficiario** y solo se consultaron **dos endpoints de lectura** (`GET /api/v1/mis-expedientes` y `GET /api/v1/mis-depositos`), sin detalle ni historial y con listas probablemente vacías o pequeñas. Cada VU espera 1 s entre iteraciones, por lo que **una VU no equivale a un usuario real**.
 
-**Procedimiento:** k6 v2.4.0 con `performance/k6/load.js`, perfil de etapas `-e K6_SCS_STAGES=...` (límite fijo de 100 VUs en el script), smoke de calentamiento descartado antes de cada medición, muestreo continuo de CPU y memoria del equipo y de los contenedores, y vigilantes de parada (401/5xx, checks fallidos, umbrales k6, CPU del equipo ≥ 95 % sostenida, RAM libre < 0,5 GB; en 20 VUs además CPU de `judicial-service` > 300 % durante 3 s y p95 en vivo > 500 ms). Ningún vigilante se activó. Umbrales k6 en todas las pruebas: `p(95) < 3000 ms`, `http_req_failed < 1 %` y `functional_checks = 100 %`, todos cumplidos.
+**Procedimiento:** k6 v2.4.0 con la versión de `performance/k6/load.js` del **árbol local**, perfil de etapas `-e K6_SCS_STAGES=...` (límite fijo de 100 VUs en ese script; la variable `K6_SCS_STAGES` **no** existe en los scripts publicados en `main`, véase §15.6), smoke de calentamiento descartado antes de cada medición, muestreo continuo de CPU y memoria del equipo y de los contenedores, y vigilantes de parada (401/5xx, checks fallidos, umbrales k6, CPU del equipo ≥ 95 % sostenida, RAM libre < 0,5 GB; en 20 VUs además CPU de `judicial-service` > 300 % durante 3 s y p95 en vivo > 500 ms). Ningún vigilante se activó. Umbrales k6 en todas las pruebas: `p(95) < 3000 ms`, `http_req_failed < 1 %` y `functional_checks = 100 %`, todos cumplidos.
 
 **Evolución de las pruebas:**
 
@@ -332,6 +341,92 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 4. `PortalBeneficiarioE2E.test.tsx` (`2` pruebas) utiliza JSDOM y **no** constituye una prueba E2E en navegador real.
 5. Los artefactos de los runs `49290341483` y `49308722143` caducan en GitHub el 28/12/2026.
 
+> **Actualización (M1 y M2):** la limitación 3 quedó superada con M1; véase §15.4.2. La limitación 1 describe el estado de `main` tras el PR #2; su estado actual figura en §15.4.2.
+
+#### 15.4.2. CI tras M1 (cobertura) y M2 (seguridad de Actuator)
+
+> **Naturaleza de la evidencia:** M1 (PR #4, fusionado como `5b68654`) añadió JaCoCo 0.8.16 a los cuatro módulos backend (Gateway y tres servicios de dominio) y Vitest Coverage V8 al frontend, con cinco artefactos `coverage-*`. M2 (PR #5, fusionado como `9227e35`) restringió Actuator en `identity-service` y `judicial-service`: solo `GET /actuator/health` es anónimo y el resto de `/actuator/**` exige `ROLE_ADMINISTRADOR`. Las cifras del PR #5 proceden de los informes de sus artefactos `test-reports-*` y `coverage-*`.
+
+| Run | Evento y commit | Jobs | Pruebas |
+|---|---|---|---|
+| `49362938934` | PR #4, `be8f2e0` | 5/5 aprobados | `1207` (67 / 350 / 393 / 277 / 120) |
+| `49365567298` | `push` a `main`, `5b68654` | 5/5 aprobados | No se analizaron sus informes |
+| `49370934381` | PR #5, `f0f2e41` | 5/5 aprobados | **`1259/1259`**: `api-gateway` 67, `identity-service` 369, `judicial-service` 426, `reports-service` 277, frontend 120; 0 fallos, errores y omitidas |
+| `49371948873` | `push` a `main`, `9227e35` | **4/5**: falla `backend / reports-service` | `reports-service` 276/277: falla `ListenerPostgreSqlOutageProtectionIntegrationTest.casoE_ciclosMultiplesCaidaYRecuperacion` (línea 445) |
+
+- **Estado de `main`:** el árbol de `9227e35` es idéntico al del commit `f0f2e41` del PR #5, en el que `reports-service` aprobó 277/277, y M2 no modificó `reports-service`. La prueba fallida simula caídas y recuperaciones de PostgreSQL con esperas temporizadas; la hipótesis es una prueba dependiente de tiempos (*flaky*), pero la causa **no está verificada**. En un diagnóstico local del 14/12/2026, `casoE_ciclosMultiplesCaidaYRecuperacion` se ejecutó 5 veces sobre el mismo árbol y aprobó las 5 (§15.5); el fallo no se reprodujo, lo que no determina su causa. **Actualización:** la ejecución posterior sobre `main` (run `49427533206`, §15.4.3) aprobó; el fallo de la run `49371948873` sigue registrado como no explicado.
+- **Cobertura de código (PR #5, sin umbrales obligatorios):**
+
+| Componente | Líneas | Ramas |
+|---|---|---|
+| `api-gateway` (8 clases) | 81,1 % | 65,2 % |
+| `identity-service` (74 clases) | 86,5 % | 62,5 % |
+| `judicial-service` (135 clases) | 88,5 % | 65,0 % |
+| `reports-service` (51 clases) | 82,8 % | 66,0 % |
+| Frontend | 81,4 % | 74,8 % |
+
+Los porcentajes se calculan con los contadores de la fila «Total» de cada informe HTML (`coverage-<componente>/index.html`) de esa misma ejecución. JaCoCo no muestra el porcentaje de líneas y muestra el de ramas entero y redondeado hacia abajo; por ejemplo, ramas de `reports-service`: 65 % en pantalla, 343/520 = 65,96 %.
+
+- **Distinción:** la cobertura mide qué código ejecutan las pruebas automatizadas; **no** equivale al cumplimiento funcional de los requisitos, que se evalúa en [04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md).
+
+#### 15.4.3. CI tras el PR #6 (corrección de scripts k6)
+
+> **Naturaleza de la evidencia:** el PR #6 (rama `fix/k6-rate-import`, fusionado con merge normal como `cf860d8`) solo modifica `performance/k6/lib/beneficiary-api.js` (importación de `Rate` desde `k6/metrics`), `performance/k6/load.js` y `performance/k6/stress.js` (`gracefulRampDown` dentro del escenario). No modifica servicios ni frontend. Las cifras proceden de los informes de los cinco artefactos `test-reports-*` de cada run.
+
+| Run | Evento y commit | Jobs | Pruebas |
+|---|---|---|---|
+| `49426663098` | PR #6, `f80c3fc` | 5/5 aprobados | **`1259/1259`**: `api-gateway` 67, `identity-service` 369, `judicial-service` 426, `reports-service` 277, frontend 120; 0 fallos, errores y omitidas |
+| `49427533206` | `push` a `main`, `cf860d8` | **5/5 aprobados** (intento 1) | **`1259/1259`**: mismas cifras por componente; 0 fallos, errores y omitidas |
+
+- **Estado de `main`:** su última ejecución (run `49427533206`, `cf860d8`) consta como **aprobada**.
+- **Distinción obligatoria:** la run fallida `49371948873` (`9227e35`, §15.4.2) y la run aprobada `49427533206` (`cf860d8`) son ejecuciones distintas. La segunda **no** explica ni corrige el fallo de la primera, cuya causa sigue sin verificar.
+
+### 15.5. Pruebas E2E y de integración de servicios (14 de diciembre de 2026)
+
+> **Naturaleza de la evidencia:** ejecución local, por clases, de las pruebas E2E y de integración de servicios existentes, en un clon temporal del repositorio. Las **33** pruebas de las etapas 1, 3, 4 y 5 arrancaron contenedores efímeros con Testcontainers (PostgreSQL 16 y, según la etapa, RabbitMQ 3 y Redis 7); las **65** pruebas de seguridad de Actuator (etapa 6) se ejecutaron **sin arrancar contenedores**. **Base del código:** para las etapas 4, 5 y 6 y el diagnóstico, el paquete de evidencias registra el commit `f0f2e41` (árbol `b0e254aa`, idéntico al de `main` `9227e35`); para las etapas 1 y 3, el paquete **no** registra el commit, y la base `f0f2e41` consta únicamente en la transcripción de la sesión de trabajo, no en el paquete de evidencias. El PR #6 posterior solo modificó scripts k6, así que el código de servicios probado es el mismo que el de `main` `cf860d8`. **No** son pruebas E2E en navegador real: no intervienen el frontend ni un navegador.
+
+| Carpeta de evidencia | Servicio y clase | Recorrido | Resultado |
+|---|---|---|---|
+| `e2e-etapa1-auth-intento2` | `identity-service`: `IdentityGatewayJudicialAuthenticationE2eTest` | Login real con Argon2id, JWT RS256 validado con JWKS por Gateway y `judicial-service` | **1/1** |
+| `e2e-etapa3-beneficiario` | `judicial-service`: `MisConsultasBeneficiarioGatewayE2eIntegrationTest` | Consultas del beneficiario por el Gateway: aislamiento, RBAC, versionado y PDF, sobre PostgreSQL 16 | **3/3** |
+| `e2e-etapa4-cuatro-ojos-historial` | `judicial-service`: `SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest` y `SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest` | Alta y modificación de depósitos con cuatro ojos e historial | **8/8 + 7/7** |
+| `e2e-etapa5-outbox-inbox` | `reports-service`: `OutboxToRabbitMqToInboxEndToEndIntegrationTest` y `ReportsHttpProjectionEndToEndIntegrationTest` | Outbox → RabbitMQ 3 → Inbox y proyección HTTP | **5/5 + 9/9** |
+| `e2e-etapa6-actuator` | `identity-service` y `judicial-service`: `ActuatorSecurityIntegrationTest` | Política de Actuator de M2 | **32/32 + 33/33** |
+| **Total** | | | **98/98** (0 fallos, 0 errores, 0 omitidas) |
+
+- **Primer intento de la etapa 1** (`e2e-etapa1-auth`): terminó con 1 error de entorno: `IllegalStateException: No se encontró la raíz del repositorio desde el directorio de ejecución` (método `locateRepositoryRoot`), en una ejecución desde un *worktree* de Git. Se repitió sin cambios de código en un clon normal (`e2e-etapa1-auth-intento2`). El intento fallido se conserva como evidencia.
+- **Diagnóstico complementario** (`e2e-diagnostico-listener-repeticiones`): `ListenerPostgreSqlOutageProtectionIntegrationTest#casoE_ciclosMultiplesCaidaYRecuperacion` aprobó 5 de 5 repeticiones. No forma parte de las 98 y no determina la causa del fallo de la run `49371948873`.
+- **Limitaciones:** son pruebas E2E y de integración de servicios (sin navegador, sin frontend, sin despliegue); solo 33 de las 98 arrancaron contenedores; se ejecutaron por clases en un equipo local, no como una suite única; no sustituyen a una prueba E2E en navegador real (Playwright/Cypress), que sigue sin implementar.
+- **Conservación de la evidencia:** paquete local `e2e-2026-12-14`, fuera del repositorio, con 114 archivos (informes Surefire, consolas, estado de Docker antes y después y, solo en las etapas 4, 5 y 6 y el diagnóstico, estado de Git). Las consolas y algunos informes contenían la línea de Spring Boot `Using generated security password: <UUID>`, una contraseña aleatoria que Spring genera en memoria en cada contexto de prueba efímero. En **22 archivos** de la copia conservada ese valor se sustituyó por `[REDACTADO]`; los originales no se modificaron. Manifiestos SHA-256:
+  - `SHA256SUMS.txt` (copias conservadas): `71ebfc68d5be2360c22c4af92df8237188b15dd3a097caa281c13ad2a14ba92e`
+  - `ORIGINALES-SHA256SUMS.txt` (originales): `506462dc9b6dc0d9f0fd60b5a6cbfd03fa711da9d80588f2b34fe1993c0aac38`
+  - `REDACCION.md` (regla aplicada y hash original y redactado de los 22 archivos): `5c17edffdd837a7dac2df5d8c9cf102a0915cd3d1cac2c3a842a9f0cfd321f81`
+
+### 15.6. Pruebas k6 en un entorno aislado construido desde `main` `cf860d8` (14 de diciembre de 2026)
+
+> **Naturaleza de la evidencia:** medición **local** en una estación de trabajo (Windows 11, Docker Desktop), **no** en producción ni en infraestructura representativa; **no sustituye a `TASK-64K`**, que sigue **`NO APTO`**. El entorno fue un proyecto Docker Compose **efímero y aislado**, definido fuera del repositorio: imágenes de `identity-service`, `judicial-service` y `api-gateway` construidas desde el árbol de `cf860d8` (`775f918c`), PostgreSQL 16, Redis 7 y RabbitMQ 3 sin volúmenes persistentes (`tmpfs`), red interna y **solo el Gateway publicado en `127.0.0.1`**. No se desplegaron `reports-service` ni el frontend. El informe de ejecución no registra el perfil de Spring activo; como ni la definición de Compose ni `Dockerfile.backend` activan perfiles, **se infiere** que se usó el perfil por defecto (no `dev`), pero no consta en registros. Los datos fueron exclusivamente sintéticos: **por SQL**, un administrador temporal (`main` no trae ninguno sembrado) y **1 beneficiario, 1 expediente y 1 asociación**; **por la API**, tres usuarios (registrador, validador y beneficiario, con `POST /api/v1/users`) y **1 depósito** creado con el flujo de cuatro ojos (solicitud `ALTA_DEPOSITO` y aprobación por un validador distinto).
+
+**Procedimiento:**
+- Smoke previo de 1 VU (`smoke.js`), superado.
+- `performance/k6/stress.js` de `main`, sin modificar, con `K6_ALLOW_STRESS=1` y `K6_STAGES=30s:N,2m:N,20s:0` para cada nivel. `K6_STAGES` **sustituye el escenario completo** del script (k6 lo avisa), por lo que **se pierde `gracefulRampDown: 10s`** y se aplica el valor por defecto de k6, **30 s**.
+- Cada iteración consulta **cuatro endpoints de lectura** (`mis-expedientes`, `mis-depositos`, detalle e historial del depósito) y espera 1 s. Antes de cada nivel se renovó el token del único beneficiario sintético.
+- Supervisión con criterios de parada (RAM libre < 2 GB, más del 5 % de fallos, p95 > 5 s o respuestas 504 sostenidas durante 30 s, reinicio u OOM). **Ninguno se activó.**
+
+| VUs | Solicitudes | Solicitudes/s (media del nivel) | Solicitudes/s en meseta (aprox.) | Media | p95 | Máximo | Fallos HTTP | 5xx / 504 | Checks |
+|---|---|---|---|---|---|---|---|---|---|
+| 5 | 2.648 | 15,51 | 18,0 | 27,9 ms | 50,5 ms | 1.180,2 ms | 0 | 0 / 0 | 7.944/7.944 |
+| 10 | 5.460 | 31,93 | 37,1 | 17,7 ms | 35,9 ms | 98,2 ms | 0 | 0 / 0 | 16.380/16.380 |
+| 25 | 13.580 | 79,80 | 92,5 | 18,2 ms | 39,9 ms | 254,5 ms | 0 | 0 / 0 | 40.740/40.740 |
+| 50 | 27.188 | 159,74 | 185,8 | 17,5 ms | 37,0 ms | 729,3 ms | 0 | 0 / 0 | 81.564/81.564 |
+| 100 | 54.072 | 316,28 | 370,7 | 18,9 ms | 42,6 ms | 210,8 ms | 0 | 0 / 0 | 162.216/162.216 |
+| **Total** | **102.948** | | | | | | **0** | **0 / 0** | **308.844** |
+
+- **Umbrales del script** (`p(95) < 3000 ms`, `http_req_failed < 1 %`, `functional_checks = 100 %`): cumplidos en los cinco niveles; k6 terminó con código 0.
+- **Recursos:** ningún reinicio ni OOM; los seis contenedores terminaron sanos. Picos de CPU a 100 VUs (100 % equivale a un núcleo): Gateway 152,7 %, `judicial-service` 209,6 %, PostgreSQL 114,2 %. Memoria máxima por JVM: 589,0 MiB de un límite de 768 MiB. RAM libre mínima del equipo: 2,35 GB.
+- **Observación sin causa establecida:** RabbitMQ registró en todos los niveles picos aislados de CPU de entre 305,7 % y 340,9 %, con una mediana por nivel de 0,59–0,83 %; los picos no crecen con el número de VUs y los endpoints probados no publican en RabbitMQ. Su comprobación de salud se ejecuta cada 10 s, pero no se ha demostrado relación causal.
+- **Lo que esta evidencia no permite afirmar:** **100 VUs sintéticos no equivalen a 100 usuarios reales concurrentes**. Todas las VUs compartieron un único token y consultaron el mismo expediente y depósito, sin tiempos de reflexión realistas; el generador de carga se ejecutó en el mismo equipo que los servicios, con latencias de red local. No demuestra capacidad en producción, escalado horizontal ni un número de usuarios reales soportado, y no se buscó el punto de saturación.
+- **Conservación de la evidencia:** paquete local `k6-rendimiento-cf860d8-2026-12-14`, fuera del repositorio, con 100 archivos (métricas crudas, resúmenes, consolas, muestras de recursos, verificación cruzada con 0 discrepancias e informe técnico). No contiene credenciales ni tokens. Manifiesto `SHA256SUMS.txt`: `9c4613f1be6e1de4f717cca071c2071fd92b08ed2f3389bc8d04f2cc990e9d35`. Informe técnico `INFORME-PRUEBAS-RENDIMIENTO-K6.md`: `2aa3e7cf0a5c7d0d663c8c3254daf6fc8d8011e38120a5b43c157d548b664a1d`.
+
 ---
 
 ## 16. Infraestructura, despliegue y CI/CD
@@ -339,7 +434,7 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 - **Despliegue local:** definido en [compose.yaml](../compose.yaml) (`postgres:16-alpine`, `redis:7-alpine`, `rabbitmq:3-management-alpine`) y [Dockerfile.backend](../Dockerfile.backend) (usuario `10001:10001`).
 - **Despliegue productivo:** **no implementado**.
 - **Dominio, DNS y CDN:** **no implementados** (ver §6.2). Como diseño posible, **no implementado**, la SPA estática podría servirse desde una CDN y la API publicarse tras el gateway en un subdominio con TLS gestionado.
-- **CI (`.github/workflows/ci.yml`):** workflow configurado para `pull_request` y `push` en `main` (`backend` matrix con `./mvnw verify` + `docker build`; `frontend` con `npm ci`, `lint`, `test`, `build`, `docker build` sin publicar imágenes). La CI del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`, rama `task-62e-sanitized`) finalizó con los 5 jobs aprobados, el de `reports-service` tras reejecutarse (§15.4). La ejecución posterior a la fusión del PR #1 en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service` durante «Build and test», con causa no verificada. La ejecución posterior a la fusión del PR #2 (run `49308722143`, commit `225c51c25017af9c99143142b3697f341d1f197c`) finalizó con los 5 jobs aprobados y `1207` pruebas verificadas en sus informes (§15.4.1); por tanto, la CI de `main` consta como aprobada tras esa fusión.
+- **CI (`.github/workflows/ci.yml`):** workflow configurado para `pull_request` y `push` en `main` (`backend` matrix con `./mvnw verify` + `docker build`; `frontend` con `npm ci`, `lint`, `test`, `build`, `docker build` sin publicar imágenes). La CI del PR #1 (run `49290341483`, commit `285305a9b22ad153e534da66a2da082f32b8d4a2`, rama `task-62e-sanitized`) finalizó con los 5 jobs aprobados, el de `reports-service` tras reejecutarse (§15.4). La ejecución posterior a la fusión del PR #1 en `main` (run `49292353860`) falló en `api-gateway` y `judicial-service` durante «Build and test», con causa no verificada. La ejecución posterior a la fusión del PR #2 (run `49308722143`, commit `225c51c25017af9c99143142b3697f341d1f197c`) finalizó con los 5 jobs aprobados y `1207` pruebas verificadas en sus informes (§15.4.1); por tanto, la CI de `main` consta como aprobada tras esa fusión. Tras la fusión del PR #5 (M2), la ejecución sobre `main` (run `49371948873`, commit `9227e35`) **falló** en `reports-service` con causa no verificada (§15.4.2). Tras la fusión del PR #6, la ejecución sobre `main` (run `49427533206`, commit `cf860d8`) aprobó los 5 jobs con `1259/1259` pruebas (§15.4.3): en su estado actual, la CI de `main` consta como **aprobada**, sin que eso explique el fallo anterior. Desde M1, la CI genera además informes de cobertura JaCoCo y Vitest V8.
 - **CD (despliegue continuo):** **no implementado**. El workflow construye las imágenes Docker sin publicarlas en ningún registro y no despliega en ningún entorno; por tanto, el proyecto dispone de **CI configurada**, no de CI/CD completo.
 - **Infraestructura desechable k6 (`TASK-64J`):** planificada y evaluada económicamente ([infrastructure-readiness-01.md](./k6/infrastructure-readiness-01.md), [infrastructure-cost-remediation-01.md](./k6/infrastructure-cost-remediation-01.md)), con aprovisionamiento pausado.
 
@@ -347,11 +442,11 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 
 ## 17. Escalabilidad, rendimiento y observabilidad
 
-- **Escalabilidad del frontend y del backend (diseño, no probada):** SPA estática servida por Nginx; Gateway y servicios sin estado de sesión HTTP (JWT RS256); bloqueos de fuerza bruta externalizados en Redis; `OutboxPublisherService` con `FOR UPDATE SKIP LOCKED` y *fencing tokens*, y *leases* en `reports-service`, que permiten coordinar varias instancias. **No** se han desplegado réplicas ni balanceador, y las cargas de §15.3 usaron una única instancia por servicio: **no existe medición de escalado horizontal**.
+- **Escalabilidad del frontend y del backend (diseño, no probada):** SPA estática servida por Nginx; Gateway y servicios sin estado de sesión HTTP (JWT RS256); bloqueos de fuerza bruta externalizados en Redis; `OutboxPublisherService` con `FOR UPDATE SKIP LOCKED` y *fencing tokens*, y *leases* en `reports-service`, que permiten coordinar varias instancias. **No** se han desplegado réplicas ni balanceador, y las cargas de §15.3 y §15.6 usaron una única instancia por servicio: **no existe medición de escalado horizontal**.
 - **Escalabilidad de la base de datos (diseño, no probada):** una base lógica por servicio con roles separados, `62` sentencias `CREATE INDEX` en las migraciones Flyway y tabla `inbox_recepcion_amqp` particionada en `reports-service`. Se usa una única instancia PostgreSQL, sin réplicas de lectura ni pruebas de carga específicas sobre la base de datos.
 - **Caché Redis:** Redis está implementado **únicamente** en `identity-service` para fuerza bruta y rate-limiting; **Cache-Aside no está implementado**.
-- **Rendimiento:** scripts k6 y launcher *fail-closed* listos offline. Existe evidencia **local y acotada** (§15.3): 20 VUs con meseta de 91 s, ≈ 38,7 peticiones de lectura por segundo, p95 de 33,7 ms y 0 errores HTTP. **No** existe validación de rendimiento en infraestructura representativa (`TASK-64K` `NO APTO`) ni puede extrapolarse a un número de usuarios reales.
-- **Observabilidad:** `/actuator/health` habilitado en los 4 servicios; `/actuator/prometheus` expuesto en `identity-service` y `judicial-service` (`OutboxMetrics`), ausente en Gateway y Reports; **no** existe stack Prometheus/Grafana/Loki ni OpenTelemetry desplegado.
+- **Rendimiento:** `main` contiene solo los scripts k6 (`performance/k6/{smoke,load,stress}.js`, `lib/beneficiary-api.js` y `README.md`). El lanzador offline *fail-closed*, su política y los componentes locales de protección del perfil `k6` existen únicamente en el árbol local y **no** están publicados. Existe evidencia **local y acotada**: en el árbol local (§15.3), 20 VUs con meseta de 91 s, ≈ 38,7 peticiones de lectura por segundo, p95 de 33,7 ms y 0 errores HTTP; en un entorno aislado construido desde `main` `cf860d8` (§15.6), de 5 a 100 VUs con hasta ≈ 370,7 solicitudes de lectura por segundo en meseta, p95 entre 35,9 y 50,5 ms y 0 errores HTTP. 100 VUs sintéticos **no** equivalen a 100 usuarios reales. **No** existe validación de rendimiento en infraestructura representativa (`TASK-64K` `NO APTO`) ni puede extrapolarse a un número de usuarios reales.
+- **Observabilidad:** `/actuator/health` habilitado en el Gateway y en los tres servicios de dominio; `/actuator/prometheus` habilitado en `identity-service` y `judicial-service` (`OutboxMetrics`) y, desde M2 (PR #5), restringido a `ROLE_ADMINISTRADOR` (solo `GET /actuator/health` es anónimo); ausente en Gateway y Reports; **no** existe stack Prometheus/Grafana/Loki ni OpenTelemetry desplegado.
 
 ---
 
@@ -362,18 +457,19 @@ En consecuencia, **no puede afirmarse que todas las clases de integración se ha
 3. Ausencia de pruebas E2E reales en navegador (Playwright/Cypress).
 4. Observabilidad incompleta (sin Grafana/Loki/Prometheus desplegados ni trazas OTel).
 5. `notifications_db` aprovisionada sin `notifications-service`.
-6. Pruebas de carga solo locales (perfil `dev`, un token y un beneficiario, dos endpoints de lectura, mesetas de 91 s): no representan usuarios reales, otros flujos ni producción.
+6. Pruebas de carga solo locales: en el árbol local (§15.3; perfil `dev`, un token y un beneficiario, dos endpoints de lectura, mesetas de 91 s) y en el entorno aislado de `cf860d8` (§15.6; un token, un expediente, un depósito, cuatro endpoints de lectura, generador en el mismo equipo, una ejecución por nivel). No representan usuarios reales (100 VUs ≠ 100 usuarios), otros flujos ni producción. Las evidencias se conservan fuera del repositorio, identificadas por sus manifiestos SHA-256 (§15.5, §15.6).
 7. Observaciones abiertas de las cargas locales: ráfagas aisladas de CPU en `judicial-service` y crecimiento de memoria de `identity-service` entre sesiones, ambas sin causa confirmada.
 8. Sin despliegue continuo (CD), despliegue productivo, dominio, DNS ni CDN.
 9. Escalabilidad horizontal y de base de datos solo diseñada: sin réplicas, balanceador ni mediciones de escalado.
 10. Módulo de constancias oficiales solo diseñado (documento de partida, §4): no implementado; únicamente existe el permiso `CONSTANCIA_SOLICITAR`, sin endpoints ni interfaz.
-11. CI de `main` tras la fusión del PR #1 (run `49292353860`) fallida en dos jobs, con causa no verificada, aunque la ejecución posterior a la fusión del PR #2 (run `49308722143`) consta como aprobada; sin informe de cobertura de código.
+11. CI de `main` tras la fusión del PR #1 (run `49292353860`) fallida en dos jobs, con causa no verificada, aunque la ejecución posterior a la fusión del PR #2 (run `49308722143`) consta como aprobada. Tras la fusión del PR #5, la ejecución sobre `main` (run `49371948873`) falló en `reports-service` por la prueba `ListenerPostgreSqlOutageProtectionIntegrationTest.casoE_ciclosMultiplesCaidaYRecuperacion`, con causa no verificada (§15.4.2). La ejecución posterior sobre `main` tras el PR #6 (run `49427533206`) aprobó, pero no explica ese fallo. La cobertura de código se mide desde M1, sin umbrales obligatorios.
+12. Requisitos originales pendientes o parciales: 12 pendientes y 18 parciales de 60 (ver §8 y [04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md)).
 
 ---
 
 ## 19. Conclusiones
 
-El proyecto **SCS** alcanza una base arquitectónica y de código sólida, verificable y coherente entre sus cuatro microservicios, bases de datos aisladas, seguridad RS256/RBAC/cuatro ojos y frontend React. Las **903/904** pruebas offline ejecutadas en `TASK-68` (01/12/2026; junto con `74/77` Python y `5/5` Node k6 offline) respaldan la calidad del núcleo lógico, manteniendo trazabilidad y transparencia técnica total respecto a los componentes pendientes de infraestructura o no implementados. Las pruebas de carga locales con k6 (20 VUs en meseta de 91 s sin errores HTTP) aportan una primera evidencia de comportamiento bajo carga, limitada a un entorno local y a dos consultas de lectura.
+El proyecto **SCS** alcanza una base arquitectónica y de código sólida, verificable y coherente entre sus tres microservicios de dominio y el API Gateway, bases de datos aisladas, seguridad RS256/RBAC/cuatro ojos y frontend React. Frente a los 60 requisitos originales, el código publicado en `main` tiene **30 verificados, 18 parciales y 12 pendientes** ([04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md)); constancias, notificaciones, HTTPS, disponibilidad, respaldos y compatibilidad de navegadores siguen sin implementar o sin evidencia. Sobre el código publicado, la CI del PR #5 (run `49370934381`) aprobó **1259/1259** pruebas, con cobertura de líneas entre 81,1 % y 88,5 % según el componente. La ejecución sobre `main` tras su fusión (run `49371948873`) **falló** en una prueba de `reports-service` con causa no verificada; tras el PR #6, que solo corrige scripts k6, la ejecución sobre `main` (run `49427533206`, `cf860d8`) aprobó **1259/1259** pruebas, de modo que la CI de `main` consta hoy como aprobada, aunque el fallo anterior sigue sin explicar. Además, pruebas E2E y de integración de servicios: 98/98, sobre el mismo código de servicios (§15.5), sin cubrir E2E en navegador real. Como antecedente local, `TASK-68` (01/12/2026) registró **903/904** pruebas offline; las pruebas Python y Node del lanzador k6 de esa etapa existen solo en el árbol local y no se atribuyen a `main`. Las pruebas de carga locales con k6 (20 VUs en meseta de 91 s en el árbol local; de 5 a 100 VUs en un entorno aislado construido desde `main` `cf860d8`, con 102.948 solicitudes, 0 errores HTTP y p95 ≤ 50,5 ms) aportan evidencia de comportamiento bajo carga sintética, limitada a un entorno local, un único beneficiario y consultas de lectura; no equivalen a usuarios reales ni acreditan capacidad productiva.
 
 ---
 
@@ -384,7 +480,7 @@ El proyecto **SCS** alcanza una base arquitectónica y de código sólida, verif
 3. Implementar pruebas E2E reales con Playwright, desplegar Prometheus + Grafana + Loki + OpenTelemetry y evaluar Cache-Aside en Redis para lecturas frecuentes.
 4. Confirmar con instrumentación de la JVM (registro de GC/JIT) la causa de las ráfagas de CPU de `judicial-service` y estudiar el crecimiento de memoria de `identity-service`.
 5. Repetir las pruebas de carga con datos y usuarios representativos (varios beneficiarios y tokens, más flujos), mesetas más largas y en infraestructura no compartida.
-6. Determinar la causa del fallo del run `49292353860` en `main`, ya seguido de una ejecución aprobada tras la fusión del PR #2 (run `49308722143`), e incorporar medición de cobertura de código.
+6. Determinar la causa del fallo del run `49292353860` en `main`, ya seguido de una ejecución aprobada tras la fusión del PR #2 (run `49308722143`), y la del fallo de `ListenerPostgreSqlOutageProtectionIntegrationTest` en el run `49371948873`. La medición de cobertura ya se incorporó en M1; queda pendiente definir umbrales.
 
 ---
 
@@ -393,7 +489,13 @@ El proyecto **SCS** alcanza una base arquitectónica y de código sólida, verif
 - [01-arquitectura-sistema-y-sdd.md](./architecture/01-arquitectura-sistema-y-sdd.md)
 - [02-contratos-servicios-y-eventos.md](./architecture/02-contratos-servicios-y-eventos.md)
 - [03-seguridad-rbac-escalabilidad-observabilidad.md](./architecture/03-seguridad-rbac-escalabilidad-observabilidad.md)
+- [04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md)
+- [Documento_Original_v0.docx](./Documento_Original_v0.docx) (especificación de partida)
 - [ADR-015 — Reportes PDF informativos](./decisiones/ADR-015-generacion-reportes-depositos-judicial-service.md)
 - [ADR-016 — Identificador sintético k6](./architecture/decisions/ADR-016-identificador-sintetico-beneficiario-k6.md)
 - [infrastructure-readiness-01.md](./k6/infrastructure-readiness-01.md) e [infrastructure-cost-remediation-01.md](./k6/infrastructure-cost-remediation-01.md)
+- **Evidencias conservadas fuera del repositorio** (paquetes locales verificables con `sha256sum -c --strict SHA256SUMS.txt`):
+  - `e2e-2026-12-14` (§15.5): `SHA256SUMS.txt` `71ebfc68d5be2360c22c4af92df8237188b15dd3a097caa281c13ad2a14ba92e`; `ORIGINALES-SHA256SUMS.txt` `506462dc9b6dc0d9f0fd60b5a6cbfd03fa711da9d80588f2b34fe1993c0aac38`; `REDACCION.md` `5c17edffdd837a7dac2df5d8c9cf102a0915cd3d1cac2c3a842a9f0cfd321f81`.
+  - `k6-rendimiento-cf860d8-2026-12-14` (§15.6): `SHA256SUMS.txt` `9c4613f1be6e1de4f717cca071c2071fd92b08ed2f3389bc8d04f2cc990e9d35`; `INFORME-PRUEBAS-RENDIMIENTO-K6.md` `2aa3e7cf0a5c7d0d663c8c3254daf6fc8d8011e38120a5b43c157d548b664a1d`.
+- **Fuera de alcance de esta documentación:** el trabajo local no publicado del repositorio de trabajo `TASK-62K-rewrite` (migraciones `V14`/`V15`, perfil `k6`, lanzador y cambios de frontend) no se incorpora a `main` ni se describe como publicado.
 - [ci.yml](../.github/workflows/ci.yml) y [compose.yaml](../compose.yaml)

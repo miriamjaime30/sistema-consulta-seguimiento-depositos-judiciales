@@ -2,7 +2,8 @@
 
 > **Proyecto:** Sistema Web de Consulta y Seguimiento de Depósitos Judiciales (**SCS**)  
 > **Entidad de referencia:** Corte Superior de Justicia de Ayacucho (CSJ Ayacucho)  
-> **Base técnica verificada:** [informe-final-proyecto.md](./informe-final-proyecto.md) · Rama `task-62e-sanitized` · HEAD `012ecdddd623f2a511e5c7eebaae3a0862833028`  
+> **Base técnica verificada:** [informe-final-proyecto.md](./informe-final-proyecto.md) · rama `main`, commit `cf860d8` (14/12/2026, tras M1/PR #4, M2/PR #5 y PR #6; el PR #6 solo corrigió tres scripts k6, por lo que el código de servicios y frontend es el mismo que en `9227e35`)  
+> **Alcance publicado:** el código de `main` llega a `V13` en `judicial_db`; `V14`, `V15`, el perfil `k6` y su lanzador existen solo en el árbol local. La trazabilidad de los 60 requisitos originales (30 verificados, 18 parciales y 12 pendientes) y la comparación con el diseño original están en [04-trazabilidad-requisitos.md](./architecture/04-trazabilidad-requisitos.md). El SDD es una consolidación *as-built* basada en `Documento_Original_v0.docx` (diseño original, previo al desarrollo) y en el código implementado.  
 > **Duración estimada:** 14 min 00 s (rango objetivo: 12–15 min)  
 > **Identidad visual recomendada:** Carmesí institucional (`#8b1d24`), pizarra (`#2b303a`), marfil (`#fcfbfa`) y arena (`#f4f1ea`), coherente con `frontend/src/styles/variables.css`.
 
@@ -11,9 +12,10 @@
 ## Guía de uso y convenciones de estado
 
 En toda la presentación se distingue explícitamente el estado real de cada capacidad:
-- **Implementado:** código y configuración presentes en `TASK-62K-rewrite`.
-- **Verificado:** validado mediante pruebas automatizadas reproducibles (`TASK-68` del 01/12/2026 y pruebas offline `k6`).
-- **Medido (local):** ejecutado en un entorno local controlado (cargas k6 del 13/12/2026); sin valor de capacidad productiva.
+- **Implementado:** código y configuración presentes en `main` (`cf860d8`; servicios y frontend idénticos a `9227e35`), como en [04 §2](./architecture/04-trazabilidad-requisitos.md#2-criterios-de-estado-y-fuentes-de-evidencia).
+- **Verificado:** implementado en `main` **y** respaldado por una prueba automatizada aprobada en la CI del PR #5 (run `49370934381`, 1259/1259; mismas cifras en la run de `main` `49427533206`), o por inspección estructural donde se indique expresamente. La cobertura de código no equivale a verificación.
+- **Histórico local:** resultados de `TASK-68` (01/12/2026) y pruebas offline del lanzador `k6`, obtenidos sobre el árbol local con cambios no publicados; no se atribuyen a `main`.
+- **Medido (local):** ejecutado en un entorno local controlado (cargas k6 del 13/12/2026 en el árbol local y del 14/12/2026 en un entorno aislado construido desde `main` `cf860d8`; E2E de servicios del 14/12/2026); sin valor de capacidad productiva.
 - **Histórico parcial:** ejecuciones locales anteriores registradas en informes Surefire no versionados; no se suman a `TASK-68`.
 - **Diseñado/Documentado:** especificado en SDD/ADR/planes, sin ejecución en entorno runtime.
 - **Pendiente / No implementado:** fuera de alcance actual o bloqueado por infraestructura externa.
@@ -107,9 +109,9 @@ flowchart LR
 
 | En alcance (**Implementado**) | Fuera de alcance (**No implementado**) |
 |---|---|
-| 4 servicios Spring Boot + SPA React 19 | Integración con **SIJ** o **Banco de la Nación** |
+| API Gateway + 3 servicios de dominio Spring Boot + SPA React 19 | Integración con **SIJ** o **Banco de la Nación** |
 | Autenticación RS256, rotación *refresh*, bloqueo Redis | Microservicio `notifications-service` (solo `notifications_db` en init SQL) |
-| Dominio judicial completo + regla de cuatro ojos | Despliegue productivo o stack Grafana/Loki/OTel |
+| Expedientes, depósitos versionados, beneficiarios y asociaciones + regla de cuatro ojos (con limitaciones: sin actualización de datos del beneficiario ni listado de depósitos por expediente para el personal; ver `04`) | Despliegue productivo o stack Grafana/Loki/OTel |
 | Reportes PDF **informativos** (`ADR-015`) | Validez de certificado oficial o autorización de cobro |
 |  | Módulo de constancias oficiales (diseñado, no implementado) |
 
@@ -183,7 +185,7 @@ flowchart TB
 | Base de datos | Migraciones | Tablas principales reales |
 |---|---|---|
 | **`identity_db`** | `V1..V9` | `usuario`, `rol`, `permiso`, `usuario_rol`, `rol_permiso`, `refresh_token`, `auditoria_identity`, `password_reset_token` |
-| **`judicial_db`** | `V1..V15` | `beneficiario` (`tipo_identidad` en `V14`; identidad `DEMO_DEV` solo para datos ficticios del perfil `dev` en `V15`), `expediente`, `beneficiario_expediente`, `deposito_judicial`, `deposito_version`, `solicitud_cambio`, `historial_deposito`, `outbox_event`, `auditoria_judicial`, `mensaje_consumido`, `auditoria_reporte_descarga` |
+| **`judicial_db`** | `V1..V13` publicadas en `main` (`V14` y `V15` solo en el árbol local, no publicadas) | `beneficiario`, `expediente`, `beneficiario_expediente`, `deposito_judicial`, `deposito_version`, `solicitud_cambio`, `historial_deposito`, `outbox_event`, `auditoria_judicial`, `mensaje_consumido`, `auditoria_reporte_descarga` |
 | **`reports_db`** | `V1..V8` | Esquema `reports`: `inbox_recepcion_amqp` (particionada), `inbox_deduplicacion`, `evento_candidato`, `anomalia_evento`, `log_auditoria_operacion`, `inbox_dlq_outbox` |
 
 ```mermaid
@@ -198,7 +200,7 @@ erDiagram
 ```
 
 > **Notas del expositor:**  
-> Destacar que ningún servicio consulta la base de datos de otro. Señalar el versionado inmutable en `deposito_version` y `historial_deposito`, y la migración `V14` (`ADR-016`) que aísla los identificadores sintéticos `k6` de los DNI productivos.
+> Destacar que ningún servicio consulta la base de datos de otro. Señalar el versionado inmutable en `deposito_version` y `historial_deposito`, y aclarar que la migración `V14` (`ADR-016`), diseñada para aislar los identificadores sintéticos `k6` de los DNI productivos, **no está publicada en `main`**.
 
 ---
 
@@ -280,8 +282,8 @@ sequenceDiagram
   - **Backend:** Java 21, Spring Boot 3.3.6, Spring Cloud Gateway (WebFlux), Spring Security OAuth2 Resource Server, Flyway, OpenPDF (`ADR-015`).
   - **Datos y mensajería:** PostgreSQL 16 (3 BDs lógicas), Redis 7, RabbitMQ 3 (`Topic` exchange `scs.judicial.events` + DLX/DLQ).
   - **Frontend:** React 19, TypeScript, Vite 8, `oxlint`, Vitest + Testing Library (120/120 en `TASK-68`; 3049/3049 en la última ejecución completa del 13/12/2026).
-  - **Contenedores y CI (configurados):** [compose.yaml](../compose.yaml), [Dockerfile.backend](../Dockerfile.backend) (usuario no root `10001:10001`), [ci.yml](../.github/workflows/ci.yml) *(CI configurada, sin evidencia de corrida reciente en la rama)*. **CD no implementado:** las imágenes se construyen sin publicarse y no se despliegan.
-  - **Observabilidad actual:** `/actuator/health` en los 4 servicios; `/actuator/prometheus` solo en `identity` y `judicial` (**sin** Grafana/Loki/OTel desplegados).
+  - **Contenedores y CI (configurados):** [compose.yaml](../compose.yaml), [Dockerfile.backend](../Dockerfile.backend) (usuario no root `10001:10001`), [ci.yml](../.github/workflows/ci.yml): CI con informes de cobertura JaCoCo y Vitest V8 desde M1 (PR #4). La CI del PR #5 aprobó `1259/1259` pruebas; la ejecución sobre `main` tras su fusión (run `49371948873`, `9227e35`) **falló** en una prueba de `reports-service` con causa no verificada. Tras el PR #6 (solo scripts k6), la ejecución sobre `main` (run `49427533206`, `cf860d8`) **aprobó** `1259/1259`: es la última ejecución de `main`, pero no explica el fallo anterior. **CD no implementado:** las imágenes se construyen sin publicarse y no se despliegan.
+  - **Observabilidad actual:** `/actuator/health` en el Gateway y los 3 servicios de dominio; `/actuator/prometheus` solo en `identity` y `judicial`, restringido a `ROLE_ADMINISTRADOR` desde M2 (PR #5), con solo `GET /actuator/health` anónimo (**sin** Grafana/Loki/OTel desplegados).
 
 > **Notas del expositor:**  
 > Presentar la ficha técnica exacta de versiones y señalar con claridad qué componentes de infraestructura están configurados versus desplegados: hay CI configurada, pero no despliegue continuo (CD).
@@ -306,13 +308,15 @@ sequenceDiagram
 | **`reports-service`** | **`131`** | **`131`** | `0` / `0` | Exit `0` (`37.221s`) |
 | **TOTAL `TASK-68`** | **`904`** | **`903`** | **`0` / `1` entorno** | **Parcial Judicial** |
 
-- **Otras pruebas (separadas de `TASK-68`):** Python k6 offline `74/77` (`3` omitidas por symlinks en Windows) y Node k6 offline `5/5`; suite Node actual (`test_beneficiary_api.mjs`) `30/30`.
-- **Carga local controlada (13/12/2026):** ver diapositiva 14.
+- **Otras pruebas (separadas de `TASK-68`; solo en el árbol local, **no** están en `main`):** Python k6 offline `74/77` (`3` omitidas por symlinks en Windows) y Node k6 offline `5/5`; suite Node actual (`test_beneficiary_api.mjs`) `30/30`.
+- **CI en GitHub Actions (14/12/2026, separada de `TASK-68`):** PR #5 (run `49370934381`) con `1259/1259` pruebas aprobadas y cobertura de líneas entre 81,1 % y 88,5 % según el componente (informativa, no equivale a cumplimiento de requisitos). La ejecución sobre `main` tras la fusión (run `49371948873`, `9227e35`) falló en `reports-service` (276/277), con causa no verificada. Tras el PR #6, la CI del PR (run `49426663098`) y la de `main` (run `49427533206`, `cf860d8`) aprobaron `1259/1259`.
+- **E2E e integración de servicios (14/12/2026, sin navegador):** **98/98** en cinco etapas: 33 con contenedores Testcontainers (autenticación 1/1, beneficiario por Gateway 3/3, cuatro ojos 8/8 + 7/7, Outbox→RabbitMQ→Inbox 5/5 + 9/9) y 65 de seguridad de Actuator ejecutadas sin arrancar contenedores (32/32 + 33/33), sobre código de servicios idéntico al de `main`.
+- **Carga k6 controlada (13 y 14/12/2026):** ver diapositiva 14.
 - **Integración histórica (02–07/12/2026, informes Surefire, fuera de `TASK-68`):** `38` de `54` clases actuales con alguna ejecución exitosa: `api-gateway` 40/40 (`MockWebServer`, sin Docker), `identity-service` 48/48 (9 clases con Testcontainers), `reports-service` 146/146 (Testcontainers) y `judicial-service` incompleto (56 aprobadas, 8 errores y 39 omitidas por falta de Docker; 7 de 23 clases con éxito).
-- **No ejecutado:** integración completa en un único ciclo con Docker, E2E en navegador real y carga `TASK-64K` en infraestructura desechable (**`NO APTO`**).
+- **No ejecutado:** integración completa en un único ciclo con Docker sobre el árbol local, E2E en navegador real y carga `TASK-64K` en infraestructura desechable (**`NO APTO`**).
 
 > **Notas del expositor:**  
-> Leer exactamente los números de `TASK-68`: 904 ejecutadas, 903 aprobadas y 1 error de entorno (`IOException: Unable to establish loopback connection` en `RestClientIdentityUserClientTest`) causado por restricción de sockets del sandbox Windows. No sumar las pruebas k6 offline ni las ejecuciones históricas de integración a `TASK-68`. Presentar la integración como histórica y parcial (38 de 54 clases con éxito, en días distintos), no como una ejecución integral actual, y no presentar `TASK-64K` (infraestructura desechable) como ejecutada. La carga local controlada se presenta en la diapositiva siguiente.
+> Leer exactamente los números de `TASK-68`: 904 ejecutadas, 903 aprobadas y 1 error de entorno (`IOException: Unable to establish loopback connection` en `RestClientIdentityUserClientTest`) causado por restricción de sockets del sandbox Windows. No sumar las pruebas k6 offline ni las ejecuciones históricas de integración a `TASK-68`. Presentar la integración como histórica y parcial (38 de 54 clases con éxito, en días distintos), no como una ejecución integral actual, y no presentar `TASK-64K` (infraestructura desechable) como ejecutada. Distinguir la run fallida `49371948873` (`9227e35`) de la run aprobada `49427533206` (`cf860d8`): la segunda es la última de `main`, pero no explica la primera. Presentar las 98/98 como pruebas E2E y de integración de servicios (33 con contenedores Testcontainers y 65 de seguridad de Actuator sin arrancar contenedores), no como E2E en navegador. La carga se presenta en la diapositiva siguiente.
 
 ---
 
@@ -321,27 +325,27 @@ sequenceDiagram
 **Tiempo estimado:** 0:50
 
 ### Contenido visual
-- **Encabezado:** Pruebas k6 locales controladas · 13 de diciembre de 2026.
-- **Resultados durante la meseta** (estado: **Medido · local**):
+- **Encabezado:** Pruebas k6 locales controladas · entorno aislado construido desde `main` `cf860d8` · 14 de diciembre de 2026.
+- **Resultados por nivel** (estado: **Medido · local**; `stress.js` de `main` con `K6_STAGES=30s:N,2m:N,20s:0`):
 
-| Indicador | 15 VUs | 20 VUs |
-|---|---|---|
-| Meseta real | `91 s` | `91 s` |
-| Peticiones en la meseta | **`2.654`** | **`3.524`** |
-| Peticiones por segundo | **≈ `29,2`** | **≈ `38,7`** |
-| p95 / p99 (meseta) | **`29,4` ms** / `45,1` ms | **`33,7` ms** / `48,2` ms |
-| Errores HTTP (401, 4xx, 5xx) | `0` | `0` |
-| Checks | `11.316 / 11.316` | **`16.182 / 16.182`** |
-| Recursos del equipo | CPU máx. `77 %` | RAM libre mínima **`1,37 GB`** · CPU máx. `82 %` |
+| VUs | Solicitudes | Solicitudes/s en meseta (aprox.) | p95 | Errores HTTP | Checks |
+|---|---|---|---|---|---|
+| 5 | `2.648` | ≈ `18,0` | `50,5` ms | `0` | `7.944 / 7.944` |
+| 10 | `5.460` | ≈ `37,1` | `35,9` ms | `0` | `16.380 / 16.380` |
+| 25 | `13.580` | ≈ `92,5` | `39,9` ms | `0` | `40.740 / 40.740` |
+| 50 | `27.188` | ≈ `185,8` | `37,0` ms | `0` | `81.564 / 81.564` |
+| 100 | `54.072` | ≈ `370,7` | `42,6` ms | `0` | `162.216 / 162.216` |
+| **Total** | **`102.948`** | | | **`0`** (sin 5xx ni 504) | **`308.844`** |
 
-- **Condiciones de la medición (alcance acotado):** portátil local con perfil `dev` (no es entorno productivo); un único token y un único beneficiario para todas las VUs; solo 2 endpoints `GET` (`/api/v1/mis-expedientes` y `/api/v1/mis-depositos`). No equivale a 20 usuarios reales ni se extrapola a más carga.
-- **Observaciones pendientes (sin causa confirmada):**
-  - `judicial-service`: ráfaga aislada de CPU (`314,7 %` durante ≈ 1 s), con hipótesis de pausa de la JVM (GC) no confirmada.
-  - `identity-service`: memoria creciente entre sesiones de prueba (`640` → `893` MiB).
-  - `TASK-64K` en infraestructura desechable: sigue **`NO APTO`**.
+- **Recursos:** sin reinicios ni OOM; memoria máxima por JVM `589` MiB de `768` MiB; RAM libre mínima del equipo `2,35 GB`.
+- **Condiciones (alcance acotado):** estación de trabajo local, Gateway publicado solo en `127.0.0.1`, datos sintéticos; **un único token, un expediente y un depósito**; 4 endpoints `GET` de lectura; generador k6 en el mismo equipo; una ejecución por nivel. `K6_STAGES` reemplaza el escenario del script, por lo que `gracefulRampDown` pasa de `10 s` a `30 s` (valor por defecto de k6).
+- **100 VUs sintéticos ≠ 100 usuarios reales concurrentes.** No se buscó el punto de saturación ni se extrapola a producción.
+- **Antecedente (13/12/2026, árbol local, perfil `dev`, 2 endpoints):** 20 VUs en meseta de 91 s, ≈ `38,7` peticiones/s, p95 `33,7` ms, `0` errores HTTP.
+- **Observaciones sin causa confirmada:** picos aislados de CPU en RabbitMQ (mediana < 1 %); en el antecedente local, ráfaga de CPU de `judicial-service` y crecimiento de memoria de `identity-service`.
+- `TASK-64K` en infraestructura desechable: sigue **`NO APTO`**.
 
 > **Notas del expositor:**  
-> Presentar los resultados medidos el 13/12/2026 en un portátil local con perfil `dev`: 15 VUs y 20 VUs, cada una con meseta real de 91 s, 0 errores HTTP y todos los checks correctos (11.316/11.316 y 16.182/16.182). Con 20 VUs: 3.524 peticiones en la meseta, ≈ 38,7 peticiones/s y p95 de 33,7 ms. Aclarar que todas las VUs compartieron un único token y un único beneficiario y que solo se consultaron dos endpoints de lectura: no equivale a 20 usuarios reales en todos los flujos, no es una prueba de producción y no permite afirmar capacidad para cifras mayores. Mencionar como observaciones pendientes, sin causa confirmada, la ráfaga aislada de CPU de `judicial-service` y el crecimiento de memoria de `identity-service`. `TASK-64K` en infraestructura desechable sigue `NO APTO`.
+> Presentar los resultados del 14/12/2026 en un entorno Docker aislado y efímero construido desde `main` `cf860d8`: cinco niveles de 5 a 100 VUs, 102.948 solicitudes, 0 errores HTTP, p95 entre 35,9 y 50,5 ms y ningún reinicio ni OOM. Aclarar que todas las VUs compartieron un único token, un expediente y un depósito, que solo se consultaron cuatro endpoints de lectura y que el generador corrió en el mismo equipo: 100 VUs no equivalen a 100 usuarios reales, no es una prueba de producción y no permite afirmar capacidad para cifras mayores. Mencionar que `K6_STAGES` sustituye el escenario y cambia el `gracefulRampDown` a 30 s. Citar como antecedente la medición del 13/12 en el árbol local (20 VUs). `TASK-64K` sigue `NO APTO`.
 
 ---
 
@@ -353,10 +357,11 @@ sequenceDiagram
 - **Limitaciones reales identificadas:**
   1. Integración incompleta: 16 de 23 clases de `judicial-service` sin ejecución válida (sin Docker, 05/12/2026) y sin ciclo único reciente de las 54 clases.
   2. Error de loopback en `RestClientIdentityUserClientTest` dentro del sandbox Windows.
-  3. Sin pruebas E2E en navegador real; carga medida solo en local hasta 20 VUs y `TASK-64K` permanece `NO APTO`.
+  3. Sin pruebas E2E en navegador real (pruebas E2E y de integración de servicios: 98/98, sin navegador); carga medida solo en local (hasta 100 VUs sintéticos con un único token, no equivalentes a usuarios reales) y `TASK-64K` permanece `NO APTO`.
   4. Observabilidad parcial (sin Prometheus/Grafana/Loki/OTel desplegados) y sin Cache-Aside en Redis.
-  5. `notifications_db` aprovisionada sin `notifications-service`; sin módulo de constancias oficiales (solo diseñado); sin integración SIJ / Banco de la Nación; sin despliegue productivo, CD, dominio/DNS ni CDN.
-  6. Escalabilidad solo diseñada: servicios sin estado y una base por servicio, sin réplicas ni prueba de escalado horizontal.
+  5. El fallo de la run `49371948873` en `main` sigue sin causa verificada, aunque la run posterior `49427533206` aprobó.
+  6. `notifications_db` aprovisionada sin `notifications-service`; sin módulo de constancias oficiales (solo diseñado); sin integración SIJ / Banco de la Nación; sin despliegue productivo, CD, dominio/DNS ni CDN.
+  7. Escalabilidad solo diseñada: servicios sin estado y una base por servicio, sin réplicas ni prueba de escalado horizontal.
 - **Hoja de ruta inmediata:**
   - Ejecutar en un único ciclo, con Docker/CI, las 54 clases de integración (16 pendientes en `judicial-service`) sin bloqueo loopback.
   - Completar aprovisionamiento desechable (`TASK-64J`) para habilitar `TASK-64K`.
@@ -364,7 +369,7 @@ sequenceDiagram
   - Diagnóstico de la JVM: confirmar la causa de las ráfagas de CPU de `judicial-service` y del crecimiento de memoria de `identity-service`.
 
 > **Notas del expositor:**  
-> Mostrar madurez de ingeniería reconociendo cada brecha abierta (integración de `judicial-service` incompleta, carga medida solo en local hasta 20 VUs con `TASK-64K` `NO APTO`, sin CD, dominio/DNS ni CDN, y escalabilidad no probada) y su plan de cierre concreto sin maquillar limitaciones.
+> Mostrar madurez de ingeniería reconociendo cada brecha abierta (integración de `judicial-service` incompleta, carga medida solo en local hasta 100 VUs sintéticos con `TASK-64K` `NO APTO`, fallo no explicado de la run `49371948873`, sin CD, dominio/DNS ni CDN, y escalabilidad no probada) y su plan de cierre concreto sin maquillar limitaciones.
 
 ---
 
@@ -373,9 +378,9 @@ sequenceDiagram
 **Tiempo estimado:** 0:45
 
 ### Contenido visual
-1. **Arquitectura sólida y verificable:** 4 microservicios + SPA React 19 desacoplados con bases de datos independientes (`identity_db`, `judicial_db`, `reports_db`).
+1. **Arquitectura sólida y verificable:** API Gateway + 3 microservicios de dominio + SPA React 19 desacoplados con bases de datos independientes (`identity_db`, `judicial_db`, `reports_db`).
 2. **Seguridad y control dual implementados:** JWT RS256/JWKS, saneamiento en Gateway, RBAC `@PreAuthorize` y principio de cuatro ojos en cambios y revocaciones.
-3. **Respaldo empírico offline:** **903/904** pruebas automatizadas aprobadas en `TASK-68` del 01/12/2026, que incluyen 120/120 Vitest (más `74/77` Python y `5/5` Node offline para preparación k6). Carga local k6: `0` errores HTTP con 20 VUs en meseta de 91 s.
+3. **Respaldo empírico offline:** **903/904** pruebas automatizadas aprobadas en `TASK-68` del 01/12/2026, que incluyen 120/120 Vitest (más `74/77` Python y `5/5` Node offline para preparación k6, solo en el árbol local y no publicadas en `main`). Sobre el código publicado: la CI del PR #5 (run `49370934381`) aprobó `1259/1259`; la ejecución posterior sobre `main` (run `49371948873`) falló en `reports-service` con causa no verificada, y tras el PR #6 la de `main` (run `49427533206`, `cf860d8`) aprobó `1259/1259`. Pruebas E2E y de integración de servicios: `98/98` (sin navegador). Carga k6 local: `0` errores HTTP de 5 a 100 VUs sintéticos (no equivalen a usuarios reales).
 4. **Rigor y transparencia académica:** separación explícita entre lo implementado/verificado y lo pendiente de integración completa con Docker, navegador real, carga en infraestructura representativa, CD y despliegue productivo.
 
 > **Notas del expositor:**  
