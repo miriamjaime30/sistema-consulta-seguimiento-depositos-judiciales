@@ -106,7 +106,7 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
 
           <div id="search-help" style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>
             {allowNumeroSearch
-              ? 'Ingrese el número de expediente asignado por la Corte Superior de Justicia de Ayacucho o su código interno.'
+              ? 'Ingrese el número de expediente o su código interno.'
               : 'Ingrese el código interno del expediente. Su cuenta no permite buscar por número de expediente.'}
           </div>
 

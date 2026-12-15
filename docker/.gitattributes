@@ -1,0 +1,2 @@
+# Scripts de inicialización de PostgreSQL y sus pruebas: siempre LF (se cargan con "." en el contenedor).
+*.sh  text eol=lf

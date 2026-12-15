@@ -179,7 +179,7 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
 
     // 2. Ir a /login e iniciar sesión como BENEFICIARIO
     fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Iniciar sesión' }))
-    expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText(/Usuario o correo electrónico/i), {
       target: { value: 'benef.ayacucho' },
@@ -225,7 +225,7 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
     })
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
   }, 15000)

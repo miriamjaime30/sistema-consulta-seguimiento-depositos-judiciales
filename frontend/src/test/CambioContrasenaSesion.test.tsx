@@ -122,7 +122,7 @@ describe('TASK-92-FIX-01 · FIX-01: contraseña actual incorrecta frente a sesi�
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(acceso)
     expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe(renovacion)
     expect(screen.getByText('benef.clave')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Acceso Institucional' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Acceso al sistema' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Sesión expirada|Sesión no validada/i)).not.toBeInTheDocument()
   })
 
@@ -146,7 +146,7 @@ describe('TASK-92-FIX-01 · FIX-01: contraseña actual incorrecta frente a sesi�
       enviarCambio()
 
       await waitFor(() => {
-        expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
       })
       expect(llamadas(fetchMock, '/auth/refresh')).toHaveLength(1)
       expect(motivos).toEqual(['sesion-no-validada'])
@@ -222,7 +222,7 @@ describe('TASK-92-FIX-01 · FIX-01: contraseña actual incorrecta frente a sesi�
     expect(motivos).toEqual([])
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(accesoRenovado)
     expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe(renovacionNueva)
-    expect(screen.queryByRole('heading', { name: 'Acceso Institucional' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Acceso al sistema' })).not.toBeInTheDocument()
   })
 
   it('tras un error de contraseña, el cierre de sesión manual funciona y no muestra avisos de sesión', async () => {
@@ -244,7 +244,7 @@ describe('TASK-92-FIX-01 · FIX-01: contraseña actual incorrecta frente a sesi�
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
     })
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
     expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull()

@@ -23,8 +23,10 @@ describe('LoginPage (Autenticación y Seguridad)', () => {
   it('debe renderizar formulario institucional con autocomplete estándar y sin credenciales codificadas', () => {
     const { container } = renderWithProviders(<LoginPage />)
 
-    expect(screen.getByText('PODER JUDICIAL DEL PERÚ', { exact: false })).toBeInTheDocument()
-    expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+    expect(screen.getByText('Demostración académica')).toBeInTheDocument()
+    expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
+    expect(screen.getByTestId('login-icon-slot').querySelector('img')).toBeNull()
+    expect(container.textContent ?? '').not.toMatch(/Poder Judicial|Corte Superior/i)
 
     const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement

@@ -2,6 +2,7 @@ import React from 'react'
 import { useLocation } from 'react-router-dom'
 import { Header } from './Header'
 import { Footer } from './Footer'
+import { AvisoAcademico } from './AvisoAcademico'
 
 export interface MainLayoutProps {
   children: React.ReactNode
@@ -31,6 +32,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
       <a href="#main-content" className="visually-hidden skip-link">
         Saltar al contenido principal
       </a>
+      {/* Aviso obligatorio del despliegue de demostración: visible en todas las rutas, con o sin sesión. */}
+      <AvisoAcademico />
       <Header />
       {/* El relleno vertical (2rem) pasa de estilo en línea a la clase `.pj-main`, con el mismo valor,
           para que el modo inmersivo pueda anularlo: un estilo en línea no puede sobrescribirse desde CSS. */}

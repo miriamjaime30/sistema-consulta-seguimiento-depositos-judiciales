@@ -77,7 +77,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     // La sesión se conserva: el error del formulario no cierra la sesión.
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(token)
     expect(screen.getByText('benef.perfil')).toBeInTheDocument()
-    expect(screen.queryByText('Acceso Institucional')).not.toBeInTheDocument()
+    expect(screen.queryByText('Acceso al sistema')).not.toBeInTheDocument()
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(1)
     })
@@ -93,7 +93,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     // Cierre de sesión limpia storage y lleva a /login
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
     await waitFor(() => {
-      expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+      expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     })
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
   })

@@ -53,7 +53,7 @@ describe('Manejo de Respuestas HTTP 401 y 403 del API Gateway (Integración con 
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+      expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     })
     // El token de acceso seguía vigente: el 401 no demuestra vencimiento, así que no se afirma que la sesión expiró.
     expect(screen.getByText('Sesión no validada')).toBeInTheDocument()

@@ -343,7 +343,7 @@ describe('TASK-113-FIX: escenario P2-01 de TASK-113-AUDIT con la aplicación com
   }
 
   const logoutYLoginB = async () => {
-    fireEvent.click(screen.getByTitle('Cerrar sesión institucional'))
+    fireEvent.click(screen.getByTitle('Cerrar sesión'))
     fireEvent.change(await screen.findByLabelText(/Usuario o correo electrónico/i), { target: { value: 'judicial-b' } })
     fireEvent.change(screen.getByLabelText(/^Contraseña/i), { target: { value: 'clave-sintetica' } })
     fireEvent.click(screen.getByRole('button', { name: /Iniciar sesión/i }))

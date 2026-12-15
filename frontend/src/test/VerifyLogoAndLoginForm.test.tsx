@@ -43,18 +43,17 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
     globalThis.fetch = originalFetch
   })
 
-  it('el archivo oficial logo-pj.png existe en public/assets y tiene cabecera PNG válida', () => {
+  it('el escudo institucional logo-pj.png ya no forma parte de los recursos públicos', () => {
     const logoPath = path.resolve(__dirname, '../../public/assets/logo-pj.png')
-    expect(fs.existsSync(logoPath)).toBe(true)
+    expect(fs.existsSync(logoPath)).toBe(false)
 
-    const bytes = fs.readFileSync(logoPath)
-    expect(bytes.length).toBeGreaterThan(10000)
-    // Cabecera mágica PNG: 89 50 4E 47 0D 0A 1A 0A
-    expect(Array.from(bytes.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const assetsDir = path.resolve(__dirname, '../../public/assets')
+    const rasterImages = fs.readdirSync(assetsDir).filter((name) => /\.(png|jpe?g|gif|webp)$/i.test(name))
+    expect(rasterImages).toEqual([])
   })
 
-  it('Header, LoginPage y Footer renderizan /assets/logo-pj.png conservando proporción y sin filtros CSS', () => {
-    render(
+  it('Header, LoginPage y Footer usan iconos genéricos decorativos y ninguna imagen institucional', () => {
+    const { container } = render(
       <MemoryRouter initialEntries={['/login']}>
         <AuthProvider>
           <Header />
@@ -64,32 +63,16 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    const headerSlot = screen.getByTestId('institutional-logo-slot')
-    const headerImg = headerSlot.querySelector('img')
-    expect(headerImg).not.toBeNull()
-    expect(headerImg?.getAttribute('src')).toBe('/assets/logo-pj.png')
-    expect(headerImg?.style.width).toBe('auto')
-    expect(headerImg?.style.height).toBe('auto')
-    expect(headerImg?.style.objectFit).toBe('contain')
-    expect(headerImg?.style.filter).toBe('')
-    expect(screen.queryByTestId('institutional-logo-fallback')).toBeNull()
+    for (const testId of ['app-icon-slot', 'login-icon-slot', 'footer-app-icon']) {
+      const slot = screen.getByTestId(testId)
+      expect(slot).toHaveAttribute('aria-hidden', 'true')
+      expect(slot.querySelector('svg')).not.toBeNull()
+      expect(slot.querySelector('img')).toBeNull()
+    }
 
-    const loginSlot = screen.getByTestId('login-logo-slot')
-    const loginImg = loginSlot.querySelector('img')
-    expect(loginImg).not.toBeNull()
-    expect(loginImg?.getAttribute('src')).toBe('/assets/logo-pj.png')
-    expect(loginImg?.style.width).toBe('auto')
-    expect(loginImg?.style.height).toBe('auto')
-    expect(loginImg?.style.objectFit).toBe('contain')
-    expect(loginImg?.style.filter).toBe('')
-    expect(loginSlot.querySelector('svg')).toBeNull()
-
-    const footerImg = screen.getByTestId('footer-logo-img')
-    expect(footerImg.getAttribute('src')).toBe('/assets/logo-pj.png')
-    expect(footerImg.style.width).toBe('auto')
-    expect(footerImg.style.height).toBe('auto')
-    expect(footerImg.style.objectFit).toBe('contain')
-    expect(footerImg.style.filter).toBe('')
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.innerHTML).not.toContain('logo-pj')
+    expect(container.textContent ?? '').not.toMatch(/Escudo|Poder Judicial|Corte Superior|©/i)
   })
 
   it('conserva atributos de formulario y accesibilidad esperados', () => {

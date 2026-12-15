@@ -219,7 +219,7 @@ export const HomePage: React.FC = () => {
           <div className="pj-home-hero__content">
             <div className="pj-home-hero__eyebrow">
               <Landmark size={14} aria-hidden="true" />
-              <span>Corte Superior de Justicia de Ayacucho</span>
+              <span>Demostración académica · Datos sintéticos</span>
             </div>
 
             <h1 id="home-titulo" className="pj-home-hero__title">
@@ -227,8 +227,8 @@ export const HomePage: React.FC = () => {
             </h1>
 
             <p className="pj-home-hero__lead">
-              Consulte el estado de sus depósitos judiciales y el seguimiento de los expedientes en los que participa, en el
-              Distrito Judicial de Ayacucho.
+              Aplicación de demostración para consultar el estado de depósitos judiciales y el seguimiento de expedientes.
+              Toda la información es ficticia y se usa solo con fines académicos.
             </p>
 
             {!isAuthenticated && (
@@ -255,9 +255,6 @@ export const HomePage: React.FC = () => {
                 height={440}
                 className="pj-home-illustration"
               />
-            </div>
-            <div className="pj-home-seal">
-              <img src="/assets/logo-pj.png" alt="" className="pj-home-seal__logo" />
             </div>
           </div>
         </div>

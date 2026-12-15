@@ -759,7 +759,7 @@ export const JudicialAreaPage: React.FC = () => {
 
           <form onSubmit={handleCreateExpediente} noValidate>
             <NumeroExpedienteInput
-              label="Número de Expediente Único (PJ)"
+              label="Número de Expediente Único"
               id="new-exp-numero"
               value={nuevoExp.numeroExpediente}
               exigirCompleto={nuevoExpIntentado}

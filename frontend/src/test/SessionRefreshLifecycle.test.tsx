@@ -153,7 +153,7 @@ describe('TASK-FE-03-FIX-01: Ciclo de Renovación y Persistencia de Sesión', ()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(freshJwt)
     expect(sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe(refreshNew)
-    expect(screen.queryByText('Acceso Institucional')).not.toBeInTheDocument()
+    expect(screen.queryByText('Acceso al sistema')).not.toBeInTheDocument()
   })
 
   it('limpia sesión y redirige a /login cuando el refresh token ha expirado (HTTP 401 en /auth/refresh) sin bucles', async () => {
@@ -185,7 +185,7 @@ describe('TASK-FE-03-FIX-01: Ciclo de Renovación y Persistencia de Sesión', ()
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+      expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     })
 
     // El 401 de renovación no distingue vencimiento de revocación: se muestra el aviso neutral.
@@ -240,7 +240,7 @@ describe('TASK-FE-03-FIX-01: Ciclo de Renovación y Persistencia de Sesión', ()
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+      expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     })
 
     // El token de acceso seguía vigente: el 401 no demuestra vencimiento, así que no se afirma que la sesión expiró.
@@ -295,7 +295,7 @@ describe('TASK-FE-03-FIX-01: Ciclo de Renovación y Persistencia de Sesión', ()
       )
 
       await waitFor(() => {
-        expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+        expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
       })
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(screen.getByText('El sistema no está disponible en este momento. Inténtelo más tarde.')).toBeInTheDocument()

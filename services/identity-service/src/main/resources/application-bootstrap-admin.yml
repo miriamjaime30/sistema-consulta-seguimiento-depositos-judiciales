@@ -1,0 +1,36 @@
+# ═══════════════════════════════════════════════════════════════════
+# Perfil bootstrap-admin — comando de un solo uso (sin servidor web)
+# ═══════════════════════════════════════════════════════════════════
+# Crea el primer ADMINISTRADOR y termina el proceso. Se combina con el
+# perfil de entorno que aporta la conexión a la base de datos, p. ej.:
+#   SPRING_PROFILES_ACTIVE=prod,bootstrap-admin
+# Datos no sensibles (variables de entorno; Spring elimina el guion de
+# "bootstrap-admin"): APP_BOOTSTRAPADMIN_USERNAME, APP_BOOTSTRAPADMIN_CORREO,
+# APP_BOOTSTRAPADMIN_NOMBRES, APP_BOOTSTRAPADMIN_APELLIDOS.
+# Contraseña: SOLO en el archivo de secreto indicado por
+# APP_BOOTSTRAPADMIN_PASSWORDFILE (permisos 0400/0440/0600/0640).
+# No hay valores por defecto para la identidad del administrador.
+# ═══════════════════════════════════════════════════════════════════
+
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+    # Solo se crean los beans que usa el comando (servicio de bootstrap, JPA, validación,
+    # codificador de contraseñas y auditoría). Así no se instancian RsaKeyProvider, la cadena
+    # JWT ni Redis, y el comando no necesita la clave privada RSA, Redis ni las credenciales
+    # del migrador (verificado por BootstrapAdminProdProfileProcessIntegrationTest).
+    lazy-initialization: true
+  # El comando no migra: el esquema debe estar migrado antes (lo hace identity-service
+  # al arrancar). Así no necesita las credenciales del migrador y, si el esquema no está
+  # al día, falla de forma segura con ddl-auto=validate (código de salida 1).
+  flyway:
+    enabled: false
+
+app:
+  bootstrap-admin:
+    exit-on-completion: true
+
+logging:
+  level:
+    pe.gob.pj.ayacucho.identity.bootstrap: INFO

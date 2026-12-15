@@ -3,6 +3,7 @@ package pe.gob.pj.ayacucho.reports.infrastructure.amqp;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.ExchangeBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
@@ -66,9 +67,16 @@ public class RabbitMqConfiguration {
                 .with(routingKey);
     }
 
+    /**
+     * DLX de expedientes. judicial-service, productor de los eventos, es el propietario de este exchange y lo
+     * declara como {@code direct} ({@code RabbitMqConfig.dlxExpedientes()}). Declararlo aquí con otro tipo hace
+     * que RabbitMQ rechace la segunda declaración con {@code 406 PRECONDITION_FAILED}; ver
+     * {@code docs/architecture/propuesta-migracion-dlx-expedientes.md}. La DLQ se enlaza con la clave literal
+     * {@code judicial.expediente.dlq}, por lo que el enrutamiento no cambia respecto de {@code topic}.
+     */
     @Bean
-    public TopicExchange judicialDlqExchange() {
-        return ExchangeBuilder.topicExchange(dlxName).durable(true).build();
+    public DirectExchange judicialDlqExchange() {
+        return ExchangeBuilder.directExchange(dlxName).durable(true).build();
     }
 
     @Bean
@@ -88,14 +96,17 @@ public class RabbitMqConfiguration {
         return new Jackson2JsonMessageConverter(objectMapper);
     }
 
+    /**
+     * El contenedor entrega el cuerpo sin convertir ({@link RawBodyMessageConverter}): el consumidor persiste y valida
+     * los bytes él mismo, y la cabecera {@code __TypeId__} de judicial-service nombra una clase que aquí no existe.
+     */
     @Bean
     public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
-            ConnectionFactory connectionFactory,
-            MessageConverter messageConverter
+            ConnectionFactory connectionFactory
     ) {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
-        factory.setMessageConverter(messageConverter);
+        factory.setMessageConverter(new RawBodyMessageConverter());
         factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
         factory.setPrefetchCount(1);
         factory.setConcurrentConsumers(1);

@@ -64,7 +64,7 @@ const renderEn = (ruta: string) =>
 
 const esperarLogin = () =>
   waitFor(() => {
-    expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
   })
 
 describe('TASK-91-FIX-02: clasificación del aviso de sesión', () => {

@@ -30,7 +30,7 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+    expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     expect(screen.queryByText(/Gestión Jurisdiccional/i)).not.toBeInTheDocument()
     unmount()
 
@@ -41,7 +41,7 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+    expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     expect(screen.queryByText(/Diagnóstico Operacional/i)).not.toBeInTheDocument()
   })
 
@@ -222,7 +222,7 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
     })
 
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
+    expect(screen.getByText('Acceso al sistema')).toBeInTheDocument()
     expect(screen.getByText(/Sesión Expirada/i)).toBeInTheDocument()
   })
 
