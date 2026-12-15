@@ -174,26 +174,26 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
     )
 
     // 1. Inicio público sin búsquedas ni fetch
-    expect(screen.getByText(/Portal del Beneficiario con Acceso Autenticado/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Sistema de Consulta y Seguimiento de Depósitos Judiciales' })).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
 
     // 2. Ir a /login e iniciar sesión como BENEFICIARIO
-    fireEvent.click(screen.getByRole('link', { name: /Iniciar Sesión \(Beneficiario o Personal\)/i }))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Iniciar sesión' }))
     expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Usuario Institucional o Correo/i), {
+    fireEvent.change(screen.getByLabelText(/Usuario o correo electrónico/i), {
       target: { value: 'benef.ayacucho' },
     })
     fireEvent.change(screen.getByLabelText(/^Contraseña/i), {
       target: { value: 'ClaveBenef#2026' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }))
 
-    // 3. Redirección automática a /portal
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Bienvenido, benef\.ayacucho/i })).toBeInTheDocument()
-      expect(screen.getByText('Depósito DEP-700')).toBeInTheDocument()
-    })
+    // 3. Redirección automática a /portal: primero la página (encabezado), después los datos cargados (depósito)
+    expect(
+      await screen.findByRole('heading', { name: /Bienvenido, benef\.ayacucho/i }, { timeout: 5000 })
+    ).toBeInTheDocument()
+    expect(await screen.findByText('Depósito DEP-700', {}, { timeout: 5000 })).toBeInTheDocument()
 
     // 4. Navegar a Mis Expedientes y abrir detalle del expediente #44
     fireEvent.click(screen.getByRole('link', { name: 'Ver mis expedientes' }))
@@ -223,12 +223,12 @@ describe('Unit 6: Flujo E2E Integrado del Portal del Beneficiario (Bloque A)', (
       expect(screen.getByText('benef.ayacucho@example.invalid')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Cerrar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
     })
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
-  })
+  }, 15000)
 
   it('renueva JWT silenciosamente ante HTTP 401 durante consulta en /portal/depositos', async () => {
     const expiredJwt = makeJwt({

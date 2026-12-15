@@ -207,6 +207,25 @@ class PortalBeneficiarioConsultaServiceTest {
         return "{\"idVersionVigente\":" + versionId + "}";
     }
 
+    /** TASK-77F: ALTA_DEPOSITO oficial aprobada con cuatro ojos que originó el depósito. */
+    private SolicitudCambio altaAprobada(Long idSolicitud, DepositoJudicial d, DepositoVersion versionInicial, Instant fechaAprob) {
+        return new SolicitudCambio(
+                idSolicitud, d, expediente, staffRegistrador, staffValidador,
+                TipoCambio.ALTA_DEPOSITO, null, altaPayload(d, versionInicial),
+                EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(3600), fechaAprob, null, null, null);
+    }
+
+    private HistorialDeposito historialDe(DepositoJudicial d, Long idSolicitud) {
+        return HistorialDeposito.builder().deposito(d).idSolicitudCambio(idSolicitud).build();
+    }
+
+    /** Auditoría DEPOSITO_REGISTRADO emitida por la aprobación de la ALTA (referencia solicitud y depósito). */
+    private AuditoriaJudicial auditoriaAlta(Long idAuditoria, DepositoJudicial d, Long idSolicitud, Instant fecha) {
+        return new AuditoriaJudicial(idAuditoria, staffValidador, "DEPOSITO_REGISTRADO", "deposito_judicial",
+                String.valueOf(d.getIdDeposito()), fecha,
+                "{\"idDeposito\":" + d.getIdDeposito() + ",\"idSolicitudCambio\":" + idSolicitud + "}", "10.0.0.1");
+    }
+
     @Test
     @DisplayName("Usuario autenticado sin vínculo en beneficiario lanza BeneficiarioNoVinculadoException (403) sin tocar datos")
     void sinVinculo_lanza403SinConsultarRepositorios() {
@@ -378,16 +397,23 @@ class PortalBeneficiarioConsultaServiceTest {
                 .thenReturn(List.of(verValida, verManipulada));
         when(versionRepository.countVersionesPorDepositoIds(List.of(71L, 72L)))
                 .thenReturn(List.of(new Object[]{71L, 2L}, new Object[]{72L, 2L}));
+        // TASK-77F: ambos depósitos nacieron de una ALTA oficial; 72 se excluye solo por su MODIFICACION mal vinculada
+        SolicitudCambio altaValido = altaAprobada(201L, depValido, verValida, fechaAprob.minusSeconds(7200));
+        SolicitudCambio altaManipulado = altaAprobada(202L, depManipulado, verManipulada, fechaAprob.minusSeconds(7200));
         when(solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
                 eq(List.of(71L, 72L)), eq(EstadoSolicitud.APROBADA), any()))
-                .thenReturn(List.of(scMod, scModOtro));
+                .thenReturn(List.of(scMod, scModOtro, altaValido, altaManipulado));
         when(historialRepository.findByDeposito_IdDepositoIn(List.of(71L, 72L)))
                 .thenReturn(List.of(
+                        historialDe(depValido, 201L),
+                        historialDe(depManipulado, 202L),
                         HistorialDeposito.builder().deposito(depValido).idSolicitudCambio(101L).build(),
                         HistorialDeposito.builder().deposito(depManipulado).idSolicitudCambio(102L).build()));
         when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
                 eq("deposito_judicial"), eq(List.of("71", "72")), any()))
                 .thenReturn(List.of(
+                        auditoriaAlta(11L, depValido, 201L, fechaAprob.minusSeconds(7200)),
+                        auditoriaAlta(12L, depManipulado, 202L, fechaAprob.minusSeconds(7200)),
                         new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
                                 fechaAprob, "{\"idVersion\":711,\"idVersionAnterior\":710,\"idSolicitudCambio\":101}", "10.0.0.1"),
                         // Apunta a versión anterior 721 y NO a 722
@@ -405,7 +431,8 @@ class PortalBeneficiarioConsultaServiceTest {
     @Test
     @DisplayName("prepararDatosReporte: genera ReportePdfData con depósitos publicados y totales calculados por moneda")
     void prepararDatosReporte_exitoso() {
-        ReflectionTestUtils.setField(service, "maxReporteEvidenciasRelacionadas", 1);
+        // TASK-77F: 2 evidencias por tipo (ALTA oficial + MODIFICACION); el límite exacto no debe excederse
+        ReflectionTestUtils.setField(service, "maxReporteEvidenciasRelacionadas", 2);
         when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
 
         DepositoJudicial depValido = buildDeposito(71L, null);
@@ -424,14 +451,16 @@ class PortalBeneficiarioConsultaServiceTest {
         when(solicitudRepository.findReporteEvidenciasAprobadasPaginadas(
                 eq(List.of(71L)), eq(EstadoSolicitud.APROBADA), any(),
                 any(org.springframework.data.domain.Pageable.class)))
-                .thenReturn(List.of(scMod));
+                .thenReturn(List.of(scMod, altaAprobada(201L, depValido, verValida, fechaAprob.minusSeconds(7200))));
         when(historialRepository.findByDeposito_IdDepositoIn(
                 eq(List.of(71L)), any(org.springframework.data.domain.Pageable.class)))
-                .thenReturn(List.of(HistorialDeposito.builder().deposito(depValido).idSolicitudCambio(101L).build()));
+                .thenReturn(List.of(historialDe(depValido, 201L),
+                        HistorialDeposito.builder().deposito(depValido).idSolicitudCambio(101L).build()));
         when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionIn(
                 eq("deposito_judicial"), eq(List.of("71")), any(),
                 any(org.springframework.data.domain.Pageable.class)))
-                .thenReturn(List.of(new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
+                .thenReturn(List.of(auditoriaAlta(11L, depValido, 201L, fechaAprob.minusSeconds(7200)),
+                        new AuditoriaJudicial(1L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "71",
                         fechaAprob, "{\"idVersion\":711,\"idVersionAnterior\":710,\"idSolicitudCambio\":101}", "10.0.0.1")));
 
         pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData data = service.prepararDatosReporte(authUserId, null);
@@ -474,5 +503,177 @@ class PortalBeneficiarioConsultaServiceTest {
                 eq(List.of(88L)), eq(EstadoSolicitud.APROBADA), any(), pageable.capture());
         assertThat(pageable.getValue().getPageSize()).isEqualTo(3);
         verifyNoInteractions(historialRepository, auditoriaRepository);
+    }
+
+    // ── TASK-77F (P0-1): la publicación exige una ALTA_DEPOSITO oficial aprobada con cuatro ojos ──────────
+
+    @Test
+    @DisplayName("TASK-77F: alta directa histórica + MODIFICACION aprobada y bien vinculada NO se publica en listado, detalle, historial ni PDF")
+    void altaDirectaHistoricaConModificacionAprobada_noSePublicaEnNingunaRuta() {
+        when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
+        DepositoJudicial legado = buildDeposito(73L, null);
+        DepositoVersion v2 = buildVersion(731L, legado, true);
+        Instant fechaAprob = Instant.parse("2026-11-25T12:00:00Z");
+
+        SolicitudCambio modAprobada = new SolicitudCambio(
+                301L, legado, expediente, staffRegistrador, staffValidador,
+                TipoCambio.MODIFICACION_DEPOSITO, versionSnapshot(730L), modPayload(v2),
+                EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(120), fechaAprob, null, null, null);
+        HistorialDeposito histMod = historialDe(legado, 301L);
+        // Auditoría del alta directa retirada: DEPOSITO_REGISTRADO sin solicitud ALTA asociada
+        AuditoriaJudicial audAltaDirecta = new AuditoriaJudicial(
+                20L, staffRegistrador, "DEPOSITO_REGISTRADO", "deposito_judicial", "73",
+                fechaAprob.minusSeconds(86400), "{\"numero\":\"DEP-2026-73\",\"monto\":1250.00}", "10.0.0.1");
+        AuditoriaJudicial audVersionado = new AuditoriaJudicial(
+                21L, staffValidador, "DEPOSITO_VERSIONADO", "deposito_judicial", "73",
+                fechaAprob, "{\"idVersion\":731,\"idVersionAnterior\":730,\"idSolicitudCambio\":301}", "10.0.0.1");
+
+        // Listado, detalle e historial (evidencias completas)
+        when(versionRepository.findCandidatosPublicablesParaBeneficiario(
+                eq(7L), eq(null), eq(null), any(Instant.class), any(Sort.class)))
+                .thenReturn(List.of(v2));
+        when(versionRepository.findVersionVigenteParaBeneficiarioYDeposito(eq(7L), eq(73L), any(Instant.class)))
+                .thenReturn(Optional.of(v2));
+        when(versionRepository.countVersionesPorDepositoIds(List.of(73L)))
+                .thenReturn(List.<Object[]>of(new Object[]{73L, 2L}));
+        when(solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+                eq(List.of(73L)), eq(EstadoSolicitud.APROBADA), any()))
+                .thenReturn(List.of(modAprobada));
+        when(historialRepository.findByDeposito_IdDepositoIn(List.of(73L))).thenReturn(List.of(histMod));
+        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
+                eq("deposito_judicial"), eq(List.of("73")), any()))
+                .thenReturn(List.of(audVersionado, audAltaDirecta));
+
+        // PDF (evidencias paginadas)
+        when(versionRepository.findCandidatosReportePaginados(
+                eq(7L), eq(null), any(Instant.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(v2));
+        when(versionRepository.findDepositoIdsConMultiplesVersiones(List.of(73L))).thenReturn(List.of(73L));
+        when(solicitudRepository.findReporteEvidenciasAprobadasPaginadas(
+                eq(List.of(73L)), eq(EstadoSolicitud.APROBADA), any(),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(modAprobada));
+        when(historialRepository.findByDeposito_IdDepositoIn(
+                eq(List.of(73L)), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(histMod));
+        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionIn(
+                eq("deposito_judicial"), eq(List.of("73")), any(),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(List.of(audVersionado, audAltaDirecta));
+
+        PageResponse<MiDepositoResumenResponse> listado = service.listarMisDepositos(authUserId, null, null, 0, 10, null);
+        assertThat(listado.totalElements()).isZero();
+        assertThat(listado.content()).isEmpty();
+
+        assertThatThrownBy(() -> service.obtenerMiDeposito(authUserId, 73L))
+                .isInstanceOf(RecursoBeneficiarioNotFoundException.class);
+        assertThatThrownBy(() -> service.listarMiHistorialDeposito(authUserId, 73L))
+                .isInstanceOf(RecursoBeneficiarioNotFoundException.class);
+
+        pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfData pdf = service.prepararDatosReporte(authUserId, null);
+        assertThat(pdf.items()).isEmpty();
+        assertThat(pdf.totalesPorMoneda()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TASK-77F: depósito de versión única sin ALTA aprobada (alta directa) no se publica aunque tenga auditoría DEPOSITO_REGISTRADO")
+    void depositoSinAltaAprobada_noSePublica() {
+        when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
+        DepositoJudicial directo = buildDeposito(75L, null);
+        DepositoVersion v1 = buildVersion(751L, directo, true);
+        AuditoriaJudicial audAltaDirecta = new AuditoriaJudicial(
+                30L, staffRegistrador, "DEPOSITO_REGISTRADO", "deposito_judicial", "75",
+                Instant.parse("2026-11-21T10:00:00Z"), "{\"numero\":\"DEP-2026-75\",\"monto\":1250.00}", "10.0.0.1");
+
+        stubDetalleVersionUnica(directo, v1, List.of(),
+                List.of(HistorialDeposito.builder().deposito(directo).build()), List.of(audAltaDirecta));
+
+        assertThatThrownBy(() -> service.obtenerMiDeposito(authUserId, 75L))
+                .isInstanceOf(RecursoBeneficiarioNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("TASK-77F: solo una ALTA oficial (aprobada, cuatro ojos, historial, auditoría y payload del mismo depósito) publica la versión única")
+    void altaNoAcreditada_noSePublica_yControlPositivoSiPublica() {
+        when(beneficiarioRepository.findByIdUsuario(authUserId)).thenReturn(Optional.of(beneficiario));
+        DepositoJudicial deposito = buildDeposito(74L, null);
+        DepositoVersion v1 = buildVersion(741L, deposito, true);
+        Instant fechaAprob = Instant.parse("2026-11-26T12:00:00Z");
+        SolicitudCambio altaOk = altaAprobada(401L, deposito, v1, fechaAprob);
+        HistorialDeposito histOk = historialDe(deposito, 401L);
+        AuditoriaJudicial audOk = auditoriaAlta(40L, deposito, 401L, fechaAprob);
+
+        // Control positivo: la ALTA oficial completa publica el depósito
+        stubDetalleVersionUnica(deposito, v1, List.of(altaOk), List.of(histOk), List.of(audOk));
+        assertThat(service.obtenerMiDeposito(authUserId, 74L).fechaUltimaAprobacion()).isEqualTo(fechaAprob);
+
+        SolicitudCambio altaRechazada = new SolicitudCambio(
+                401L, deposito, expediente, staffRegistrador, staffValidador,
+                TipoCambio.ALTA_DEPOSITO, null, altaPayload(deposito, v1),
+                EstadoSolicitud.RECHAZADA, fechaAprob.minusSeconds(3600), fechaAprob, null, null, null);
+        SolicitudCambio altaAutoaprobada = new SolicitudCambio(
+                401L, deposito, expediente, staffRegistrador, staffRegistrador,
+                TipoCambio.ALTA_DEPOSITO, null, altaPayload(deposito, v1),
+                EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(3600), fechaAprob, null, null, null);
+        SolicitudCambio altaMontoDistinto = new SolicitudCambio(
+                401L, deposito, expediente, staffRegistrador, staffValidador,
+                TipoCambio.ALTA_DEPOSITO, null, altaPayload(deposito, withMonto(v1, "9999.00")),
+                EstadoSolicitud.APROBADA, fechaAprob.minusSeconds(3600), fechaAprob, null, null, null);
+        SolicitudCambio segundaAltaOk = altaAprobada(402L, deposito, v1, fechaAprob);
+        AuditoriaJudicial audOtroDeposito = new AuditoriaJudicial(41L, staffValidador, "DEPOSITO_REGISTRADO",
+                "deposito_judicial", "74", fechaAprob, "{\"idDeposito\":999,\"idSolicitudCambio\":401}", "10.0.0.1");
+
+        record Caso(String nombre, List<SolicitudCambio> sols, List<HistorialDeposito> hist, List<AuditoriaJudicial> aud) {}
+        List<Caso> casos = List.of(
+                new Caso("ALTA rechazada", List.of(altaRechazada), List.of(histOk), List.of(audOk)),
+                new Caso("ALTA autoaprobada (registra = valida)", List.of(altaAutoaprobada), List.of(histOk), List.of(audOk)),
+                new Caso("ALTA sin historial vinculado", List.of(altaOk), List.of(historialDe(deposito, 999L)), List.of(audOk)),
+                new Caso("ALTA sin auditoría DEPOSITO_REGISTRADO", List.of(altaOk), List.of(histOk), List.of()),
+                new Caso("Auditoría DEPOSITO_REGISTRADO de otro depósito", List.of(altaOk), List.of(histOk), List.of(audOtroDeposito)),
+                new Caso("Payload de la ALTA con monto distinto al depósito", List.of(altaMontoDistinto), List.of(histOk), List.of(audOk)),
+                new Caso("Dos ALTA acreditadas para el mismo depósito (falla cerrada)", List.of(altaOk, segundaAltaOk),
+                        List.of(histOk, historialDe(deposito, 402L)), List.of(audOk, auditoriaAlta(42L, deposito, 402L, fechaAprob))));
+
+        for (Caso caso : casos) {
+            stubDetalleVersionUnica(deposito, v1, caso.sols(), caso.hist(), caso.aud());
+            assertThatThrownBy(() -> service.obtenerMiDeposito(authUserId, 74L))
+                    .as(caso.nombre())
+                    .isInstanceOf(RecursoBeneficiarioNotFoundException.class);
+        }
+    }
+
+    private DepositoVersion withMonto(DepositoVersion base, String monto) {
+        return DepositoVersion.builder()
+                .idVersion(base.getIdVersion())
+                .deposito(base.getDeposito())
+                .numeroDeposito(base.getNumeroDeposito())
+                .depositante(base.getDepositante())
+                .moneda(base.getMoneda())
+                .monto(new BigDecimal(monto))
+                .organoJurisdiccional(base.getOrganoJurisdiccional())
+                .secretario(base.getSecretario())
+                .demandante(base.getDemandante())
+                .demandado(base.getDemandado())
+                .motivoDeposito(base.getMotivoDeposito())
+                .esVigente(base.isEsVigente())
+                .build();
+    }
+
+    private void stubDetalleVersionUnica(DepositoJudicial d, DepositoVersion v,
+                                         List<SolicitudCambio> aprobadas,
+                                         List<HistorialDeposito> historiales,
+                                         List<AuditoriaJudicial> auditorias) {
+        Long id = d.getIdDeposito();
+        when(versionRepository.findVersionVigenteParaBeneficiarioYDeposito(eq(7L), eq(id), any(Instant.class)))
+                .thenReturn(Optional.of(v));
+        when(versionRepository.countVersionesPorDepositoIds(List.of(id)))
+                .thenReturn(List.<Object[]>of(new Object[]{id, 1L}));
+        when(solicitudRepository.findByDepositoIdsAndEstadoAndTiposOrderByValidacionDesc(
+                eq(List.of(id)), eq(EstadoSolicitud.APROBADA), any()))
+                .thenReturn(aprobadas);
+        when(historialRepository.findByDeposito_IdDepositoIn(List.of(id))).thenReturn(historiales);
+        when(auditoriaRepository.findByEntidadAndIdEntidadInAndAccionInOrderByFechaOperacionDescIdAuditoriaDesc(
+                eq("deposito_judicial"), eq(List.of(String.valueOf(id))), any()))
+                .thenReturn(auditorias);
     }
 }

@@ -2,15 +2,11 @@ package pe.gob.pj.ayacucho.judicial.service;
 
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
-import pe.gob.pj.ayacucho.judicial.beneficiary.domain.BeneficiarioExpediente;
-import pe.gob.pj.ayacucho.judicial.beneficiary.domain.EstadoAsociacion;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoJudicial;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.DepositoVersion;
 import pe.gob.pj.ayacucho.judicial.deposit.domain.EstadoDeposito;
-import pe.gob.pj.ayacucho.judicial.deposit.domain.HistorialDeposito;
-import pe.gob.pj.ayacucho.judicial.deposit.dto.DepositoResponse;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.DepositoVersionResponse;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.NuevaVersionDepositoRequest;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
@@ -20,7 +16,6 @@ import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepositor
 import pe.gob.pj.ayacucho.judicial.deposit.service.DepositoService;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
-import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.DepositoNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
@@ -31,7 +26,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -113,72 +107,29 @@ class DepositoServiceTest {
     }
 
     @Test
-    @DisplayName("Registrar depósito válido debe crear depósito, versión vigente, historial, auditoría y outbox")
-    void registrar_valido_creaTodoTransaccionalmente() {
-        RegistrarDepositoRequest req = new RegistrarDepositoRequest(
+    @DisplayName("TASK-77F: registrar (alta directa) está retirado y falla sin persistir depósito, versión, historial, auditoría ni outbox")
+    @SuppressWarnings("deprecation")
+    void registrar_altaDirectaRetirada_lanzaEstadoInvalidoSinInteracciones() {
+        RegistrarDepositoRequest conBeneficiario = new RegistrarDepositoRequest(
             1L, 10L, "DEP-2024-0001", "Empresa ABC", "PEN",
             new BigDecimal("1500.00"), Instant.now(),
             "1er Juzgado de Familia", "Dr. Sánchez", "Juan Pérez", "Empresa ABC", "Alimentos"
         );
-
-        when(expedienteRepository.findById(1L)).thenReturn(Optional.of(expediente));
-        when(depositoRepository.findByNumeroDeposito("DEP-2024-0001")).thenReturn(Optional.empty());
-        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(beneficiario));
-        when(asociacionRepository.findAsociacionVigenteParaConsulta(eq(1L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
-            .thenReturn(Optional.of(BeneficiarioExpediente.builder().idRelacion(1L).build()));
-        when(depositoRepository.save(any(DepositoJudicial.class))).thenReturn(deposito);
-        when(versionRepository.save(any(DepositoVersion.class))).thenReturn(versionVigente);
-
-        DepositoResponse resp = depositoService.registrar(req, idUsuario, "127.0.0.1");
-
-        assertThat(resp).isNotNull();
-        assertThat(resp.idDeposito()).isEqualTo(100L);
-        assertThat(resp.numeroDeposito()).isEqualTo("DEP-2024-0001");
-
-        verify(depositoRepository).save(any(DepositoJudicial.class));
-        verify(versionRepository).save(any(DepositoVersion.class));
-        verify(historialRepository).save(any(HistorialDeposito.class));
-        verify(auditoria).registrar(eq(idUsuario), eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), anyString(), anyString(), anyString());
-        verify(outboxService).registrarEvento(eq("DEPOSITO_REGISTRADO"), eq("deposito_judicial"), anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("Registrar depósito con número duplicado debe lanzar DataIntegrityViolationException")
-    void registrar_numeroDuplicado_lanzaExcepcion() {
-        RegistrarDepositoRequest req = new RegistrarDepositoRequest(
-            1L, null, "DEP-2024-0001", "Empresa ABC", "PEN",
+        RegistrarDepositoRequest sinBeneficiario = new RegistrarDepositoRequest(
+            1L, null, "DEP-2024-0002", "Empresa ABC", "PEN",
             new BigDecimal("1500.00"), Instant.now(),
             "1er Juzgado", "Sec", "Dem", "Ddo", null
         );
 
-        when(expedienteRepository.findById(1L)).thenReturn(Optional.of(expediente));
-        when(depositoRepository.findByNumeroDeposito("DEP-2024-0001")).thenReturn(Optional.of(deposito));
+        for (RegistrarDepositoRequest req : List.of(conBeneficiario, sinBeneficiario)) {
+            assertThatThrownBy(() -> depositoService.registrar(req, idUsuario, "127.0.0.1"))
+                .isInstanceOf(EstadoInvalidoException.class)
+                .hasMessageContaining("retirado")
+                .hasMessageContaining("ALTA_DEPOSITO");
+        }
 
-        assertThatThrownBy(() -> depositoService.registrar(req, idUsuario, "127.0.0.1"))
-            .isInstanceOf(DataIntegrityViolationException.class);
-
-        verify(depositoRepository, never()).save(any());
-    }
-
-    @Test
-    @DisplayName("Registrar depósito con beneficiario sin asociación activa debe lanzar AsociacionNoActivaException")
-    void registrar_beneficiarioSinAsociacion_lanzaExcepcion() {
-        RegistrarDepositoRequest req = new RegistrarDepositoRequest(
-            1L, 10L, "DEP-2024-0001", "Empresa ABC", "PEN",
-            new BigDecimal("1500.00"), Instant.now(),
-            "1er Juzgado", "Sec", "Dem", "Ddo", null
-        );
-
-        when(expedienteRepository.findById(1L)).thenReturn(Optional.of(expediente));
-        when(depositoRepository.findByNumeroDeposito("DEP-2024-0001")).thenReturn(Optional.empty());
-        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(beneficiario));
-        when(asociacionRepository.findAsociacionVigenteParaConsulta(eq(1L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
-            .thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> depositoService.registrar(req, idUsuario, "127.0.0.1"))
-            .isInstanceOf(AsociacionNoActivaException.class);
-
-        verify(depositoRepository, never()).save(any());
+        verifyNoInteractions(depositoRepository, versionRepository, historialRepository, expedienteRepository,
+            beneficiarioRepository, asociacionRepository, auditoria, outboxService);
     }
 
     @Test

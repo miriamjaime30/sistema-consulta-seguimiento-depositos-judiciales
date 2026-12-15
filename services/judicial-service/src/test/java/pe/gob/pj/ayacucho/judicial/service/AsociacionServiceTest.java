@@ -81,7 +81,7 @@ class AsociacionServiceTest {
     @Test
     @DisplayName("Crear asociación válida debe persistir como ACTIVO y registrar auditoría")
     void crear_valida_persisteYAudita() {
-        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 20L, "DEMANDANTE", null, null, "Observacion");
+        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 20L, "DEMANDANTE", null, null, "Observacion", "00100-2024-0-AYAC-JR-FA-01", "TESTDNI1");
 
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(beneficiario));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(expediente));
@@ -102,7 +102,7 @@ class AsociacionServiceTest {
     @Test
     @DisplayName("Crear asociación duplicada activa debe lanzar AsociacionDuplicadaException")
     void crear_duplicadaActiva_lanzaExcepcion() {
-        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 20L, "DEMANDANTE", null, null, null);
+        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 20L, "DEMANDANTE", null, null, null, "00100-2024-0-AYAC-JR-FA-01", "TESTDNI1");
 
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(beneficiario));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(expediente));
@@ -117,7 +117,7 @@ class AsociacionServiceTest {
     @Test
     @DisplayName("Crear asociación con beneficiario inexistente debe lanzar BeneficiarioNotFoundException")
     void crear_beneficiarioInexistente_lanzaExcepcion() {
-        CrearAsociacionRequest req = new CrearAsociacionRequest(999L, 20L, "DEMANDANTE", null, null, null);
+        CrearAsociacionRequest req = new CrearAsociacionRequest(999L, 20L, "DEMANDANTE", null, null, null, "00100-2024-0-AYAC-JR-FA-01", "TESTDNI1");
         when(beneficiarioRepository.findById(999L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> asociacionService.crear(req, idUsuario, "127.0.0.1"))
@@ -127,7 +127,7 @@ class AsociacionServiceTest {
     @Test
     @DisplayName("Crear asociación con expediente inexistente debe lanzar ExpedienteNotFoundException")
     void crear_expedienteInexistente_lanzaExcepcion() {
-        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 999L, "DEMANDANTE", null, null, null);
+        CrearAsociacionRequest req = new CrearAsociacionRequest(10L, 999L, "DEMANDANTE", null, null, null, "00100-2024-0-AYAC-JR-FA-01", "TESTDNI1");
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(beneficiario));
         when(expedienteRepository.findById(999L)).thenReturn(Optional.empty());
 

@@ -30,14 +30,18 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
 
     const trimmed = query.trim()
     if (!trimmed) {
-      setError('Por favor ingrese el número o identificador del expediente.')
+      setError(
+        allowNumeroSearch
+          ? 'Ingrese el número de expediente o su código interno.'
+          : 'Ingrese el código interno del expediente.'
+      )
       return
     }
 
     if (/^\d+$/.test(trimmed)) {
       const parsedId = Number.parseInt(trimmed, 10)
       if (!Number.isSafeInteger(parsedId) || parsedId <= 0) {
-        setError('El identificador numérico del expediente debe ser un entero positivo válido.')
+        setError('El código interno debe ser un número entero mayor que cero.')
         return
       }
       onSearch(parsedId)
@@ -49,7 +53,11 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
       return
     }
 
-    setError('Ingrese un ID numérico válido (ej. 120501) o un número oficial de expediente (ej. 00123-2024-0-0501-JR-CI-01).')
+    setError(
+      allowNumeroSearch
+        ? 'Ingrese un número de expediente válido (por ejemplo, 00123-2024-0-0501-JR-CI-01) o un código interno (por ejemplo, 120501).'
+        : 'Ingrese un código interno válido (por ejemplo, 120501).'
+    )
   }
 
   return (
@@ -57,7 +65,7 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
       <form onSubmit={handleSubmit} style={{ width: '100%' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           <label htmlFor="expediente-search-input" style={{ fontSize: '0.9rem', fontWeight: 600 }}>
-            Número o Código de Expediente Judicial
+            {allowNumeroSearch ? 'Número de expediente o código interno' : 'Código interno del expediente'}
           </label>
 
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -71,7 +79,7 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
                   setQuery(e.target.value)
                   if (error) setError(null)
                 }}
-                placeholder="Ejemplo: 120501 ó 00123-2024-0-0501-JR-CI-01"
+                placeholder={allowNumeroSearch ? 'Ejemplo: 00123-2024-0-0501-JR-CI-01 o 120501' : 'Ejemplo: 120501'}
                 aria-invalid={error ? 'true' : 'false'}
                 aria-describedby={error ? 'search-error' : 'search-help'}
                 enterKeyHint="search"
@@ -98,8 +106,8 @@ export const ExpedienteSearch: React.FC<ExpedienteSearchProps> = ({
 
           <div id="search-help" style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>
             {allowNumeroSearch
-              ? 'Ingrese el identificador asignado por la Corte Superior de Justicia de Ayacucho.'
-              : 'Ingrese el identificador numérico de la causa (la búsqueda por número oficial requiere el permiso EXPEDIENTE_CONSULTAR).'}
+              ? 'Ingrese el número de expediente asignado por la Corte Superior de Justicia de Ayacucho o su código interno.'
+              : 'Ingrese el código interno del expediente. Su cuenta no permite buscar por número de expediente.'}
           </div>
 
           {error && (

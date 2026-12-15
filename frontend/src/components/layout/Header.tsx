@@ -13,6 +13,7 @@ import {
   Banknote,
   UserCheck,
   UserCog,
+  UserRound,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { Badge } from '../common/Badge'
@@ -27,7 +28,7 @@ export const Header: React.FC = () => {
   const handleLogout = () => {
     logout()
     setMobileMenuOpen(false)
-    navigate('/login')
+    navigate('/login', { replace: true, state: null })
   }
 
   // Coherencia estricta con AppRoutes.tsx y @PreAuthorize del backend
@@ -51,6 +52,7 @@ export const Header: React.FC = () => {
     <header style={{ borderBottom: '1px solid var(--pj-border)', backgroundColor: 'var(--pj-paper)' }}>
       {/* Barra superior de advertencia académica e identidad institucional */}
       <div
+        className="pj-header-strip"
         style={{
           backgroundColor: 'var(--pj-slate-dark)',
           color: '#ffffff',
@@ -72,24 +74,6 @@ export const Header: React.FC = () => {
           <span style={{ color: '#d1cbc0' }}>Corte Superior de Justicia de Ayacucho</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          <span
-            style={{
-              display: 'inline-block',
-              backgroundColor: 'rgba(255, 255, 255, 0.12)',
-              border: '1px solid rgba(255, 255, 255, 0.25)',
-              borderRadius: '2px',
-              padding: '0.1rem 0.5rem',
-              fontSize: '0.725rem',
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: '#f5f2eb',
-              fontWeight: 500,
-            }}
-          >
-            Prototipo académico no oficial
-          </span>
-        </div>
       </div>
 
       {/* Cabecera Principal */}
@@ -134,7 +118,7 @@ export const Header: React.FC = () => {
               ) : (
                 <div
                   data-testid="institutional-logo-fallback"
-                  title="Logotipo oficial pendiente (frontend/public/assets/logo-pj.png)"
+                  title="Corte Superior de Justicia de Ayacucho"
                   style={{
                     width: '42px',
                     height: '42px',
@@ -185,15 +169,7 @@ export const Header: React.FC = () => {
             <Link
               to="/"
               aria-current={pathname === '/' ? 'page' : undefined}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                color: 'var(--pj-slate)',
-                textDecoration: 'none',
-              }}
+              className="pj-nav-link"
             >
               <Search size={16} aria-hidden="true" />
               <span>Inicio</span>
@@ -203,15 +179,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/portal"
                 aria-current={pathname === '/portal' ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <UserCheck size={16} aria-hidden="true" />
                 <span>Mi Portal</span>
@@ -222,15 +190,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/portal/expedientes"
                 aria-current={pathname.startsWith('/portal/expedientes') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <FolderOpen size={16} aria-hidden="true" />
                 <span>Mis Expedientes</span>
@@ -241,15 +201,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/portal/depositos"
                 aria-current={pathname.startsWith('/portal/depositos') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <Banknote size={16} aria-hidden="true" />
                 <span>Mis Depósitos</span>
@@ -260,15 +212,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/portal/perfil"
                 aria-current={pathname.startsWith('/portal/perfil') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <UserCog size={16} aria-hidden="true" />
                 <span>Mi Perfil y Seguridad</span>
@@ -279,18 +223,10 @@ export const Header: React.FC = () => {
               <Link
                 to="/seguimiento"
                 aria-current={pathname.startsWith('/seguimiento') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <FileText size={16} aria-hidden="true" />
-                <span>{isAuthenticated ? 'Trazabilidad de Reportes' : 'Consulta Ciudadana'}</span>
+                <span>Consultar expedientes</span>
               </Link>
             )}
 
@@ -298,15 +234,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/judicial"
                 aria-current={pathname.startsWith('/judicial') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <Shield size={16} aria-hidden="true" />
                 <span>Área Judicial</span>
@@ -317,15 +245,7 @@ export const Header: React.FC = () => {
               <Link
                 to="/admin"
                 aria-current={pathname.startsWith('/admin') ? 'page' : undefined}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: 'var(--pj-slate)',
-                  textDecoration: 'none',
-                }}
+                className="pj-nav-link"
               >
                 <Shield size={16} aria-hidden="true" />
                 <span>Administración</span>
@@ -337,14 +257,19 @@ export const Header: React.FC = () => {
             {/* Estado de Autenticación */}
             {isAuthenticated && user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <div style={{ textAlign: 'right', lineHeight: 1.2 }}>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--pj-slate-dark)' }}>
-                    {user.username}
-                  </div>
-                  <div style={{ marginTop: '0.15rem' }}>
-                    <Badge variant={isAdmin ? 'danger' : 'info'}>
-                      {user.roles[0]?.replace('ROLE_', '') || 'USUARIO'}
-                    </Badge>
+                <div className="pj-user-chip">
+                  <span className="pj-user-chip__icon" aria-hidden="true">
+                    <UserRound size={16} />
+                  </span>
+                  <div style={{ textAlign: 'right', lineHeight: 1.2 }}>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--pj-slate-dark)' }}>
+                      {user.username}
+                    </div>
+                    <div style={{ marginTop: '0.15rem' }}>
+                      <Badge variant={isAdmin ? 'danger' : 'info'}>
+                        {user.roles[0]?.replace('ROLE_', '') || 'USUARIO'}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
 
@@ -366,7 +291,7 @@ export const Header: React.FC = () => {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
               >
                 <LogIn size={15} aria-hidden="true" />
-                <span>Acceso Institucional</span>
+                <span>Iniciar sesión</span>
               </Link>
             )}
           </nav>
@@ -412,6 +337,7 @@ export const Header: React.FC = () => {
               to="/"
               aria-current={pathname === '/' ? 'page' : undefined}
               onClick={() => setMobileMenuOpen(false)}
+              className="pj-nav-mobile-link"
               style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
             >
               Inicio
@@ -421,6 +347,7 @@ export const Header: React.FC = () => {
                 to="/portal"
                 aria-current={pathname === '/portal' ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Mi Portal
@@ -431,6 +358,7 @@ export const Header: React.FC = () => {
                 to="/portal/expedientes"
                 aria-current={pathname.startsWith('/portal/expedientes') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Mis Expedientes
@@ -441,6 +369,7 @@ export const Header: React.FC = () => {
                 to="/portal/depositos"
                 aria-current={pathname.startsWith('/portal/depositos') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Mis Depósitos
@@ -451,6 +380,7 @@ export const Header: React.FC = () => {
                 to="/portal/perfil"
                 aria-current={pathname.startsWith('/portal/perfil') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Mi Perfil y Seguridad
@@ -461,9 +391,10 @@ export const Header: React.FC = () => {
                 to="/seguimiento"
                 aria-current={pathname.startsWith('/seguimiento') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
-                {isAuthenticated ? 'Trazabilidad de Reportes' : 'Consulta Ciudadana'}
+                Consultar expedientes
               </Link>
             )}
             {isJudicial && (
@@ -471,6 +402,7 @@ export const Header: React.FC = () => {
                 to="/judicial"
                 aria-current={pathname.startsWith('/judicial') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Área Judicial
@@ -481,6 +413,7 @@ export const Header: React.FC = () => {
                 to="/admin"
                 aria-current={pathname.startsWith('/admin') ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
+                className="pj-nav-mobile-link"
                 style={{ fontSize: '0.9rem', paddingBlock: '0.35rem', color: 'var(--pj-slate)' }}
               >
                 Administración
@@ -501,7 +434,7 @@ export const Header: React.FC = () => {
                   className="pj-btn pj-btn-primary pj-btn-sm"
                   style={{ width: '100%', textAlign: 'center' }}
                 >
-                  Acceso Institucional
+                  Iniciar sesión
                 </Link>
               )}
             </div>

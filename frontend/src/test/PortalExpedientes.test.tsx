@@ -159,7 +159,9 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
     fireEvent.change(screen.getByLabelText(/Ordenar por:/i), { target: { value: 'anio,desc' } })
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403\)/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/Su cuenta no tiene autorización/i)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden/i)
     })
     expect(screen.queryByText('00102-2026-0-0501-JR-FC-02')).not.toBeInTheDocument()
   })
@@ -251,7 +253,8 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/no existe o no cuenta con una asociación activa/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/No encontramos este expediente entre los que puede consultar/i)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/asociación|HTTP|404/i)
     })
   })
 
@@ -304,7 +307,8 @@ describe('Unit 3: Portal Home, Mis Expedientes y Detalle de Expediente', () => {
     fireEvent.change(screen.getByLabelText(/Ordenar por:/i), { target: { value: 'anio,desc' } })
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo de conexión temporal/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('No se pudo conectar con el sistema. Inténtelo nuevamente.')
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/Fallo de conexión temporal|internet/i)
       expect(screen.getByRole('alert')).toHaveTextContent(/última consulta exitosa previa/i)
       expect(screen.getByText('Datos previos — No corresponden a la consulta actual')).toBeInTheDocument()
       expect(screen.getByText('00101-PREVIO')).toBeInTheDocument()

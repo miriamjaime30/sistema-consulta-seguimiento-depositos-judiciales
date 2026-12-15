@@ -76,6 +76,26 @@ public class UserController {
         return ResponseEntity.ok(page);
     }
 
+    /**
+     * TASK-UX-03 (H): GET /api/v1/users/referencias?ids={uuid},{uuid} — referencias legibles (solo el nombre para
+     * mostrar; TASK-UX-03C (D3): sin nombre de usuario) de los actores de la trazabilidad judicial. Disponible para
+     * el personal judicial que consulta esa trazabilidad; admite hasta {@value #MAX_REFERENCIAS} identificadores
+     * por consulta y nunca revela cuentas que solo son de beneficiario.
+     */
+    @GetMapping("/referencias")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR', 'ASOCIACION_CONSULTAR', "
+            + "'ASOCIACION_REVOCAR_SOLICITAR', 'ASOCIACION_REVOCAR_VALIDAR', 'EXPEDIENTE_CONSULTAR')")
+    public ResponseEntity<java.util.List<pe.gob.pj.ayacucho.identity.dto.user.UserReferenceResponse>> getUserReferences(
+            @org.springframework.web.bind.annotation.RequestParam("ids") java.util.List<UUID> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > MAX_REFERENCIAS) {
+            throw new IllegalArgumentException(
+                    "Indique entre 1 y " + MAX_REFERENCIAS + " identificadores de usuario");
+        }
+        return ResponseEntity.ok(userService.getUserReferences(ids));
+    }
+
+    static final int MAX_REFERENCIAS = 50;
+
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<UserResponse> getUserById(@PathVariable UUID id) {

@@ -47,12 +47,15 @@ describe('TimelineView (Alineado con ExpedienteVersionDto.java)', () => {
   it('debe renderizar el historial de versiones usando el campo real version del DTO', () => {
     render(<TimelineView timeline={mockTimeline} />)
 
-    expect(screen.getByText('Línea de Tiempo Jurisdiccional')).toBeInTheDocument()
-    expect(screen.getByText('2 evento(s) registrado(s)')).toBeInTheDocument()
-    expect(screen.getByText('v1')).toBeInTheDocument()
-    expect(screen.getByText('v2')).toBeInTheDocument()
-    expect(screen.getAllByText('EN_TRAMITE').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('EN_EJECUCION').length).toBeGreaterThan(0)
+    expect(screen.getByText('Historial del expediente')).toBeInTheDocument()
+    expect(screen.getByText('2 actualizaciones registradas')).toBeInTheDocument()
+    expect(screen.getByText('Actualización N.º 1')).toBeInTheDocument()
+    expect(screen.getByText('Actualización N.º 2')).toBeInTheDocument()
+    expect(screen.getByText('En trámite')).toBeInTheDocument()
+    expect(screen.getByText('En ejecución')).toBeInTheDocument()
+    // Códigos crudos y estado interno de procesamiento no visibles.
+    expect(screen.queryByText(/EN_TRAMITE|EN_EJECUCION|PROCESADO/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^v[0-9]+$/)).not.toBeInTheDocument()
   })
 
   it('debe alertar ante discontinuidad causal (gaps en versiones)', () => {
@@ -65,7 +68,7 @@ describe('TimelineView (Alineado con ExpedienteVersionDto.java)', () => {
     render(<TimelineView timeline={gapTimeline} />)
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(screen.getByText(/Discontinuidad causal detectada/i)).toBeInTheDocument()
-    expect(screen.getByText(/Faltan las versiones 3, 4/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Historial incompleto: faltan 2 actualizaciones del expediente en el historial registrado.')
+    expect(screen.queryByText(/causal|proyección|versiones/i)).not.toBeInTheDocument()
   })
 })

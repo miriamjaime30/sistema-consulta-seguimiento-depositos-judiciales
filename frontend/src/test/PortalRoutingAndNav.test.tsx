@@ -57,7 +57,7 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
     // No deben exponerse áreas internas ni Bloque B
     expect(screen.queryByText('Área Judicial')).not.toBeInTheDocument()
     expect(screen.queryByText('Administración')).not.toBeInTheDocument()
-    expect(screen.queryByText('Trazabilidad de Reportes')).not.toBeInTheDocument()
+    expect(screen.queryByText('Consultar expedientes')).not.toBeInTheDocument()
     expect(screen.queryByText(/Constancias/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Notificaciones/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Reportes PDF/i)).not.toBeInTheDocument()
@@ -137,7 +137,8 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
     expect(screen.queryByText('Mi Portal')).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -161,8 +162,9 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Permiso Insuficiente \(HTTP 403 Forbidden\)/i)
-    expect(screen.getByText(/BENEFICIARIO_DEPOSITO_CONSULTAR/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
+    expect(screen.queryByText(/BENEFICIARIO_DEPOSITO_CONSULTAR/i)).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -183,7 +185,8 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
     unmount()
 
     render(
@@ -193,7 +196,8 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
   })
 
   it('LoginPage redirige automáticamente a /portal cuando inicia sesión un BENEFICIARIO y enlaza /recuperar-contrasena', async () => {
@@ -234,13 +238,13 @@ describe('Unit 2: Rutas, Navegación y RBAC del Portal del Beneficiario', () => 
       '/recuperar-contrasena'
     )
 
-    fireEvent.change(screen.getByLabelText(/Usuario Institucional o Correo/i), {
+    fireEvent.change(screen.getByLabelText(/Usuario o correo electrónico/i), {
       target: { value: 'benef.uno' },
     })
     fireEvent.change(screen.getByLabelText(/^Contraseña/i), {
       target: { value: 'ClaveBenef#2026' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }))
 
     await waitFor(() => {
       expect(screen.getByTestId('watched-path')).toHaveTextContent('/portal')

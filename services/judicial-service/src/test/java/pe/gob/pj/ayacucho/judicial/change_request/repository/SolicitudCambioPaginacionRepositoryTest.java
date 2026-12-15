@@ -189,4 +189,176 @@ class SolicitudCambioPaginacionRepositoryTest {
         assertThat(resp1.content()).extracting(SolicitudCambioResponse::idSolicitudCambio)
             .containsExactlyElementsOf(idsEsperados.subList(10, 15));
     }
+
+    // ── TASK-77K: cero N+1 con depósitos y expedientes distintos por fila ──────────────────────────────
+
+    private Expediente nuevoExpediente(int n) {
+        return expedienteRepository.save(Expediente.builder()
+            .numeroExpediente(String.format("%05d-2026-0-AYAC-JR-FA-01", 200 + n))
+            .anio(2026)
+            .codigoDistritoJudicial("AYAC")
+            .tipoOrgano("JR")
+            .especialidad("FA")
+            .numeroJuzgado("01")
+            .estado("EN_TRAMITE")
+            .materia("ALIMENTOS")
+            .build());
+    }
+
+    private DepositoJudicial nuevoDeposito(Expediente exp, int n) {
+        return depositoRepository.save(DepositoJudicial.builder()
+            .expediente(exp)
+            .numeroDeposito(String.format("DEP-77K-%04d", n))
+            .depositante("Depositante " + n)
+            .moneda("PEN")
+            .monto(new BigDecimal("100.00"))
+            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO)
+            .fechaEmision(Instant.parse("2026-11-20T09:00:00Z"))
+            .build());
+    }
+
+    private Statistics estadisticasLimpias() {
+        entityManager.flush();
+        entityManager.clear();
+        Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
+        return stats;
+    }
+
+    @Test
+    @DisplayName("TASK-77K: bandeja paginada con depósitos/expedientes distintos y ALTA sin depósito: <= 2 SQL y datos íntegros")
+    void paginacionConRelacionesDistintas_sinNPlusOneYDatosIntegros() {
+        Instant t0 = Instant.parse("2026-11-26T10:00:00Z");
+        UUID reg = UUID.randomUUID();
+        java.util.Map<Long, String[]> esperado = new java.util.LinkedHashMap<>(); // id -> {numeroExpediente, numeroDeposito}
+        List<Long> ids = new ArrayList<>();
+
+        for (int i = 0; i < 6; i++) {
+            Expediente exp = nuevoExpediente(i);
+            DepositoJudicial dep = nuevoDeposito(exp, i);
+            SolicitudCambio s = solicitudRepository.save(SolicitudCambio.builder()
+                .deposito(dep)
+                .expediente(exp)
+                .idUsuarioRegistra(reg)
+                .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+                .datosAnteriores("{\"idDeposito\":" + dep.getIdDeposito() + ",\"secretario\":\"Sec " + i
+                    + "\",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":null}")
+                .datosPropuestos("{\"secretario\":\"Nuevo " + i + "\",\"motivoCambio\":\"m\"}")
+                .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+                .fechaRegistro(t0.plusSeconds(i))
+                .build());
+            ids.add(s.getIdSolicitudCambio());
+            esperado.put(s.getIdSolicitudCambio(), new String[] {exp.getNumeroExpediente(), dep.getNumeroDeposito()});
+        }
+        for (int i = 6; i < 8; i++) {
+            Expediente exp = nuevoExpediente(i);
+            SolicitudCambio alta = solicitudRepository.save(SolicitudCambio.builder()
+                .expediente(exp)
+                .idUsuarioRegistra(reg)
+                .tipoCambio(TipoCambio.ALTA_DEPOSITO)
+                .datosPropuestos("{\"numeroDeposito\":\"DEP-77K-ALTA-" + i + "\"}")
+                .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+                .fechaRegistro(t0.plusSeconds(i))
+                .build());
+            ids.add(alta.getIdSolicitudCambio());
+            esperado.put(alta.getIdSolicitudCambio(), new String[] {exp.getNumeroExpediente(), null});
+        }
+
+        var sort = Sort.by(Sort.Order.asc("fechaRegistro"), Sort.Order.asc("idSolicitudCambio"));
+        var tipos = EnumSet.of(TipoCambio.ALTA_DEPOSITO, TipoCambio.MODIFICACION_DEPOSITO, TipoCambio.ANULACION_DEPOSITO);
+
+        // Página completa: todas las filas con relaciones distintas en una sola consulta + COUNT.
+        Statistics stats = estadisticasLimpias();
+        Page<SolicitudCambio> pagina = solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(
+            EstadoSolicitud.PENDIENTE, tipos, PageRequest.of(0, 20, sort));
+        List<SolicitudCambioResponse> filas = pagina.map(SolicitudCambioResponse::from).getContent();
+
+        // Sin el grafo serían 2 + 6 depósitos + 8 expedientes = 16 sentencias.
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2L);
+        assertThat(stats.getEntityFetchCount()).isZero();
+        assertThat(pagina.getTotalElements()).isEqualTo(8L);
+        assertThat(filas).extracting(SolicitudCambioResponse::idSolicitudCambio).containsExactlyElementsOf(ids);
+        for (SolicitudCambioResponse dto : filas) {
+            String[] numeros = esperado.get(dto.idSolicitudCambio());
+            assertThat(dto.numeroExpediente()).as("numeroExpediente de #%s", dto.idSolicitudCambio()).isEqualTo(numeros[0]);
+            assertThat(dto.numeroDeposito()).as("numeroDeposito de #%s", dto.idSolicitudCambio()).isEqualTo(numeros[1]);
+            assertThat(dto.idExpediente()).isNotNull();
+            if (dto.tipoCambio() == TipoCambio.ALTA_DEPOSITO) {
+                assertThat(dto.idDeposito()).isNull();
+                assertThat(dto.datosAnteriores()).isNull();
+            } else {
+                assertThat(dto.idDeposito()).isNotNull();
+                // Instantánea depurada para la revisión de cuatro ojos: sin identificadores internos.
+                assertThat(dto.datosAnteriores()).contains("\"secretario\"").contains("\"tieneProveido\":false")
+                    .doesNotContain("idDeposito");
+            }
+            assertThat(dto.datosPropuestos()).isNotBlank();
+        }
+
+        // Páginas pequeñas: cada una <= 2 SQL, sin duplicados ni pérdidas y con el orden FIFO estable.
+        List<Long> recorridos = new ArrayList<>();
+        for (int p = 0; p < 3; p++) {
+            Statistics s = estadisticasLimpias();
+            Page<SolicitudCambio> pag = solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(
+                EstadoSolicitud.PENDIENTE, tipos, PageRequest.of(p, 3, sort));
+            List<SolicitudCambioResponse> contenido = pag.map(SolicitudCambioResponse::from).getContent();
+            assertThat(s.getPrepareStatementCount()).as("página %s", p).isLessThanOrEqualTo(2L);
+            assertThat(s.getEntityFetchCount()).isZero();
+            assertThat(pag.getTotalPages()).isEqualTo(3);
+            contenido.forEach(dto -> assertThat(dto.numeroExpediente()).isEqualTo(esperado.get(dto.idSolicitudCambio())[0]));
+            recorridos.addAll(contenido.stream().map(SolicitudCambioResponse::idSolicitudCambio).toList());
+        }
+        assertThat(recorridos).containsExactlyElementsOf(ids);
+    }
+
+    @Test
+    @DisplayName("TASK-77K: historiales por depósito y por asociación se mapean en una sola consulta con datos íntegros")
+    void historiales_sinNPlusOneYDatosIntegros() {
+        UUID reg = UUID.randomUUID();
+        Instant t0 = Instant.parse("2026-11-27T10:00:00Z");
+        for (int i = 0; i < 3; i++) {
+            solicitudRepository.save(SolicitudCambio.builder()
+                .deposito(deposito)
+                .expediente(expediente)
+                .idUsuarioRegistra(reg)
+                .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+                .datosPropuestos("{\"seq\":" + i + "}")
+                .estadoSolicitud(EstadoSolicitud.RECHAZADA)
+                .fechaRegistro(t0.plusSeconds(i))
+                .build());
+            solicitudRepository.save(SolicitudCambio.builder()
+                .expediente(expediente)
+                .beneficiarioExpediente(asociacion)
+                .idUsuarioRegistra(reg)
+                .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
+                .datosPropuestos("{\"motivo\":\"m" + i + "\"}")
+                .estadoSolicitud(EstadoSolicitud.RECHAZADA)
+                .fechaRegistro(t0.plusSeconds(i))
+                .build());
+        }
+
+        Statistics stats = estadisticasLimpias();
+        List<SolicitudCambioResponse> porDeposito = solicitudRepository
+            .findByDeposito_IdDepositoOrderByFechaRegistroDesc(deposito.getIdDeposito())
+            .stream().map(SolicitudCambioResponse::from).toList();
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+        assertThat(stats.getEntityFetchCount()).isZero();
+        assertThat(porDeposito).hasSize(3).allSatisfy(dto -> {
+            assertThat(dto.numeroDeposito()).isEqualTo("DEP-2026-0001");
+            assertThat(dto.numeroExpediente()).isEqualTo("00100-2026-0-AYAC-JR-FA-01");
+        });
+
+        stats = estadisticasLimpias();
+        List<SolicitudCambioResponse> porAsociacion = solicitudRepository
+            .findByBeneficiarioExpediente_IdRelacionOrderByFechaRegistroDesc(asociacion.getIdRelacion())
+            .stream().map(SolicitudCambioResponse::from).toList();
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(1L);
+        assertThat(stats.getEntityFetchCount()).isZero();
+        assertThat(porAsociacion).hasSize(3).allSatisfy(dto -> {
+            assertThat(dto.idRelacion()).isEqualTo(asociacion.getIdRelacion());
+            assertThat(dto.numeroExpediente()).isEqualTo("00100-2026-0-AYAC-JR-FA-01");
+            assertThat(dto.numeroDeposito()).isNull();
+            assertThat(dto.idDeposito()).isNull();
+        });
+    }
 }

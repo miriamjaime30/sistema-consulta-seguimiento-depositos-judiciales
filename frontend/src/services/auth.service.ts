@@ -14,6 +14,7 @@ import {
   REFRESH_TOKEN_STORAGE_KEY,
   decodeJwtPayload,
 } from './api.client'
+import { limpiarCacheReferenciasUsuario } from './referenciasUsuario.service'
 
 /**
  * Servicio cliente de autenticación para identity-service (vía API Gateway).
@@ -32,6 +33,7 @@ export class AuthService {
   async login(credentials: LoginRequest): Promise<AuthTokenResponse> {
     const response = await apiClient.post<AuthTokenResponse>('/auth/login', credentials)
     if (response?.accessToken) {
+      limpiarCacheReferenciasUsuario()
       apiClient.storeTokens(response.accessToken, response.refreshToken)
     }
     return response
@@ -58,6 +60,7 @@ export class AuthService {
       accessToken = sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
       refreshToken = sessionStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
       apiClient.clearTokens()
+      limpiarCacheReferenciasUsuario()
     } catch {
       return
     }
@@ -83,6 +86,7 @@ export class AuthService {
    */
   clearLocalSession(): void {
     apiClient.clearTokens()
+    limpiarCacheReferenciasUsuario()
   }
 
   getToken(): string | null {

@@ -297,3 +297,1180 @@ input:disabled, select:disabled, textarea:disabled {
     padding-inline: 1rem;
   }
 }
+
+/* =====================================================================
+   Rediseño visual institucional — Etapa 1
+   Clases preparatorias SIN USO todavía. Solo selectores nuevos con
+   prefijos que no existían; no se modifica ninguna regla anterior.
+   ===================================================================== */
+
+/* --- Marco inmersivo (aplicado por MainLayout desde la etapa 2) ------- */
+/* Etapa 2: el ancho completo solo se activa si la página lo solicita con
+   `.pj-bleed` en su elemento raíz. Sin ella, la ruta inmersiva se ve igual
+   que hoy. Navegadores sin soporte de :has() conservan el aspecto estándar. */
+.pj-shell--immersive:has(> .container > .pj-bleed) {
+  padding-block: 0;
+}
+
+.pj-shell--immersive:has(> .container > .pj-bleed) > .container {
+  max-width: none;
+  padding-inline: 0;
+}
+
+/* --- Bloque principal de la portada --------------------------------- */
+.pj-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--pj-on-ink);
+  background-color: var(--pj-ink);
+  background-image:
+    radial-gradient(120% 90% at 100% 0%, rgba(139, 29, 36, 0.38) 0%, rgba(139, 29, 36, 0) 60%),
+    repeating-radial-gradient(circle at 85% 40%, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 14px);
+  padding-block: var(--space-16);
+  border-bottom: 3px solid var(--pj-crimson);
+}
+
+.pj-hero__inner {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--space-6);
+  display: grid;
+  gap: var(--space-8);
+  align-items: center;
+}
+
+.pj-hero__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--pj-on-ink-muted);
+}
+
+.pj-hero h1,
+.pj-hero h2,
+.pj-hero h3,
+.pj-hero__title {
+  color: var(--pj-on-ink);
+}
+
+.pj-hero__title {
+  font-family: var(--font-editorial);
+  font-size: var(--fs-3xl);
+  line-height: var(--lh-tight);
+  letter-spacing: -0.015em;
+  max-width: 20ch;
+}
+
+.pj-hero p,
+.pj-hero__lead {
+  color: var(--pj-on-ink-muted);
+}
+
+.pj-hero__lead {
+  font-size: 1.08rem;
+  line-height: var(--lh-body);
+  max-width: 60ch;
+}
+
+.pj-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.pj-hero :focus-visible {
+  outline-color: var(--pj-on-ink);
+}
+
+@media (min-width: 1024px) {
+  .pj-hero__inner {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+
+  .pj-hero__title {
+    font-size: var(--fs-4xl);
+  }
+}
+
+@media (max-width: 640px) {
+  .pj-hero {
+    padding-block: var(--space-10);
+  }
+
+  .pj-hero__inner {
+    padding-inline: var(--space-4);
+  }
+
+  .pj-hero__title {
+    font-size: var(--fs-2xl);
+  }
+}
+
+/* --- Encabezado común de las áreas de trabajo ----------------------- */
+.pj-masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-5);
+  margin-bottom: var(--space-6);
+  border-bottom: 1px solid var(--pj-border);
+}
+
+.pj-masthead__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--pj-crimson);
+}
+
+.pj-masthead__title {
+  font-size: var(--fs-2xl);
+  line-height: var(--lh-snug);
+}
+
+.pj-masthead__meta {
+  margin-top: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--pj-slate-light);
+}
+
+.pj-masthead__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* --- Barra de pestañas segmentada ----------------------------------- */
+.pj-tabbar {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--pj-border);
+  margin-bottom: var(--space-8);
+}
+
+.pj-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--pj-slate);
+  background-color: transparent;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  box-shadow: inset 0 -2px 0 transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pj-tab:hover {
+  color: var(--pj-crimson-dark);
+  background-color: var(--pj-crimson-50);
+}
+
+.pj-tab[aria-selected="true"],
+.pj-tab[aria-current="page"] {
+  color: var(--pj-crimson);
+  background-color: var(--pj-paper);
+  box-shadow: inset 0 -3px 0 var(--pj-crimson);
+  font-weight: 700;
+}
+
+/* --- Indicador (KPI) ------------------------------------------------ */
+.pj-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-5) var(--space-6);
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border);
+  border-top: 3px solid var(--pj-crimson);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.pj-kpi__label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--pj-slate-muted);
+}
+
+.pj-kpi__value {
+  font-family: var(--font-editorial);
+  font-size: var(--fs-3xl);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+  font-variant-numeric: tabular-nums;
+  color: var(--pj-slate-dark);
+}
+
+.pj-kpi__note {
+  font-size: var(--fs-xs);
+  color: var(--pj-slate-muted);
+}
+
+.pj-kpi--warning .pj-kpi__value { color: var(--pj-warning); }
+.pj-kpi--danger .pj-kpi__value { color: var(--pj-danger); }
+.pj-kpi--success .pj-kpi__value { color: var(--pj-success); }
+
+/* --- Tarjeta de acceso (portada con sesión) ------------------------- */
+.pj-access-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  color: var(--pj-slate-dark);
+  text-decoration: none;
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border);
+  border-left: 3px solid var(--pj-crimson);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.pj-access-card:hover {
+  color: var(--pj-slate-dark);
+  text-decoration: none;
+  border-color: var(--pj-border-strong);
+  border-left-color: var(--pj-crimson-dark);
+  box-shadow: var(--shadow-raised);
+}
+
+.pj-access-card__title {
+  font-family: var(--font-editorial);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--pj-slate-dark);
+}
+
+.pj-access-card__text {
+  margin-top: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--pj-slate-light);
+}
+
+/* --- Aviso con filete lateral --------------------------------------- */
+/* Complementa a Alert (que ya fija en línea el filete izquierdo y el relleno). */
+.pj-alert--accent {
+  border-top-color: transparent;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  box-shadow: none;
+}
+
+/* --- Movimiento: solo para las clases nuevas ------------------------ */
+@media (prefers-reduced-motion: no-preference) {
+  .pj-tab,
+  .pj-access-card {
+    transition:
+      color var(--dur-fast) var(--ease-standard),
+      background-color var(--dur-fast) var(--ease-standard),
+      border-color var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-base) var(--ease-standard);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pj-tab,
+  .pj-access-card {
+    transition: none;
+  }
+}
+
+/* --- Alto contraste forzado: solo para las clases nuevas ------------ */
+@media (forced-colors: active) {
+  .pj-tab[aria-selected="true"],
+  .pj-tab[aria-current="page"] {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+
+  .pj-kpi,
+  .pj-access-card {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* =====================================================================
+   Rediseño visual institucional — Etapa 2 (marco común)
+   Clases nuevas para MainLayout, Header y Footer. No modifica reglas
+   anteriores a la etapa 1.
+   ===================================================================== */
+
+/* --- Contenedor principal: mismo relleno que el estilo en línea previo -- */
+.pj-main {
+  padding-block: 2rem;
+}
+
+/* --- Franja institucional con filete granate ------------------------- */
+.pj-header-strip {
+  border-bottom: 2px solid var(--pj-crimson);
+}
+
+/* --- Enlaces de la navegación de escritorio -------------------------- */
+/* Mismos valores que los estilos en línea que sustituyen, más el objetivo
+   táctil de 44 px y el indicador de página activa. */
+.pj-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--pj-slate);
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 transparent;
+}
+
+.pj-nav-link:hover {
+  color: var(--pj-crimson-dark);
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 var(--pj-border-strong);
+}
+
+.pj-nav-link[aria-current="page"] {
+  color: var(--pj-crimson);
+  box-shadow: inset 0 -2px 0 var(--pj-crimson);
+}
+
+/* --- Enlaces del menú móvil: indicador de página activa --------------- */
+.pj-nav-mobile-link {
+  display: block;
+  padding-inline: 0.6rem;
+  border-left: 3px solid transparent;
+}
+
+.pj-nav-mobile-link[aria-current="page"] {
+  font-weight: 700;
+  border-left-color: var(--pj-crimson);
+  background-color: var(--pj-crimson-50);
+}
+
+/* --- Chip del usuario autenticado ------------------------------------ */
+.pj-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.3rem 0.75rem 0.3rem 0.4rem;
+  background-color: var(--pj-sand-light);
+  border: 1px solid var(--pj-border);
+  border-radius: var(--radius-pill);
+}
+
+.pj-user-chip__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  color: var(--pj-on-ink);
+  background-color: var(--pj-crimson);
+  border-radius: var(--radius-pill);
+}
+
+/* --- Pie institucional oscuro ---------------------------------------- */
+.pj-footer {
+  color: var(--pj-on-ink-muted);
+  background-color: var(--pj-ink);
+  border-top: 3px solid var(--pj-crimson);
+}
+
+/* Placa clara tras el escudo: el logotipo oficial no se filtra ni recolorea. */
+.pj-footer__logo-plaque {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.35rem 0.5rem;
+  background-color: var(--pj-ivory);
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.pj-footer :focus-visible {
+  outline-color: var(--pj-on-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pj-nav-link {
+    transition:
+      color var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-base) var(--ease-standard);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pj-nav-link {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .pj-nav-link[aria-current="page"],
+  .pj-nav-mobile-link[aria-current="page"] {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+
+  .pj-user-chip {
+    border-color: CanvasText;
+  }
+}
+
+/* =====================================================================
+   Rediseño visual institucional — Etapa 3 (portada institucional)
+   Revisión 3D: portada premium con ilustración arquitectónica vectorial
+   original, nichos en arco e iconografía SVG propia. Revisión 3E:
+   proporciones responsive refinadas. Retiro del aviso de consulta
+   personal del bloque principal. Clases exclusivas
+   de HomePage; no modifica reglas de las etapas anteriores.
+   ===================================================================== */
+
+/* --- Raíz de la portada --------------------------------------------- */
+.pj-home {
+  background-color: var(--pj-ivory);
+}
+
+/* --- Bloque principal ------------------------------------------------ */
+.pj-home-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-block: var(--space-16);
+  background:
+    radial-gradient(42% 58% at 80% 34%, rgba(176, 141, 87, 0.16) 0%, rgba(176, 141, 87, 0) 70%),
+    radial-gradient(48% 60% at 0% 0%, rgba(139, 29, 36, 0.07) 0%, rgba(139, 29, 36, 0) 70%),
+    linear-gradient(180deg, #ffffff 0%, var(--pj-ivory) 100%);
+  border-bottom: 1px solid var(--pj-border);
+}
+
+/* Retícula arquitectónica de líneas verticales finas, desvanecida arriba y abajo. */
+.pj-home-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(43, 48, 58, 0.045) 0 1px, transparent 1px 96px);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 25%, #000 70%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 25%, #000 70%, transparent 100%);
+}
+
+.pj-home-hero__inner {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--space-6);
+  display: grid;
+  gap: var(--space-12);
+  align-items: center;
+}
+
+.pj-home-hero__content {
+  position: relative;
+  z-index: 1;
+}
+
+.pj-home-hero__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0.35rem 0.85rem;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--pj-crimson);
+  background-color: var(--pj-crimson-50);
+  border: 1px solid var(--pj-crimson-100);
+  border-radius: var(--radius-pill);
+}
+
+.pj-home-hero__title {
+  max-width: 20ch;
+  margin-top: var(--space-5);
+  margin-bottom: var(--space-4);
+  font-family: var(--font-editorial);
+  font-size: clamp(2.1rem, 1.2rem + 3.4vw, 3.5rem);
+  line-height: 1.08;
+  letter-spacing: -0.022em;
+  color: var(--pj-slate-dark);
+}
+
+/* Acento granate con subrayado dorado tenue. */
+.pj-home-hero__accent {
+  color: var(--pj-crimson);
+  background-image: linear-gradient(transparent 86%, rgba(176, 141, 87, 0.35) 86%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.pj-home-hero__lead {
+  max-width: 54ch;
+  font-size: 1.125rem;
+  line-height: 1.65;
+  color: var(--pj-slate-light);
+}
+
+.pj-home-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+
+.pj-home-hero__cta,
+.pj-home-hero__secondary {
+  min-height: 50px;
+  padding-inline: var(--space-6);
+}
+
+.pj-home-hero__cta {
+  box-shadow: 0 10px 22px -10px rgba(139, 29, 36, 0.6);
+}
+
+.pj-home-hero__secondary {
+  background-color: var(--pj-paper);
+}
+
+/* --- Ilustración arquitectónica y sello ----------------------------- */
+.pj-home-hero__visual {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 340px;
+  margin-inline: auto;
+}
+
+/* Plano desplazado detrás del ventanal: sensación de capas. */
+.pj-home-hero__visual::before {
+  content: "";
+  position: absolute;
+  inset: 18px -16px -16px 18px;
+  z-index: -1;
+  border: 1px solid rgba(139, 29, 36, 0.22);
+  border-radius: 999px 999px 24px 24px / 220px 220px 24px 24px;
+  background: repeating-linear-gradient(135deg, rgba(176, 141, 87, 0.08) 0 1px, transparent 1px 10px);
+}
+
+.pj-home-hero__figure {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 560 / 440;
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border);
+  border-radius: 999px 999px 24px 24px / 220px 220px 24px 24px;
+  box-shadow:
+    0 0 0 8px rgba(255, 255, 255, 0.75),
+    0 0 0 9px rgba(176, 141, 87, 0.35),
+    0 32px 64px -32px rgba(43, 48, 58, 0.4);
+}
+
+.pj-home-illustration {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pj-home-seal {
+  position: absolute;
+  left: -10px;
+  bottom: -22px;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background-color: var(--pj-paper);
+  box-shadow:
+    0 0 0 6px var(--pj-ivory),
+    0 0 0 7px var(--pj-crimson-100),
+    0 16px 30px -14px rgba(43, 48, 58, 0.45);
+}
+
+.pj-home-seal__logo {
+  display: block;
+  width: 68%;
+  height: auto;
+  object-fit: contain;
+}
+
+/* --- Cuerpo y aviso ------------------------------------------------- */
+.pj-home-body {
+  padding-bottom: var(--space-16);
+}
+
+/* --- Secciones ------------------------------------------------------ */
+.pj-home-section {
+  margin-top: var(--space-16);
+}
+
+.pj-home-section__header {
+  max-width: 70ch;
+  margin-bottom: var(--space-8);
+}
+
+.pj-home-section__title {
+  font-size: clamp(1.5rem, 1.25rem + 0.9vw, 1.95rem);
+}
+
+/* Filete granate con remate dorado. */
+.pj-home-section__title::after {
+  content: "";
+  display: block;
+  width: 56px;
+  height: 3px;
+  margin-top: var(--space-3);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--pj-crimson) 0 70%, var(--pj-gold) 70% 100%);
+}
+
+.pj-home-section__intro {
+  margin-top: var(--space-4);
+  font-size: 1.02rem;
+  line-height: var(--lh-body);
+}
+
+.pj-home-grid {
+  display: grid;
+  gap: var(--space-5);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pj-home-grid--access {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.pj-home-grid--features,
+.pj-home-grid--guarantees {
+  grid-template-columns: 1fr;
+}
+
+/* Nicho en forma de arco para los iconos. */
+.pj-home-niche {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 64px;
+  padding-top: 6px;
+  color: var(--pj-crimson);
+  background: linear-gradient(180deg, var(--pj-crimson-50) 0%, var(--pj-paper) 100%);
+  border: 1px solid var(--pj-crimson-100);
+  border-radius: 28px 28px 8px 8px;
+}
+
+/* --- Tarjetas de acceso (con sesión) -------------------------------- */
+.pj-home-access {
+  border-radius: var(--radius-lg);
+}
+
+.pj-home-access__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pj-home-access__link {
+  align-self: flex-start;
+  margin-top: var(--space-3);
+}
+
+/* --- Cómo funciona (secuencia con distintivos en arco) -------------- */
+.pj-home-timeline {
+  display: grid;
+  gap: var(--space-6);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pj-home-timeline__item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+}
+
+/* Conector vertical en móvil. */
+.pj-home-timeline__item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 66px;
+  bottom: calc(-1 * var(--space-6) + 4px);
+  left: 25px;
+  width: 2px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, var(--pj-crimson-100) 0%, var(--pj-border) 100%);
+}
+
+.pj-home-timeline__number {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 60px;
+  padding-top: 4px;
+  font-family: var(--font-editorial);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--pj-crimson);
+  background: linear-gradient(180deg, var(--pj-paper) 0%, var(--pj-crimson-50) 100%);
+  border: 1.5px solid var(--pj-crimson);
+  border-radius: 26px 26px 6px 6px;
+  box-shadow: 0 0 0 6px var(--pj-ivory);
+}
+
+.pj-home-timeline__body {
+  min-width: 0;
+}
+
+.pj-home-timeline__title {
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-lg);
+}
+
+.pj-home-timeline__text {
+  max-width: 36ch;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+
+/* --- Qué puede consultar (tarjetas en ventanal) --------------------- */
+.pj-home-feature {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: var(--space-8) var(--space-6) var(--space-8);
+  background: linear-gradient(180deg, var(--pj-paper) 0%, var(--pj-paper) 55%, var(--pj-sand-light) 100%);
+  border: 1px solid var(--pj-border);
+  border-radius: 999px 999px 18px 18px / 120px 120px 18px 18px;
+  box-shadow: var(--shadow-subtle);
+}
+
+/* Remate granate en la base de cada ventanal. */
+.pj-home-feature::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -1px;
+  width: 44px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--pj-crimson);
+  transform: translateX(-50%);
+}
+
+.pj-home-feature:hover {
+  border-color: var(--pj-crimson-100);
+  box-shadow: var(--shadow-raised);
+}
+
+.pj-home-feature__title {
+  margin-top: var(--space-5);
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-md);
+}
+
+.pj-home-feature__text {
+  max-width: 30ch;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+
+/* --- Protección de sus datos (panel con emblema) -------------------- */
+.pj-home-guarantees {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-8);
+  background:
+    repeating-linear-gradient(90deg, rgba(139, 29, 36, 0.035) 0 1px, transparent 1px 72px),
+    linear-gradient(135deg, var(--pj-paper) 0%, var(--pj-sand-light) 100%);
+  border: 1px solid var(--pj-border);
+  border-radius: var(--radius-lg);
+}
+
+.pj-home-guarantees::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--pj-crimson) 0%, var(--pj-gold) 55%, rgba(176, 141, 87, 0) 100%);
+}
+
+.pj-home-guarantees__aside {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-5);
+}
+
+.pj-home-guarantees__aside .pj-home-section__title {
+  margin: 0;
+}
+
+.pj-home-guarantees__emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 72px;
+  padding-top: 6px;
+  color: var(--pj-on-ink);
+  background: linear-gradient(180deg, var(--pj-crimson-light) 0%, var(--pj-crimson-dark) 100%);
+  border-radius: 32px 32px 8px 8px;
+  box-shadow: 0 14px 26px -14px rgba(139, 29, 36, 0.7);
+}
+
+.pj-home-guarantee {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.pj-home-guarantee__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  color: var(--pj-crimson);
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-crimson-100);
+  border-radius: 50%;
+  box-shadow: 0 6px 14px -10px rgba(139, 29, 36, 0.5);
+}
+
+.pj-home-guarantee__title {
+  margin-top: var(--space-1);
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-md);
+}
+
+.pj-home-guarantee__text {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+
+/* --- Preguntas frecuentes (details/summary nativos) ----------------- */
+.pj-home-faq {
+  overflow: hidden;
+  background-color: var(--pj-paper);
+  border: 1px solid var(--pj-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-subtle);
+}
+
+.pj-home-faq__item + .pj-home-faq__item {
+  border-top: 1px solid var(--pj-border);
+}
+
+.pj-home-faq__item[open] {
+  box-shadow: inset 3px 0 0 var(--pj-crimson);
+}
+
+.pj-home-faq__question {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 56px;
+  padding: var(--space-4) var(--space-6);
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--pj-slate-dark);
+  list-style: none;
+  cursor: pointer;
+}
+
+.pj-home-faq__question::-webkit-details-marker {
+  display: none;
+}
+
+.pj-home-faq__question:hover {
+  color: var(--pj-crimson-dark);
+  background-color: var(--pj-sand-light);
+}
+
+.pj-home-faq__question:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Indicador circular con flecha (imagen SVG): sin texto que altere el nombre accesible. */
+.pj-home-faq__question::after {
+  content: "";
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--pj-crimson-50)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b1d24' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+  border: 1px solid var(--pj-crimson-100);
+}
+
+.pj-home-faq__item[open] > .pj-home-faq__question::after {
+  transform: rotate(180deg);
+}
+
+.pj-home-faq__answer {
+  max-width: 75ch;
+  padding: 0 var(--space-6) var(--space-6);
+  font-size: 0.95rem;
+  line-height: var(--lh-body);
+}
+
+/* --- Adaptación por anchos ------------------------------------------ */
+@media (min-width: 560px) {
+  .pj-home-grid--features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Móvil estrecho: las tarjetas de consulta pasan a filas compactas (nicho a la izquierda). */
+@media (max-width: 559px) {
+  .pj-home-grid--features {
+    gap: var(--space-3);
+  }
+
+  .pj-home-feature {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    column-gap: var(--space-4);
+    align-items: start;
+    text-align: left;
+    padding: var(--space-4) var(--space-5);
+    border-radius: 28px 18px 18px 18px;
+  }
+
+  .pj-home-feature .pj-home-niche {
+    grid-row: span 2;
+  }
+
+  .pj-home-feature__title {
+    margin-top: var(--space-1);
+    margin-bottom: var(--space-1);
+  }
+
+  .pj-home-feature::after {
+    left: 0;
+    top: 50%;
+    bottom: auto;
+    width: 3px;
+    height: 28px;
+    border-radius: 0 2px 2px 0;
+    transform: translateY(-50%);
+  }
+}
+
+@media (min-width: 820px) {
+  .pj-home-timeline {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-8);
+  }
+
+  .pj-home-timeline__item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Conector horizontal en escritorio. */
+  .pj-home-timeline__item:not(:last-child)::before {
+    top: 29px;
+    bottom: auto;
+    left: 66px;
+    right: calc(-1 * var(--space-8) + 12px);
+    width: auto;
+    height: 2px;
+    background: linear-gradient(90deg, var(--pj-crimson-100) 0%, var(--pj-border) 100%);
+  }
+
+  .pj-home-grid--guarantees {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .pj-home-guarantee {
+    flex-direction: column;
+  }
+
+  .pj-home-hero__visual {
+    max-width: 340px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .pj-home-hero__inner {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  }
+
+  .pj-home-hero__visual {
+    max-width: 500px;
+    margin-inline: auto 0;
+  }
+
+  .pj-home-grid--features {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .pj-home-guarantees {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 2.2fr);
+    align-items: center;
+  }
+
+  .pj-home-guarantees__aside {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pj-home-faq-section {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 2.2fr);
+    gap: var(--space-10);
+    align-items: start;
+  }
+
+  .pj-home-faq-section > .pj-home-section__header {
+    position: sticky;
+    top: var(--space-6);
+    margin-bottom: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .pj-home-hero {
+    padding-block: var(--space-8) var(--space-12);
+  }
+
+  .pj-home-hero__inner {
+    gap: var(--space-10);
+    padding-inline: var(--space-4);
+  }
+
+  .pj-home-hero__title {
+    margin-top: var(--space-4);
+  }
+
+  .pj-home-hero__actions {
+    margin-top: var(--space-6);
+  }
+
+  .pj-home-hero__lead {
+    font-size: 1.02rem;
+  }
+
+  .pj-home-hero__visual {
+    max-width: 300px;
+  }
+
+  .pj-home-hero__visual::before {
+    inset: 12px -10px -10px 12px;
+    border-radius: 999px 999px 18px 18px / 160px 160px 18px 18px;
+  }
+
+  .pj-home-hero__figure {
+    border-radius: 999px 999px 18px 18px / 160px 160px 18px 18px;
+  }
+
+  .pj-home-seal {
+    left: -6px;
+    bottom: -16px;
+    width: 72px;
+    height: 72px;
+  }
+
+  .pj-home-section {
+    margin-top: var(--space-12);
+  }
+
+  .pj-home-section__header {
+    margin-bottom: var(--space-6);
+  }
+
+  .pj-home-guarantees {
+    padding: var(--space-8) var(--space-5);
+  }
+
+  .pj-home-faq__question {
+    padding-inline: var(--space-4);
+  }
+
+  .pj-home-faq__answer {
+    padding-inline: var(--space-4);
+  }
+}
+
+@media (max-width: 480px) {
+  .pj-home-hero__eyebrow {
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+  }
+
+  .pj-home-hero__actions .pj-btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pj-home-feature,
+  .pj-home-faq__question {
+    transition:
+      color var(--dur-fast) var(--ease-standard),
+      background-color var(--dur-fast) var(--ease-standard),
+      border-color var(--dur-fast) var(--ease-standard),
+      box-shadow var(--dur-base) var(--ease-standard);
+  }
+
+  .pj-home-faq__question::after {
+    transition: transform var(--dur-base) var(--ease-standard);
+  }
+}
+
+@media (forced-colors: active) {
+  .pj-home-feature,
+  .pj-home-guarantees,
+  .pj-home-faq,
+  .pj-home-niche,
+  .pj-home-timeline__number,
+  .pj-home-hero__figure {
+    border: 1px solid CanvasText;
+  }
+
+  .pj-home-faq__item[open] {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+}

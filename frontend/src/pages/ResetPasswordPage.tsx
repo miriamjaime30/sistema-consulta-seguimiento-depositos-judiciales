@@ -6,6 +6,7 @@ import { ApiError } from '../types/api.types'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
 import { Alert } from '../components/common/Alert'
+import { MENSAJE_SIN_CONEXION, mensajeErrorEstandar } from '../utils/etiquetasUI'
 
 interface ResetFormErrors {
   token?: string
@@ -37,9 +38,9 @@ export const ResetPasswordPage: React.FC = () => {
   ): string | undefined => {
     if (field === 'token') {
       const trimmed = values.token.trim()
-      if (!trimmed) return 'Ingrese el token de recuperación.'
+      if (!trimmed) return 'Ingrese el código de recuperación.'
       if (trimmed.length < 16 || trimmed.length > 128) {
-        return 'El token debe tener entre 16 y 128 caracteres.'
+        return 'El código de recuperación debe tener entre 16 y 128 caracteres.'
       }
       return undefined
     }
@@ -116,9 +117,15 @@ export const ResetPasswordPage: React.FC = () => {
       setFieldErrors({})
     } catch (err) {
       if (err instanceof ApiError) {
-        setSubmitError(err.message || 'El token es inválido, expiró o la contraseña no cumple las políticas.')
+        // El backend responde 400 si el código no es válido, ya se usó o venció (la longitud ya se valida aquí);
+        // 422 se trata igual por ser también un rechazo de los datos enviados.
+        setSubmitError(
+          err.status === 400 || err.status === 422
+            ? 'El código de recuperación no es válido, ya fue utilizado o ha expirado. Solicite uno nuevo e inténtelo nuevamente.'
+            : mensajeErrorEstandar(err.status)
+        )
       } else {
-        setSubmitError('No se pudo conectar con el servicio de autenticación.')
+        setSubmitError(MENSAJE_SIN_CONEXION)
       }
     } finally {
       setSubmitting(false)
@@ -153,13 +160,13 @@ export const ResetPasswordPage: React.FC = () => {
         </div>
 
         <p style={{ fontSize: '0.92rem', color: 'var(--pj-slate-light)', lineHeight: 1.5, marginBottom: '1.5rem' }}>
-          Ingrese el token de recuperación proporcionado y establezca una nueva contraseña segura.
+          Ingrese el código de recuperación que recibió y defina su nueva contraseña.
         </p>
 
         {completed ? (
           <Alert variant="success" title="Contraseña Restablecida">
             <p style={{ margin: '0 0 1rem', lineHeight: 1.5 }}>
-              Su contraseña ha sido actualizada correctamente. Ya puede iniciar sesión con su nueva credencial.
+              Su contraseña se actualizó correctamente. Ya puede iniciar sesión con su nueva contraseña.
             </p>
             <Link to="/login" className="pj-btn pj-btn-primary pj-btn-sm">
               Ir a Iniciar Sesión
@@ -182,13 +189,13 @@ export const ResetPasswordPage: React.FC = () => {
               <Input
                 id="reset-token"
                 name="token"
-                label="Token de recuperación"
+                label="Código de recuperación"
                 type="text"
                 value={token}
                 onChange={(e) => handleChangeField('token', e.target.value, setToken)}
                 onBlur={() => handleBlur('token')}
                 error={touched.token ? fieldErrors.token : undefined}
-                helperText="Token de un solo uso entre 16 y 128 caracteres."
+                helperText="Código de un solo uso, de 16 a 128 caracteres."
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}

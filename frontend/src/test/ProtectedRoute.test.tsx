@@ -55,7 +55,7 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByText(/Portal del Beneficiario con Acceso Autenticado y Vinculado/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Sistema de Consulta y Seguimiento de Depósitos Judiciales' })).toBeInTheDocument()
     expect(screen.queryByText(/Ver Expediente #120501/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -68,7 +68,9 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
         </AuthProvider>
       </MemoryRouter>
     )
-    expect(screen.getByText(/Consulta ciudadana directa aún no habilitada/i)).toBeInTheDocument()
+    expect(screen.getByText('Debe iniciar sesión para consultar')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login')
+    expect(screen.queryByText(/REPORTE_CONSULTAR|beneficiario_expediente|judicial-service|JWT/)).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -92,8 +94,9 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
-    expect(screen.getByText(/REPORTE_CONSULTAR/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Acceso no autorizado')
+    expect(screen.getByRole('alert')).toHaveTextContent('Su cuenta no tiene autorización para consultar esta información.')
+    expect(screen.queryByText(/REPORTE_CONSULTAR|ADMINISTRADOR|reports-service|HTTP 403|admin\.test/)).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
@@ -116,7 +119,8 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
     expect(screen.queryByText(/Diagnóstico Operacional/i)).not.toBeInTheDocument()
   })
 
@@ -138,7 +142,8 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso Denegado \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
     expect(screen.queryByText(/Gestión Jurisdiccional y Depósitos/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Registrar Nuevo Expediente/i)).not.toBeInTheDocument()
   })
@@ -161,9 +166,10 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Permiso Insuficiente \(HTTP 403 Forbidden\)/i)
-    expect(screen.getByText(/EXPEDIENTE_CONSULTAR/i)).toBeInTheDocument()
-    expect(screen.getByText(/ASOCIACION_REVOCAR_SOLICITAR/i)).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
+    expect(screen.queryByText(/EXPEDIENTE_CONSULTAR/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/ASOCIACION_REVOCAR_SOLICITAR/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Gestión Jurisdiccional y Depósitos/i)).not.toBeInTheDocument()
   })
 
@@ -247,7 +253,8 @@ describe('ProtectedRoute y Control de Acceso por Rutas (Integración)', () => {
       </MemoryRouter>
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Permiso Insuficiente \(HTTP 403 Forbidden\)/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Acceso no autorizado/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|Forbidden|PERSONAL_|ADMINISTRADOR|BENEFICIARIO_|_CONSULTAR/)
     expect(screen.queryByText('Reporte Secreto')).not.toBeInTheDocument()
   })
 })

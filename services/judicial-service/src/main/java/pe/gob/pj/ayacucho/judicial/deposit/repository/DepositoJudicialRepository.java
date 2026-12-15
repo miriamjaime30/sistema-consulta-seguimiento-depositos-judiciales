@@ -18,4 +18,11 @@ public interface DepositoJudicialRepository extends JpaRepository<DepositoJudici
     Optional<DepositoJudicial> findByIdWithLock(@Param("idDeposito") Long idDeposito);
 
     Optional<DepositoJudicial> findByNumeroDeposito(String numeroDeposito);
+
+    /**
+     * TASK-UX-03C (D2): unicidad del número de depósito sin distinguir mayúsculas de minúsculas, para que
+     * «dep-2026-1» no conviva con «DEP-2026-1» registrado antes de la normalización a mayúsculas.
+     * Spring Data la traduce a {@code upper(numero_deposito) = upper(?)}; no requiere índice ni migración.
+     */
+    boolean existsByNumeroDepositoIgnoreCase(String numeroDeposito);
 }

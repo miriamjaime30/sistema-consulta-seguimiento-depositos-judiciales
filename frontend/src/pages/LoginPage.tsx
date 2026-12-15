@@ -7,6 +7,30 @@ import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
 import { Alert } from '../components/common/Alert'
 import { ApiError } from '../types/api.types'
+import { UserPrincipal } from '../types/auth.types'
+import { MENSAJE_SESION_EXPIRADA, MENSAJE_SESION_NO_VALIDADA, mensajeErrorEstandar } from '../utils/etiquetasUI'
+
+const isAuthorizedRedirectPath = (targetUser: UserPrincipal | null, pathname?: string): boolean => {
+  if (!targetUser || !pathname || pathname === '/' || pathname === '/login') {
+    return false
+  }
+  if (pathname === '/portal' || pathname.startsWith('/portal/')) {
+    return authService.hasRole(targetUser, 'BENEFICIARIO')
+  }
+  if (pathname === '/judicial' || pathname.startsWith('/judicial/')) {
+    return (
+      authService.hasRole(targetUser, 'PERSONAL_JUDICIAL') ||
+      authService.hasRole(targetUser, 'PERSONAL_VALIDADOR')
+    )
+  }
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return authService.hasRole(targetUser, 'ADMINISTRADOR')
+  }
+  if (pathname === '/seguimiento') {
+    return authService.hasAuthority(targetUser, 'REPORTE_CONSULTAR')
+  }
+  return false
+}
 
 /**
  * Página de acceso institucional respaldada por identity-service (`POST /api/v1/auth/login`).
@@ -30,7 +54,7 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (isAuthenticated && user) {
-      if (fromPath && fromPath !== '/' && fromPath !== '/login') {
+      if (fromPath && isAuthorizedRedirectPath(user, fromPath)) {
         navigate(fromPath, { replace: true })
         return
       }
@@ -44,34 +68,34 @@ export const LoginPage: React.FC = () => {
     clearSessionExpiredNotice()
 
     if (!username.trim() || !password) {
-      setError('Por favor complete su usuario y contraseña institucional.')
+      setError('Ingrese su usuario y su contraseña.')
       return
     }
 
     setLoading(true)
     try {
       await login({ username: username.trim(), password })
-      if (fromPath && fromPath !== '/' && fromPath !== '/login') {
+      const loggedUser = authService.getCurrentUser()
+      if (fromPath && isAuthorizedRedirectPath(loggedUser, fromPath)) {
         navigate(fromPath, { replace: true })
       } else {
-        const loggedUser = authService.getCurrentUser()
         navigate(authService.hasRole(loggedUser, 'BENEFICIARIO') ? '/portal' : '/', { replace: true })
       }
     } catch (err) {
       if (err instanceof ApiError) {
-        if (err.status === 401) {
-          setError('Credenciales incorrectas. Verifique su usuario y contraseña institucional.')
-        } else if (err.status === 423) {
-          setError('Cuenta temporalmente bloqueada por reiterados intentos fallidos. Intente más tarde.')
+        if (err.status === 423) {
+          setError('Su cuenta está bloqueada temporalmente por varios intentos fallidos. Inténtelo nuevamente más tarde.')
         } else if (err.status === 403) {
-          setError('La cuenta de usuario se encuentra inactiva o sin acceso autorizado.')
-        } else if (err.status === 503) {
-          setError('El servicio de autenticación no se encuentra disponible temporalmente.')
+          // El backend responde 403 a una cuenta inactiva, pero un 403 también puede deberse a otras causas
+          // (p. ej., una solicitud rechazada por el control de origen del sistema): no se afirma la causa.
+          setError('No es posible iniciar sesión en este momento. Si el problema continúa, comuníquese con la administración del sistema.')
         } else {
-          setError(err.message || 'Error al comunicarse con el servicio de identidad.')
+          // 401 en el inicio de sesión significa datos de acceso incorrectos, no sesión expirada.
+          setError(mensajeErrorEstandar(err.status, { autenticacion: 'inicio-sesion' }))
         }
       } else {
-        setError('No se pudo establecer conexión con el API Gateway de autenticación.')
+        // Solo AuthContext.login lanza un Error no-API: la sesión recibida no pudo validarse.
+        setError(MENSAJE_SESION_NO_VALIDADA)
       }
     } finally {
       setLoading(false)
@@ -127,13 +151,13 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {sessionExpiredNotice && !error && (
-          <Alert variant="warning" title="Sesión Expirada" style={{ marginBottom: '1.5rem' }}>
-            Su sesión ha expirado o dejó de ser válida en el servidor (HTTP 401). Ingrese nuevamente sus credenciales.
+          <Alert variant="warning" title="Sesión expirada" style={{ marginBottom: '1.5rem' }}>
+            {MENSAJE_SESION_EXPIRADA}
           </Alert>
         )}
 
         {!sessionExpiredNotice && sessionErrorNotice && !error && (
-          <Alert variant="danger" title="Servicio de Autenticación No Disponible" style={{ marginBottom: '1.5rem' }}>
+          <Alert variant="danger" title="Sesión no validada" style={{ marginBottom: '1.5rem' }}>
             {sessionErrorNotice}
           </Alert>
         )}
@@ -146,20 +170,20 @@ export const LoginPage: React.FC = () => {
 
         <form onSubmit={handleSubmit} action="/api/v1/auth/login" method="POST">
           <Input
-            label="Usuario Institucional o Correo"
+            label="Usuario o correo electrónico"
             id="login-username"
             name="username"
             type="text"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="Ingrese su nombre de usuario"
+            placeholder="Ingrese su usuario o correo electrónico"
             autoComplete="username"
             spellCheck={false}
             autoCapitalize="none"
             autoCorrect="off"
             enterKeyHint="next"
             required
-            helperText="Identificador asignado en identity-service (personal autorizado o beneficiario registrado)."
+            helperText="Use el usuario o el correo electrónico con el que fue registrado en el sistema."
           />
 
           <Input
@@ -196,7 +220,7 @@ export const LoginPage: React.FC = () => {
             loading={loading}
             style={{ width: '100%', marginTop: '0.5rem', height: '48px' }}
           >
-            Iniciar Sesión Segura
+            Iniciar sesión
           </Button>
         </form>
 

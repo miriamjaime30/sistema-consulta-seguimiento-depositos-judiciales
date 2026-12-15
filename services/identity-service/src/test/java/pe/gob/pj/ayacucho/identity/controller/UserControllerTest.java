@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -409,6 +411,83 @@ class UserControllerTest {
             mockMvc.perform(get(BASE_URL + "/" + missingId + "/beneficiary-eligibility"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.status", is(404)));
+        }
+    }
+
+    @Nested
+    @DisplayName("7. Referencias de actores para trazabilidad (GET /api/v1/users/referencias) — TASK-UX-03")
+    class UserReferencesEndpointTests {
+
+        @Test
+        @DisplayName("Sin autenticación retorna HTTP 401")
+        void unauthenticatedReturns401() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", UUID.randomUUID().toString()))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        @WithMockUser(authorities = "BENEFICIARIO_EXPEDIENTE_CONSULTAR")
+        @DisplayName("Un beneficiario (sin permisos judiciales internos) recibe HTTP 403")
+        void beneficiarioGets403() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @WithMockUser(authorities = "DEPOSITO_VALIDAR")
+        @DisplayName("TASK-UX-03C (D3): con permiso judicial retorna solo idUsuario y nombreCompleto (sin username)")
+        void withJudicialPermissionReturnsMinimalReference() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(userService.getUserReferences(any())).thenReturn(List.of(
+                    new pe.gob.pj.ayacucho.identity.dto.user.UserReferenceResponse(id, "Rosa Quispe")));
+
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", id.toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].idUsuario", is(id.toString())))
+                    .andExpect(jsonPath("$[0].nombreCompleto", is("Rosa Quispe")))
+                    .andExpect(jsonPath("$[0].username").doesNotExist())
+                    .andExpect(jsonPath("$[0].correo").doesNotExist())
+                    .andExpect(jsonPath("$[0].roles").doesNotExist());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"DEPOSITO_REGISTRAR", "DEPOSITO_VALIDAR", "ASOCIACION_CONSULTAR",
+                "ASOCIACION_REVOCAR_SOLICITAR", "ASOCIACION_REVOCAR_VALIDAR", "EXPEDIENTE_CONSULTAR"})
+        @DisplayName("TASK-UX-03C (D3): cada permiso judicial que consulta trazabilidad está autorizado")
+        void eachJudicialAuthorityIsAllowed(String authority) throws Exception {
+            when(userService.getUserReferences(any())).thenReturn(List.of());
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", UUID.randomUUID().toString())
+                            .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                    .user("u").authorities(new org.springframework.security.core.authority
+                                            .SimpleGrantedAuthority(authority))))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @WithMockUser(authorities = {"USUARIO_LISTAR", "BENEFICIARIO_VINCULAR_USUARIO"})
+        @DisplayName("TASK-UX-03C (D3): permisos ajenos a la trazabilidad judicial reciben HTTP 403 sin consultar")
+        void unrelatedAuthoritiesGet403() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", UUID.randomUUID().toString()))
+                    .andExpect(status().isForbidden());
+            org.mockito.Mockito.verifyNoInteractions(userService);
+        }
+
+        @Test
+        @WithMockUser(authorities = "ASOCIACION_CONSULTAR")
+        @DisplayName("Más de 50 identificadores retorna HTTP 400")
+        void tooManyIdsReturns400() throws Exception {
+            String ids = String.join(",", java.util.stream.Stream.generate(() -> UUID.randomUUID().toString())
+                    .limit(51).toList());
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", ids))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        @WithMockUser(authorities = "ASOCIACION_CONSULTAR")
+        @DisplayName("Un identificador mal formado retorna HTTP 400")
+        void malformedIdReturns400() throws Exception {
+            mockMvc.perform(get(BASE_URL + "/referencias").param("ids", "no-es-uuid"))
+                    .andExpect(status().isBadRequest());
         }
     }
 }

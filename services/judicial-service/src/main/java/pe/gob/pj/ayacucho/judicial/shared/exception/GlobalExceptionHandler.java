@@ -17,6 +17,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -215,6 +216,23 @@ public class GlobalExceptionHandler {
         log.debug("Cuerpo JSON inválido en {}: {}", req != null ? req.getRequestURI() : "", ex.getClass().getSimpleName());
         return problem(HttpStatus.BAD_REQUEST, "Solicitud malformada", "malformed-request",
             "El cuerpo de la solicitud JSON es inválido o incompleto.", req);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ProblemDetail> handleMissingServletRequestParameter(
+            MissingServletRequestParameterException ex,
+            HttpServletRequest req) {
+        String param = sanitizeParamName(ex.getParameterName());
+        String mensaje = "El parámetro obligatorio '" + param + "' es requerido.";
+        log.debug("Parámetro obligatorio ausente en {}: param={}", req != null ? req.getRequestURI() : "", param);
+        return badRequestValidation(
+            "Parámetro de consulta obligatorio ausente",
+            "missing-parameter",
+            mensaje,
+            mensaje,
+            List.of(mensaje),
+            req
+        );
     }
 
     @ExceptionHandler(InvalidQueryParameterException.class)

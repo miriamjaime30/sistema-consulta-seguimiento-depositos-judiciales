@@ -6,6 +6,7 @@ import { portalBeneficiarioService } from '../../services/portalBeneficiario.ser
 import { PageResponse, ApiError } from '../../types/api.types'
 import { MiDepositoResumenResponse, MiExpedienteResponse } from '../../types/portalBeneficiario.types'
 import { PortalLayout } from '../../components/portal/PortalLayout'
+import { mensajeErrorEstandar } from '../../utils/etiquetasUI'
 import { PortalErrorAlert } from '../../components/portal/PortalErrorAlert'
 import { Badge, mapEstadoToBadgeVariant } from '../../components/common/Badge'
 import { Skeleton } from '../../components/common/Skeleton'
@@ -15,6 +16,9 @@ import {
   formatMonedaMonto,
   isDepositoVerificado,
 } from '../../utils/portalBeneficiarioFormat'
+
+/** Cantidad de depósitos recientes que se cargan en el resumen del inicio. */
+const RESUMEN_DEPOSITOS_SIZE = 5
 
 export const BeneficiaryHomePage: React.FC = () => {
   const { user, hasAuthority } = useAuth()
@@ -48,7 +52,7 @@ export const BeneficiaryHomePage: React.FC = () => {
           canDepositos
             ? portalBeneficiarioService.listarMisDepositos({
                 page: 0,
-                size: 5,
+                size: RESUMEN_DEPOSITOS_SIZE,
                 sort: 'fechaEmision,desc',
                 signal: controller.signal,
               })
@@ -66,7 +70,7 @@ export const BeneficiaryHomePage: React.FC = () => {
             setExpedientesPage(null)
             setDepositosPage(null)
           }
-          setErrorState({ status: err.status, message: err.message })
+          setErrorState({ status: err.status, message: mensajeErrorEstandar(err.status) })
         } else {
           setErrorState({ message: 'No fue posible cargar el resumen del portal.' })
         }
@@ -90,18 +94,28 @@ export const BeneficiaryHomePage: React.FC = () => {
     setReloadKey((k) => k + 1)
   }
 
-  const verifiedCount = (depositosPage?.content ?? []).filter((d) => isDepositoVerificado(d)).length
+  // El contador se calcula solo sobre los depósitos cargados en el resumen (los RESUMEN_DEPOSITOS_SIZE más
+  // recientes por fecha de emisión), no sobre el total: la etiqueta indica siempre qué conjunto se cuenta.
+  const depositosRecientes = depositosPage?.content ?? []
+  const verifiedCount = depositosRecientes.filter((d) => isDepositoVerificado(d)).length
+  const totalDepositos = depositosPage?.totalElements ?? 0
+  const alcanceVerificados =
+    depositosRecientes.length === 0
+      ? 'Aún no tiene depósitos publicados para consultar.'
+      : totalDepositos > depositosRecientes.length
+        ? `Calculado sobre sus ${depositosRecientes.length} depósitos más recientes, no sobre el total de ${totalDepositos}.`
+        : `Calculado sobre todos sus depósitos publicados (${depositosRecientes.length}).`
 
   return (
     <PortalLayout
       title={`Bienvenido, ${user?.username ?? 'Beneficiario'}`}
-      subtitle="Consulta personal de sus expedientes vinculados y depósitos judiciales vigentes."
+      subtitle="Consulta personal de sus expedientes y depósitos judiciales."
       breadcrumbs={[{ label: 'Inicio', to: '/portal' }]}
     >
       <div className="pj-card" style={{ backgroundColor: 'var(--pj-sand-light)' }}>
         <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55, color: 'var(--pj-slate)' }}>
-          La información mostrada corresponde únicamente a causas en las que usted cuenta con vinculación{' '}
-          <strong>beneficiario-expediente vigente</strong>, validada por la Corte Superior de Justicia de Ayacucho.
+          Solo se muestran los expedientes en los que el juzgado lo registró como beneficiario y cuya{' '}
+          <strong>vinculación está vigente</strong>.
         </p>
       </div>
 
@@ -127,7 +141,7 @@ export const BeneficiaryHomePage: React.FC = () => {
               <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Expedientes Vinculados</span>
             </div>
             <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--pj-slate-dark)' }}>
-              {canExpedientes ? expedientesPage?.totalElements ?? 0 : 'Sin permiso'}
+              {canExpedientes ? expedientesPage?.totalElements ?? 0 : 'No disponible'}
             </div>
             {canExpedientes && (
               <Link
@@ -146,7 +160,7 @@ export const BeneficiaryHomePage: React.FC = () => {
               <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Depósitos Publicados</span>
             </div>
             <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--pj-slate-dark)' }}>
-              {canDepositos ? depositosPage?.totalElements ?? 0 : 'Sin permiso'}
+              {canDepositos ? depositosPage?.totalElements ?? 0 : 'No disponible'}
             </div>
             {canDepositos && (
               <Link
@@ -162,11 +176,25 @@ export const BeneficiaryHomePage: React.FC = () => {
           <div className="pj-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--pj-crimson)' }}>
               <ShieldCheck size={18} aria-hidden="true" />
-              <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Verificados en Muestra</span>
+              <span id="kpi-verificados-titulo" style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+                Verificados entre sus depósitos más recientes
+              </span>
             </div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--pj-slate-dark)' }}>
-              {canDepositos ? `${verifiedCount} / ${depositosPage?.content.length ?? 0}` : '—'}
+            <div
+              aria-describedby={canDepositos ? 'kpi-verificados-alcance' : undefined}
+              style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--pj-slate-dark)' }}
+            >
+              {!canDepositos
+                ? 'No disponible'
+                : depositosRecientes.length === 0
+                  ? 'Sin depósitos'
+                  : `${verifiedCount} de ${depositosRecientes.length}`}
             </div>
+            {canDepositos && (
+              <p id="kpi-verificados-alcance" style={{ margin: 0, fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>
+                {alcanceVerificados}
+              </p>
+            )}
             <Link
               to="/portal/perfil"
               style={{ fontSize: '0.85rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}

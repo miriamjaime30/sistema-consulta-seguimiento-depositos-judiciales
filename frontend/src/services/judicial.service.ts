@@ -1,15 +1,21 @@
-import { PageResponse } from '../types/api.types'
-import { CrearDepositoRequest, DepositoJudicial } from '../types/deposito.types'
+import { ApiError, PageResponse } from '../types/api.types'
+import { DepositoJudicial, DepositoVersion } from '../types/deposito.types'
 import {
   AsociacionBeneficiario,
+  BeneficiarioBusqueda,
+  BeneficiarioJudicial,
+  CrearAsociacionRequest,
   CrearExpedienteRequest,
   ExpedienteJudicial,
+  RegistrarBeneficiarioRequest,
+  RegistrarSolicitudCambioRequest,
   SolicitarRevocacionAsociacionRequest,
   SolicitudActuacion,
   SolicitudCambio,
   SubsanarRevocacionRequest,
   TipoCambioSolicitud,
 } from '../types/expediente.types'
+import { MENSAJE_REGISTRO_ANULACION_SUSPENDIDO, registroSuspendido } from '../utils/revisionSolicitud'
 import { apiClient } from './api.client'
 
 export interface ListarSolicitudesPendientesParams {
@@ -24,16 +30,20 @@ export class JudicialService {
    * Consulta los datos de un expediente judicial por su ID numérico.
    * Requiere rol PERSONAL_JUDICIAL, ADMINISTRADOR o PERSONAL_VALIDADOR.
    */
-  async getExpediente(id: number): Promise<ExpedienteJudicial> {
-    return apiClient.get<ExpedienteJudicial>(`/expedientes/${id}`)
+  async getExpediente(id: number, signal?: AbortSignal): Promise<ExpedienteJudicial> {
+    return apiClient.get<ExpedienteJudicial>(`/expedientes/${id}`, undefined, signal)
   }
 
   /**
    * Consulta los datos de un expediente judicial por su número oficial.
    * Requiere rol PERSONAL_JUDICIAL, ADMINISTRADOR o PERSONAL_VALIDADOR.
    */
-  async getExpedienteByNumero(numero: string): Promise<ExpedienteJudicial> {
-    return apiClient.get<ExpedienteJudicial>(`/expedientes/numero/${encodeURIComponent(numero.trim())}`)
+  async getExpedienteByNumero(numero: string, signal?: AbortSignal): Promise<ExpedienteJudicial> {
+    return apiClient.get<ExpedienteJudicial>(
+      `/expedientes/numero/${encodeURIComponent(numero.trim())}`,
+      undefined,
+      signal
+    )
   }
 
   /**
@@ -47,29 +57,90 @@ export class JudicialService {
   /**
    * Consulta un depósito judicial por su ID.
    */
-  async getDeposito(id: number): Promise<DepositoJudicial> {
-    return apiClient.get<DepositoJudicial>(`/depositos/${id}`)
+  async getDeposito(id: number, signal?: AbortSignal): Promise<DepositoJudicial> {
+    return apiClient.get<DepositoJudicial>(`/depositos/${id}`, undefined, signal)
   }
 
   /**
-   * Registra un nuevo depósito judicial.
+   * Consulta un depósito judicial por su número oficial (GET /api/v1/depositos/buscar?numero=...).
    */
-  async crearDeposito(data: CrearDepositoRequest): Promise<DepositoJudicial> {
-    return apiClient.post<DepositoJudicial>('/depositos', data)
+  async getDepositoByNumero(numero: string, signal?: AbortSignal): Promise<DepositoJudicial> {
+    return apiClient.get<DepositoJudicial>(
+      `/depositos/buscar?numero=${encodeURIComponent(numero.trim())}`,
+      undefined,
+      signal
+    )
+  }
+
+  /**
+   * Consulta la versión vigente de un depósito judicial.
+   */
+  async getVersionVigenteDeposito(id: number, signal?: AbortSignal): Promise<DepositoVersion> {
+    return apiClient.get<DepositoVersion>(`/depositos/${id}/version-vigente`, undefined, signal)
+  }
+
+  /**
+   * Registra una solicitud de cambio cuatro ojos (POST /api/v1/solicitudes-cambio).
+   *
+   * TASK-77J: el registro de ANULACION_DEPOSITO está suspendido. El backend lo rechaza con 422; aquí tampoco se
+   * envía, y se devuelve el mismo error institucional para que la interfaz lo muestre igual que la respuesta real.
+   */
+  async crearSolicitudCambio(data: RegistrarSolicitudCambioRequest): Promise<SolicitudCambio> {
+    if (registroSuspendido(data?.tipoCambio)) {
+      throw new ApiError(422, MENSAJE_REGISTRO_ANULACION_SUSPENDIDO)
+    }
+    return apiClient.post<SolicitudCambio>('/solicitudes-cambio', data)
+  }
+
+  /**
+   * Registra un nuevo beneficiario judicial (requiere DEPOSITO_REGISTRAR).
+   */
+  async crearBeneficiario(data: RegistrarBeneficiarioRequest): Promise<BeneficiarioJudicial> {
+    return apiClient.post<BeneficiarioJudicial>('/beneficiarios', data)
+  }
+
+  /**
+   * Consulta un beneficiario judicial por ID (requiere DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR).
+   */
+  async getBeneficiario(idBeneficiario: number, signal?: AbortSignal): Promise<BeneficiarioJudicial> {
+    return apiClient.get<BeneficiarioJudicial>(`/beneficiarios/${idBeneficiario}`, undefined, signal)
+  }
+
+  /**
+   * Busca un beneficiario por DNI (8 dígitos) vía POST sin exponer PII en URL ni query string.
+   * Requiere DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR.
+   */
+  async buscarBeneficiarioPorDni(dni: string, signal?: AbortSignal): Promise<BeneficiarioBusqueda> {
+    return apiClient.post<BeneficiarioBusqueda>(
+      '/beneficiarios/buscar',
+      { dni: dni.trim() },
+      undefined,
+      signal
+    )
+  }
+
+  /**
+   * Crea una asociación beneficiario-expediente (requiere DEPOSITO_REGISTRAR).
+   */
+  async crearAsociacion(data: CrearAsociacionRequest): Promise<AsociacionBeneficiario> {
+    return apiClient.post<AsociacionBeneficiario>('/asociaciones', data)
   }
 
   /**
    * Consulta una asociación beneficiario-expediente por su ID (requiere ASOCIACION_CONSULTAR).
    */
-  async getAsociacion(idRelacion: number): Promise<AsociacionBeneficiario> {
-    return apiClient.get<AsociacionBeneficiario>(`/asociaciones/${idRelacion}`)
+  async getAsociacion(idRelacion: number, signal?: AbortSignal): Promise<AsociacionBeneficiario> {
+    return apiClient.get<AsociacionBeneficiario>(`/asociaciones/${idRelacion}`, undefined, signal)
   }
 
   /**
    * Lista las asociaciones vinculadas a un expediente (requiere ASOCIACION_CONSULTAR).
    */
-  async getAsociacionesByExpediente(idExpediente: number): Promise<AsociacionBeneficiario[]> {
-    return apiClient.get<AsociacionBeneficiario[]>(`/asociaciones/expediente/${idExpediente}`)
+  async getAsociacionesByExpediente(
+    idExpediente: number,
+    signal?: AbortSignal
+  ): Promise<AsociacionBeneficiario[]> {
+    return apiClient.get<AsociacionBeneficiario[]>(`/asociaciones/expediente/${idExpediente}`, undefined, signal)
   }
 
   /**
@@ -77,10 +148,13 @@ export class JudicialService {
    */
   async getAsociacionHistorial(
     idBeneficiario: number,
-    idExpediente: number
+    idExpediente: number,
+    signal?: AbortSignal
   ): Promise<AsociacionBeneficiario[]> {
     return apiClient.get<AsociacionBeneficiario[]>(
-      `/asociaciones/historial?idBeneficiario=${encodeURIComponent(String(idBeneficiario))}&idExpediente=${encodeURIComponent(String(idExpediente))}`
+      `/asociaciones/historial?idBeneficiario=${encodeURIComponent(String(idBeneficiario))}&idExpediente=${encodeURIComponent(String(idExpediente))}`,
+      undefined,
+      signal
     )
   }
 
@@ -111,22 +185,29 @@ export class JudicialService {
   /**
    * Consulta el historial cronológico inmutable de actuaciones de una solicitud.
    */
-  async getActuacionesSolicitud(idSolicitud: number): Promise<SolicitudActuacion[]> {
-    return apiClient.get<SolicitudActuacion[]>(`/solicitudes-cambio/${idSolicitud}/actuaciones`)
+  async getActuacionesSolicitud(idSolicitud: number, signal?: AbortSignal): Promise<SolicitudActuacion[]> {
+    return apiClient.get<SolicitudActuacion[]>(`/solicitudes-cambio/${idSolicitud}/actuaciones`, undefined, signal)
   }
 
   /**
    * Lista el historial de solicitudes cuatro ojos asociadas a una relación (requiere ASOCIACION_CONSULTAR o ASOCIACION_REVOCAR_VALIDAR).
    */
-  async getSolicitudesByAsociacion(idRelacion: number): Promise<SolicitudCambio[]> {
-    return apiClient.get<SolicitudCambio[]>(`/solicitudes-cambio/asociacion/${idRelacion}`)
+  async getSolicitudesByAsociacion(idRelacion: number, signal?: AbortSignal): Promise<SolicitudCambio[]> {
+    return apiClient.get<SolicitudCambio[]>(`/solicitudes-cambio/asociacion/${idRelacion}`, undefined, signal)
+  }
+
+  /**
+   * Lista el historial de solicitudes de cambio asociadas a un depósito (requiere DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR).
+   */
+  async getSolicitudesByDeposito(idDeposito: number, signal?: AbortSignal): Promise<SolicitudCambio[]> {
+    return apiClient.get<SolicitudCambio[]>(`/solicitudes-cambio/deposito/${idDeposito}`, undefined, signal)
   }
 
   /**
    * Consulta una solicitud de cambio por ID.
    */
-  async getSolicitudCambio(idSolicitud: number): Promise<SolicitudCambio> {
-    return apiClient.get<SolicitudCambio>(`/solicitudes-cambio/${idSolicitud}`)
+  async getSolicitudCambio(idSolicitud: number, signal?: AbortSignal): Promise<SolicitudCambio> {
+    return apiClient.get<SolicitudCambio>(`/solicitudes-cambio/${idSolicitud}`, undefined, signal)
   }
 
   /**

@@ -40,7 +40,12 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpediente
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.DepositoAltaDirectaHistoricaFixture;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.report.dto.ReportePdfManifest;
@@ -142,6 +147,10 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
     @Autowired private ExpedienteRepository expedienteRepository;
     @Autowired private BeneficiarioRepository beneficiarioRepository;
     @Autowired private BeneficiarioExpedienteRepository asociacionRepository;
+    @Autowired private DepositoJudicialRepository depositoRepository;
+    @Autowired private DepositoVersionRepository versionRepository;
+    @Autowired private HistorialDepositoRepository historialRepository;
+    @Autowired private AuditoriaJudicialRepository auditoriaRepository;
 
     private String tokenRegistrador;
     private String tokenValidador1;
@@ -582,17 +591,25 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         long depSinBenef = aprobarAltaDepositoViaGateway(expCompartido.getIdExpediente(), null,
                 "E2E-NULL-003", new BigDecimal("850.00"), "1er Juzgado Ayacucho", "Sin beneficiario");
 
-        // Registro unilateral sin four-eyes vía Gateway + timestamp manual en BD sin origen acreditado
+        // TASK-77F: el alta directa vía Gateway está retirada -> 410 sin persistir depósito
+        RegistrarDepositoRequest altaDirecta = new RegistrarDepositoRequest(
+                expCompartido.getIdExpediente(), b1.getIdBeneficiario(),
+                "E2E-MANUAL-004", "Depositante Manual", "PEN", new BigDecimal("700.00"),
+                Instant.now().minus(1, ChronoUnit.DAYS), "1er Juzgado Ayacucho",
+                "Sec. Soto", "Rosa E2E", "Demandado Uno", "No validado");
         HttpResponse<String> manualRes = gatewayPost(
-                "/api/v1/depositos",
-                tokenRegistrador,
-                objectMapper.writeValueAsString(new RegistrarDepositoRequest(
-                        expCompartido.getIdExpediente(), b1.getIdBeneficiario(),
-                        "E2E-MANUAL-004", "Depositante Manual", "PEN", new BigDecimal("700.00"),
-                        Instant.now().minus(1, ChronoUnit.DAYS), "1er Juzgado Ayacucho",
-                        "Sec. Soto", "Rosa E2E", "Demandado Uno", "No validado")));
-        assertThat(manualRes.statusCode()).isEqualTo(201);
-        long depManualSinValidar = objectMapper.readTree(manualRes.body()).get("idDeposito").asLong();
+                "/api/v1/depositos", tokenRegistrador, objectMapper.writeValueAsString(altaDirecta));
+        assertThat(manualRes.statusCode()).isEqualTo(410);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_judicial WHERE numero_deposito = ?", Integer.class, "E2E-MANUAL-004"))
+                .isZero();
+
+        // Depósito histórico de alta directa (anterior a TASK-77F) + timestamp manual en BD sin origen acreditado
+        long depManualSinValidar = DepositoAltaDirectaHistoricaFixture.crear(
+                new DepositoAltaDirectaHistoricaFixture.Repositorios(
+                        expedienteRepository, beneficiarioRepository, depositoRepository,
+                        versionRepository, historialRepository, auditoriaRepository),
+                altaDirecta, REGISTRADOR_ID).getIdDeposito();
         jdbcTemplate.update("UPDATE deposito_judicial SET fecha_ultima_verificacion = ? WHERE id_deposito = ?",
                 Timestamp.from(Instant.now()), depManualSinValidar);
 
@@ -800,7 +817,7 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         String modJson = """
                 {
                   "organoJurisdiccional": "2do Juzgado Modificado E2E V2",
-                  "secretario": "Sec. Modificada V2",
+                  "secretario": "Sec. Modificada Segunda",
                   "demandante": "Elena E2E Ayacucho",
                   "demandado": "Demandado Uno",
                   "motivoDeposito": "Motivo Actualizado V2",
@@ -812,7 +829,7 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         // 1. PENDIENTE -> OBSERVADA -> RECHAZADA mantienen visible V1 sin filtrar borrador
         HttpResponse<String> reg1 = gatewayPost("/api/v1/solicitudes-cambio", tokenRegistrador,
                 objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                        idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, modJson, null)));
+                        idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, conNumeroVerificado(modJson, idDeposito), null)));
         assertThat(reg1.statusCode()).isEqualTo(201);
         long idSol1 = objectMapper.readTree(reg1.body()).get("idSolicitudCambio").asLong();
 
@@ -834,7 +851,7 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         // 2. Nueva MODIFICACION_DEPOSITO aprobada vía Gateway publica V2
         HttpResponse<String> reg2 = gatewayPost("/api/v1/solicitudes-cambio", tokenRegistrador,
                 objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                        idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, modJson, null)));
+                        idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, conNumeroVerificado(modJson, idDeposito), null)));
         assertThat(reg2.statusCode()).isEqualTo(201);
         long idSol2 = objectMapper.readTree(reg2.body()).get("idSolicitudCambio").asLong();
 
@@ -951,5 +968,17 @@ class MisConsultasBeneficiarioGatewayE2eIntegrationTest {
         assertThat(badCidRes.headers().firstValue(CORRELATION_HEADER).orElse(""))
                 .matches(UUID_PATTERN)
                 .doesNotContain("x!");
+    }
+
+    /**
+     * TASK-UX-03C (D5): el número oficial verificado es obligatorio al registrar MODIFICACION_DEPOSITO. Se añade el
+     * número real del depósito al inicio del payload sin alterar el resto del JSON.
+     */
+    private String conNumeroVerificado(String payload, Number idDeposito) {
+        String numero = jdbcTemplate.queryForObject(
+                "SELECT numero_deposito FROM deposito_judicial WHERE id_deposito = ?", String.class, idDeposito);
+        int llave = payload.indexOf('{');
+        return payload.substring(0, llave + 1) + "\"numeroDepositoVerificado\":\"" + numero + "\","
+                + payload.substring(llave + 1);
     }
 }

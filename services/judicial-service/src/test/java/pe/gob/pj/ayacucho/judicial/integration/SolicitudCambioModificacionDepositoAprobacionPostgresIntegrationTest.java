@@ -283,6 +283,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
         UUID proveidoUuidV1 = UUID.fromString("aaaaaaaa-1111-4111-8111-111111111111");
         String hashV1 = "c".repeat(64);
         String hashV2Upper = "D1E2F3A4B5C67890".repeat(4);
+        UUID proveidoUuidV2 = UUID.fromString("bbbbbbbb-2222-4222-8222-222222222222");
 
         DepositoJudicial dep = crearDepositoConVersion(
                 "DEP-2026-DEP05-E2E",
@@ -329,13 +330,14 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                             .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                    idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, invalidPayload, null))))
+                                    idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(invalidPayload, idDeposito), null))))
                     .andExpect(status().isUnprocessableEntity())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         }
 
-        // 2. Registro válido: motivoDeposito omitido (conserva V1), proveidoArchivoUuid=null (limpia), proveidoHashSha256=valor
-        String payloadValido = """
+        // 1b. TASK-77J: el proveído se registra, conserva o elimina como unidad. Borrar solo el archivo y fijar un hash
+        //     nuevo (par incompleto) se rechaza con 422 sin crear la solicitud.
+        String payloadProveidoIncompleto = """
             {
               "accion": "MODIFICACION_DEPOSITO",
               "organoJurisdiccional": "2do Juzgado Especializado de Familia",
@@ -347,12 +349,41 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
               "motivoCambio": "Rectificación administrativa por Resolución N° 05"
             }
             """.formatted(hashV2Upper);
+        Integer solicitudesAntesProveidoIncompleto = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ?", Integer.class, idDeposito);
+        mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(payloadProveidoIncompleto, idDeposito), null))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                        "se registran, conservan o eliminan siempre juntos")));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ?", Integer.class, idDeposito))
+                .as("el par de proveído incompleto no debe crear ninguna solicitud")
+                .isEqualTo(solicitudesAntesProveidoIncompleto);
+
+        // 2. Registro válido: motivoDeposito omitido (conserva V1); proveído reemplazado como unidad (UUID y hash nuevos,
+        //    hash en mayúsculas para verificar su normalización)
+        String payloadValido = """
+            {
+              "accion": "MODIFICACION_DEPOSITO",
+              "organoJurisdiccional": "2do Juzgado Especializado de Familia",
+              "secretario": "Dr. Morales",
+              "demandante": "Lucía Mendoza Quispe",
+              "demandado": "Demandado Rectificado S.A.",
+              "proveidoArchivoUuid": "%s",
+              "proveidoHashSha256": "%s",
+              "motivoCambio": "Rectificación administrativa por Resolución N° 05"
+            }
+            """.formatted(proveidoUuidV2, hashV2Upper);
 
         MvcResult regRes = mockMvc.perform(post("/api/v1/solicitudes-cambio")
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, payloadValido, null))))
+                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(payloadValido, idDeposito), null))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.estadoSolicitud").value("PENDIENTE"))
                 .andReturn();
@@ -413,7 +444,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
         assertThat(v2.getDemandante()).isEqualTo("Lucía Mendoza Quispe");
         assertThat(v2.getDemandado()).isEqualTo("Demandado Rectificado S.A.");
         assertThat(v2.getMotivoDeposito()).isEqualTo("Motivo Inicial V1"); // omitido -> conservado
-        assertThat(v2.getProveidoArchivoUuid()).isNull(); // null explícito -> borrado
+        assertThat(v2.getProveidoArchivoUuid()).isEqualTo(proveidoUuidV2); // reemplazado junto con el hash
         assertThat(v2.getProveidoHashSha256()).isEqualTo(hashV2Upper.toLowerCase());
 
         // DepositoJudicial completamente intacto (incluidos versionControl y actualizadoEn)
@@ -487,7 +518,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 .andExpect(jsonPath("$[0].idVersion").value(v2.getIdVersion()))
                 .andExpect(jsonPath("$[1].idVersion").value(v1.getIdVersion()));
 
-        // 5. Segunda solicitud limpiando motivoDeposito y proveidoHashSha256 mediante ""
+        // 5. Segunda solicitud limpiando motivoDeposito mediante "" y el proveído como unidad (UUID null, hash en blanco)
         String payloadLimpiarConVacios = """
             {
               "organoJurisdiccional": "3er Juzgado de Familia",
@@ -495,6 +526,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
               "demandante": "Lucía Mendoza Quispe",
               "demandado": "Demandado Rectificado S.A.",
               "motivoDeposito": "",
+              "proveidoArchivoUuid": null,
               "proveidoHashSha256": "   ",
               "motivoCambio": "Limpieza documental con cadenas vacías"
             }
@@ -503,7 +535,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, payloadLimpiarConVacios, null))))
+                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(payloadLimpiarConVacios, idDeposito), null))))
                 .andExpect(status().isCreated())
                 .andReturn();
         long idSolicitud2 = objectMapper.readTree(reg2.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
@@ -569,7 +601,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 REGISTRADOR_ID, "127.0.0.1"))
                 .isInstanceOf(EstadoInvalidoException.class);
 
-        // POST /api/v1/depositos con numeroDeposito ya existente no permite sobrescribir depósito existente
+        // TASK-77F: POST /api/v1/depositos está retirado (410) y no sobrescribe el depósito existente
         mockMvc.perform(post("/api/v1/depositos")
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -588,7 +620,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                               "demandado": "Dd"
                             }
                             """.formatted(expedienteId, beneficiarioId)))
-                .andExpect(status().isConflict());
+                .andExpect(status().isGone());
 
         assertThat(versionRepository.findByDeposito_IdDepositoOrderByCreadoEnDescIdVersionDesc(dep.getIdDeposito()))
                 .hasSize(1);
@@ -1054,7 +1086,7 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
             }
             """.formatted(organoJurisdiccional);
         return solicitudService.registrar(
-                new RegistrarSolicitudCambioRequest(idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, json, null),
+                new RegistrarSolicitudCambioRequest(idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(json, idDeposito), null),
                 REGISTRADOR_ID, "10.0.0.1", Set.of("DEPOSITO_REGISTRAR"))
                 .idSolicitudCambio();
     }
@@ -1108,5 +1140,17 @@ class SolicitudCambioModificacionDepositoAprobacionPostgresIntegrationTest {
                 .build());
 
         return dep;
+    }
+
+    /**
+     * TASK-UX-03C (D5): el número oficial verificado es obligatorio al registrar MODIFICACION_DEPOSITO. Se añade el
+     * número real del depósito al inicio del payload sin alterar el resto del JSON.
+     */
+    private String conNumeroVerificado(String payload, Number idDeposito) {
+        String numero = jdbcTemplate.queryForObject(
+                "SELECT numero_deposito FROM deposito_judicial WHERE id_deposito = ?", String.class, idDeposito);
+        int llave = payload.indexOf('{');
+        return payload.substring(0, llave + 1) + "\"numeroDepositoVerificado\":\"" + numero + "\","
+                + payload.substring(llave + 1);
     }
 }

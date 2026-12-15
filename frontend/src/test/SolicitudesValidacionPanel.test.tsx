@@ -180,8 +180,8 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud #91 aprobada y aplicada atómicamente/i)).toBeInTheDocument()
-      expect(screen.getByText('REVOCADO')).toBeInTheDocument()
+      expect(screen.getByText(/Solicitud #91 aprobada; la asociación quedó revocada/i)).toBeInTheDocument()
+      expect(screen.getByText('Revocado')).toBeInTheDocument()
     })
     expect(approved).toBe(true)
   })
@@ -340,9 +340,13 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/El solicitante no puede validar su propia solicitud \(cuatro ojos\)/i)
+        screen.getByText(/No se pudo completar la decisión porque no se cumplen las condiciones necesarias/i)
       ).toBeInTheDocument()
     })
+    // TASK-103-CLEANUP-FIX: el 422 no se atribuye solo a las reglas de cuatro ojos.
+    expect(screen.queryByText(/reglas de validación cuatro ojos/i)).not.toBeInTheDocument()
+    // TASK-103: el texto del backend no se muestra.
+    expect(screen.queryByText(/El solicitante no puede validar su propia solicitud/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/aprobada y aplicada/i)).not.toBeInTheDocument()
   })
 
@@ -395,7 +399,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     })
 
     expect(screen.getByText(/no admite nuevas decisiones/i)).toBeInTheDocument()
-    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Validador final/i)).toBeInTheDocument()
     expect(screen.getByText(/Fecha de resolución final/i)).toBeInTheDocument()
     expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Aprobar solicitud/i })).not.toBeInTheDocument()
@@ -464,7 +468,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Detalle de Solicitud #91/i })).toBeInTheDocument()
     })
-    expect(screen.queryByText(/Validador final \(UUID\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Validador final/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Fecha de resolución final/i)).not.toBeInTheDocument()
 
@@ -476,11 +480,11 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Detalle de Solicitud #80/i })).toBeInTheDocument()
     })
-    expect(screen.getByText(/Última actuación validadora \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Última actuación validadora/i)).toBeInTheDocument()
     expect(screen.getByText(/Fecha de última actuación/i)).toBeInTheDocument()
     expect(screen.getByText(/^Motivo de observación$/i)).toBeInTheDocument()
     expect(screen.getByText(/sin resolución definitiva/i)).toBeInTheDocument()
-    expect(screen.queryByText(/Validador final \(UUID\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Validador final/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Fecha de resolución final/i)).not.toBeInTheDocument()
 
     // 3. RECHAZADA: muestra Validador final, Fecha de resolución final y Motivo de rechazo
@@ -491,7 +495,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Detalle de Solicitud #81/i })).toBeInTheDocument()
     })
-    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Validador final/i)).toBeInTheDocument()
     expect(screen.getByText(/Fecha de resolución final/i)).toBeInTheDocument()
     expect(screen.getByText(/^Motivo de rechazo$/i)).toBeInTheDocument()
     expect(screen.queryByText(/Última actuación validadora/i)).not.toBeInTheDocument()
@@ -591,7 +595,8 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
       expect(screen.getByRole('heading', { name: /Detalle de Solicitud #85/i })).toBeInTheDocument()
     })
     expect(screen.getByText(/Historial de observaciones, subsanaciones y actuaciones \(2\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/SOLICITUD_OBSERVADA/i)).toBeInTheDocument()
+    expect(screen.getByText('Observación')).toBeInTheDocument()
+    expect(screen.queryByText(/SOLICITUD_OBSERVADA/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Aprobar solicitud #85/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Observar solicitud #85/i })).not.toBeInTheDocument()
 
@@ -608,7 +613,7 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     await waitFor(() => {
       expect(screen.getByText(/Solicitud #85 rechazada definitivamente sin revocar la asociación/i)).toBeInTheDocument()
     })
-    expect(screen.getByText(/Validador final \(UUID\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Validador final/i)).toBeInTheDocument()
     expect(screen.getByText(/Plazo vencido sin subsanación/i)).toBeInTheDocument()
     expect(screen.getAllByText(/Falta adjuntar resolución judicial/i).length).toBeGreaterThanOrEqual(1)
   })
@@ -925,8 +930,11 @@ describe('SolicitudesValidacionPanel — Bandeja Cuatro Ojos', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/No tiene permiso para realizar esta operación/i)).toBeInTheDocument()
+      expect(
+        screen.getByText(/Su cuenta no tiene autorización para consultar la bandeja de solicitudes/i)
+      ).toBeInTheDocument()
     })
+    expect(screen.queryByText(/No tiene permiso para realizar esta operación/i)).not.toBeInTheDocument()
 
     // Verificar serialización de parámetros y propagación de AbortSignal en judicialService
     const controller = new AbortController()

@@ -128,7 +128,17 @@ public class DepositoReporteService {
         AuditoriaReporteDescarga auditoria = new AuditoriaReporteDescarga(
                 idUsuario, tipoReporte, sha256, resultado, totalRegistros, idExpediente, direccionIp, userAgent
         );
-        auditoriaRepository.save(auditoria);
+        auditoriaRepository.insertarAppendOnly(
+                auditoria.getIdUsuario(),
+                auditoria.getTipoReporte(),
+                auditoria.getSha256Hash(),
+                auditoria.getResultado(),
+                auditoria.getTotalRegistros(),
+                auditoria.getIdExpediente(),
+                auditoria.getFechaDescarga(),
+                auditoria.getDireccionIp(),
+                auditoria.getUserAgent()
+        );
     }
 
     private String calcularSha256(byte[] data) {

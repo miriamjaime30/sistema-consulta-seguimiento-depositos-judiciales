@@ -6,6 +6,7 @@ import { portalBeneficiarioService } from '../../services/portalBeneficiario.ser
 import { ApiError, PageResponse } from '../../types/api.types'
 import { MiExpedienteResponse } from '../../types/portalBeneficiario.types'
 import { PortalLayout } from '../../components/portal/PortalLayout'
+import { mensajeErrorEstandar } from '../../utils/etiquetasUI'
 import { PortalErrorAlert } from '../../components/portal/PortalErrorAlert'
 import { PortalPagination } from '../../components/portal/PortalPagination'
 import { Badge, mapEstadoToBadgeVariant } from '../../components/common/Badge'
@@ -52,7 +53,7 @@ export const MisExpedientesPage: React.FC = () => {
           } else {
             setIsStaleData(true)
           }
-          setErrorState({ status: err.status, message: err.message })
+          setErrorState({ status: err.status, message: mensajeErrorEstandar(err.status) })
         } else {
           setIsStaleData(true)
           setErrorState({ message: 'No fue posible consultar sus expedientes.' })
@@ -102,7 +103,7 @@ export const MisExpedientesPage: React.FC = () => {
   return (
     <PortalLayout
       title="Mis Expedientes"
-      subtitle="Listado paginado de expedientes judiciales en los que cuenta con vinculación activa."
+      subtitle="Expedientes judiciales en los que usted es beneficiario."
       breadcrumbs={[
         { label: 'Inicio', to: '/portal' },
         { label: 'Mis Expedientes', to: '/portal/expedientes' },
@@ -121,7 +122,7 @@ export const MisExpedientesPage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--pj-slate)' }}>
           <FolderOpen size={18} aria-hidden="true" />
           <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
-            Orden y visualización de causas vinculadas
+            Ordenar expedientes
           </span>
         </div>
 
@@ -137,8 +138,8 @@ export const MisExpedientesPage: React.FC = () => {
             onChange={(e) => handleSortChange(e.target.value)}
             style={{ minHeight: '44px', padding: '0.4rem 0.75rem', width: 'auto' }}
           >
-            <option value="fechaAsociacion,desc">Asociación más reciente</option>
-            <option value="fechaAsociacion,asc">Asociación más antigua</option>
+            <option value="fechaAsociacion,desc">Vinculación más reciente</option>
+            <option value="fechaAsociacion,asc">Vinculación más antigua</option>
             <option value="numeroExpediente,asc">Número de expediente (A-Z)</option>
             <option value="anio,desc">Año (más reciente)</option>
             <option value="estado,asc">Estado</option>
@@ -162,8 +163,8 @@ export const MisExpedientesPage: React.FC = () => {
           <div style={{ marginTop: '0.75rem' }}><Skeleton height="2.75rem" /></div>
         </div>
       ) : items.length === 0 && !errorState ? (
-        <Alert variant="info" title="Sin expedientes asociados">
-          No se encontraron expedientes judiciales con asociación vigente para su cuenta en este momento.
+        <Alert variant="info" title="Sin expedientes vinculados">
+          Por el momento no tiene expedientes judiciales con una vinculación vigente.
         </Alert>
       ) : items.length > 0 ? (
         <div data-stale={isStaleData ? 'true' : undefined}>
@@ -182,15 +183,15 @@ export const MisExpedientesPage: React.FC = () => {
             <table className="pj-portal-table pj-portal-table--expedientes">
               <caption id="tabla-expedientes-caption">
                 {isStaleData
-                  ? `Resultados previos almacenados temporalmente (${data?.totalElements ?? items.length}) — no actualizados por error en la última consulta`
-                  : `Expedientes vinculados al beneficiario (${data?.totalElements ?? items.length})`}
+                  ? `Mostrando la última información disponible (${data?.totalElements ?? items.length}). No se pudo actualizar; inténtelo nuevamente.`
+                  : `Sus expedientes (${data?.totalElements ?? items.length})`}
               </caption>
               <thead>
                 <tr>
                   <th scope="col">Expediente</th>
                   <th scope="col">Materia y Órgano</th>
                   <th scope="col">Estado</th>
-                  <th scope="col">Asociación</th>
+                  <th scope="col">Vinculación</th>
                   <th scope="col">Acciones</th>
                 </tr>
               </thead>
@@ -212,7 +213,7 @@ export const MisExpedientesPage: React.FC = () => {
                         <div style={{ fontWeight: 600 }}>{exp.materia || 'Materia no registrada'}</div>
                         <div style={{ fontSize: '0.82rem', color: 'var(--pj-slate-muted)' }}>
                           {[exp.tipoOrgano, exp.especialidad, exp.numeroJuzgado].filter(Boolean).join(' • ') ||
-                            'Órgano jurisdiccional'}
+                            'Órgano no registrado'}
                         </div>
                       </div>
                     </td>
@@ -221,9 +222,9 @@ export const MisExpedientesPage: React.FC = () => {
                         {formatEstadoLegible(exp.estado)}
                       </Badge>
                     </td>
-                    <td data-label="Asociación">
+                    <td data-label="Vinculación">
                       <div>
-                        <div>{formatEstadoLegible(exp.relacionExpediente || 'ACTIVO')}</div>
+                        <div>{exp.relacionExpediente ? formatEstadoLegible(exp.relacionExpediente) : 'Relación no registrada'}</div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>
                           Desde {formatFechaPortal(exp.fechaInicio || exp.fechaAsociacion)}
                         </div>

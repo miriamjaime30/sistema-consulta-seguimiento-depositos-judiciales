@@ -17,19 +17,21 @@ export interface DepositoJudicial {
 }
 
 /**
- * DTO de entrada para registrar depósito judicial (RegistrarDepositoRequest.java).
+ * Versión de depósito judicial (DepositoVersionResponse.java).
  */
-export interface CrearDepositoRequest {
-  idExpediente: number
-  idBeneficiario?: number | null
+export interface DepositoVersion {
+  idVersion: number
+  idDeposito: number | null
   numeroDeposito: string
   depositante: string
-  moneda?: string
+  moneda: string
   monto: number
-  fechaEmision: string
   organoJurisdiccional: string
   secretario: string
   demandante: string
   demandado: string
-  motivoDeposito?: string
+  motivoDeposito?: string | null
+  proveidoArchivoUuid?: string | null
+  esVigente: boolean
+  creadoEn: string
 }

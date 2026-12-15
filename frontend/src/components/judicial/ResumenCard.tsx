@@ -1,28 +1,38 @@
 import React from 'react'
 import { ExpedienteResumen } from '../../types/expediente.types'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
-import { CheckCircle2, AlertTriangle, Layers, Scale, Landmark } from 'lucide-react'
+import { CheckCircle2, AlertTriangle, Layers, Landmark } from 'lucide-react'
+import { etiquetaEstado } from '../../utils/etiquetasUI'
+
+const NO_REGISTRADO = 'No registrado'
+
+/** Muestra el dato recibido del API o «No registrado»; nunca sustituye por valores supuestos. */
+const valorRegistrado = (valor?: string | null): string => {
+  if (typeof valor !== 'string') return NO_REGISTRADO
+  const limpio = valor.trim()
+  return limpio ? limpio : NO_REGISTRADO
+}
 
 export interface ResumenCardProps {
   resumen: ExpedienteResumen
 }
 
 export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
+  const numeroJuzgado = valorRegistrado(resumen.numeroJuzgado)
+
   const formatDate = (dateString?: string) => {
     if (!dateString) return 'No registrada'
-    try {
-      return new Intl.DateTimeFormat('es-PE', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      }).format(new Date(dateString))
-    } catch {
-      return dateString
-    }
+    const fecha = new Date(dateString)
+    if (Number.isNaN(fecha.getTime())) return 'No registrada'
+    return new Intl.DateTimeFormat('es-PE', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(fecha)
   }
 
   return (
     <div className="pj-card" style={{ marginBottom: '1.5rem' }}>
-      {/* Encabezado con número de causa y estado */}
+      {/* Encabezado con número de expediente y estado */}
       <div
         style={{
           display: 'flex',
@@ -37,24 +47,32 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
       >
         <div>
           <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Expediente Judicial #{resumen.expedienteId}
+            Datos del expediente
           </div>
           <h2 style={{ fontSize: '1.5rem', marginTop: '0.2rem' }}>
-            {resumen.numeroExpediente || `Expediente ${resumen.expedienteId}`}
+            {valorRegistrado(resumen.numeroExpediente) === NO_REGISTRADO
+              ? 'Número de expediente no registrado'
+              : valorRegistrado(resumen.numeroExpediente)}
           </h2>
+          {/* El código interno es útil: permite volver a consultar el mismo expediente en el buscador. */}
+          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)', marginTop: '0.2rem' }}>
+            Código interno: {resumen.expedienteId}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem', color: 'var(--pj-slate-light)', fontSize: '0.875rem' }}>
-            <Landmark size={15} />
-            <span>{resumen.distritoJudicial || 'Distrito Judicial de Ayacucho'}</span>
+            <Landmark size={15} aria-hidden="true" />
+            <span>{valorRegistrado(resumen.distritoJudicial)}</span>
             <span>•</span>
-            <span>{resumen.tipoOrgano || 'Juzgado Especializado'}</span>
+            <span>{valorRegistrado(resumen.tipoOrgano)}</span>
             <span>•</span>
-            <span>{resumen.especialidad || 'Civil'}</span>
+            <span>{valorRegistrado(resumen.especialidad)}</span>
           </div>
         </div>
 
         <div>
           <Badge variant={mapEstadoToBadgeVariant(resumen.estadoActual)}>
-            {resumen.estadoActual || 'DESCONOCIDO'}
+            {valorRegistrado(resumen.estadoActual) === NO_REGISTRADO
+              ? 'Estado no registrado'
+              : etiquetaEstado(resumen.estadoActual)}
           </Badge>
         </div>
       </div>
@@ -69,35 +87,35 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
         }}
       >
         <div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Materia Procesal</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Materia</div>
           <div style={{ fontWeight: 600, color: 'var(--pj-slate-dark)', marginTop: '0.15rem' }}>
-            {resumen.materia || 'No especificada'}
+            {valorRegistrado(resumen.materia)}
           </div>
         </div>
 
         <div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Órgano Jurisdiccional</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Juzgado</div>
           <div style={{ fontWeight: 600, color: 'var(--pj-slate-dark)', marginTop: '0.15rem' }}>
-            {resumen.numeroJuzgado ? `Juzgado N° ${resumen.numeroJuzgado}` : 'Sede Central Ayacucho'}
+            {numeroJuzgado === NO_REGISTRADO ? NO_REGISTRADO : `Juzgado N° ${numeroJuzgado}`}
           </div>
         </div>
 
         <div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Fecha de Radicación / Registro</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Fecha de registro</div>
           <div style={{ fontWeight: 600, color: 'var(--pj-slate-dark)', marginTop: '0.15rem' }}>
             {formatDate(resumen.fechaRegistro)}
           </div>
         </div>
 
         <div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Última Actualización Procesal</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)' }}>Última actualización</div>
           <div style={{ fontWeight: 600, color: 'var(--pj-slate-dark)', marginTop: '0.15rem' }}>
             {formatDate(resumen.fechaUltimaActualizacion)}
           </div>
         </div>
       </div>
 
-      {/* Franja de Indicadores de Integridad Causal (V8) */}
+      {/* Indicadores del historial calculados por el sistema (continuidad de actualizaciones registradas) */}
       <div
         style={{
           backgroundColor: 'var(--pj-sand-light)',
@@ -113,15 +131,9 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.85rem' }}>
-            <Layers size={16} style={{ color: 'var(--pj-slate)' }} />
-            <span style={{ color: 'var(--pj-slate-muted)' }}>Total Versiones:</span>
+            <Layers size={16} style={{ color: 'var(--pj-slate)' }} aria-hidden="true" />
+            <span style={{ color: 'var(--pj-slate-muted)' }}>Actualizaciones registradas:</span>
             <span style={{ fontWeight: 700, color: 'var(--pj-slate-dark)' }}>{resumen.totalVersiones}</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.85rem' }}>
-            <Scale size={16} style={{ color: 'var(--pj-slate)' }} />
-            <span style={{ color: 'var(--pj-slate-muted)' }}>Versión Actual:</span>
-            <span style={{ fontWeight: 700, color: 'var(--pj-slate-dark)' }}>v{resumen.ultimaVersion}</span>
           </div>
         </div>
 
@@ -137,8 +149,8 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
                 fontWeight: 600,
               }}
             >
-              <CheckCircle2 size={16} />
-              Historial Causal Íntegro (Sin Gaps)
+              <CheckCircle2 size={16} aria-hidden="true" />
+              No se detectan actualizaciones faltantes en el historial registrado
             </span>
           ) : (
             <span
@@ -151,8 +163,8 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
                 fontWeight: 600,
               }}
             >
-              <AlertTriangle size={16} />
-              Historial con Saltos Causalmente Observados
+              <AlertTriangle size={16} aria-hidden="true" />
+              Faltan actualizaciones en el historial registrado
             </span>
           )}
 
@@ -167,8 +179,8 @@ export const ResumenCard: React.FC<ResumenCardProps> = ({ resumen }) => {
                 fontWeight: 600,
               }}
             >
-              <AlertTriangle size={16} />
-              Anomalías Detectadas
+              <AlertTriangle size={16} aria-hidden="true" />
+              Se registraron observaciones en el procesamiento de este historial
             </span>
           )}
         </div>

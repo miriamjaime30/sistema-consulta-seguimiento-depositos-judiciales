@@ -9,6 +9,10 @@ import { Input } from '../../components/common/Input'
 import { Button } from '../../components/common/Button'
 import { Alert } from '../../components/common/Alert'
 import { Badge } from '../../components/common/Badge'
+import { MENSAJE_SIN_CONEXION, etiquetaRol, mensajeErrorEstandar } from '../../utils/etiquetasUI'
+
+/** Tipo RFC 7807 de identity-service para una contraseña actual incorrecta en el cambio de contraseña. */
+const TIPO_CONTRASENA_ACTUAL_INCORRECTA = 'urn:pj-ayacucho:problem:invalid-credentials'
 
 interface ChangePasswordErrors {
   currentPassword?: string
@@ -122,9 +126,16 @@ export const BeneficiaryProfilePage: React.FC = () => {
       setSubmitSuccess('Su contraseña se actualizó correctamente.')
     } catch (err) {
       if (err instanceof ApiError) {
-        setSubmitError(err.message || 'No se pudo actualizar la contraseña.')
+        // El detalle del servidor puede ser técnico: se muestra un mensaje comprensible según el caso.
+        setSubmitError(
+          err.status === 401 && err.problemDetails?.type === TIPO_CONTRASENA_ACTUAL_INCORRECTA
+            ? 'La contraseña actual no es correcta. Verifíquela e inténtelo nuevamente.'
+            : err.status === 400 || err.status === 422
+              ? 'No se pudo cambiar la contraseña. Verifique que la nueva contraseña sea distinta de la actual y tenga entre 8 y 128 caracteres.'
+              : mensajeErrorEstandar(err.status, { accion: 'cambiar la contraseña' })
+        )
       } else {
-        setSubmitError('No se pudo conectar con el servicio de autenticación.')
+        setSubmitError(MENSAJE_SIN_CONEXION)
       }
     } finally {
       setSubmitting(false)
@@ -133,13 +144,13 @@ export const BeneficiaryProfilePage: React.FC = () => {
 
   const handleLogout = () => {
     logout()
-    navigate('/login')
+    navigate('/login', { replace: true, state: null })
   }
 
   return (
     <PortalLayout
       title="Mi Perfil y Seguridad"
-      subtitle="Datos de su sesión activa, cierre seguro y actualización de contraseña."
+      subtitle="Datos de su cuenta, cierre de sesión y cambio de contraseña."
       breadcrumbs={[
         { label: 'Inicio', to: '/portal' },
         { label: 'Mi Perfil y Seguridad', to: '/portal/perfil' },
@@ -150,7 +161,7 @@ export const BeneficiaryProfilePage: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
             <ShieldCheck size={18} style={{ color: 'var(--pj-crimson)' }} aria-hidden="true" />
             <h2 id="perfil-sesion-heading" style={{ fontSize: '1.15rem', margin: 0 }}>
-              Cuenta Autenticada
+              Datos de su cuenta
             </h2>
           </div>
 
@@ -161,30 +172,16 @@ export const BeneficiaryProfilePage: React.FC = () => {
             </div>
             <div className="pj-portal-kv">
               <dt className="pj-portal-kv-label">Correo Registrado</dt>
-              <dd className="pj-portal-kv-value" style={{ margin: 0 }}>{user?.correo || 'No registrado en token'}</dd>
+              <dd className="pj-portal-kv-value" style={{ margin: 0 }}>{user?.correo || 'No registrado'}</dd>
             </div>
             <div className="pj-portal-kv">
               <dt className="pj-portal-kv-label">Rol</dt>
               <dd style={{ margin: '0.15rem 0 0', display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                 {(user?.roles ?? []).map((r) => (
                   <Badge key={r} variant="info">
-                    {r.replace(/^ROLE_/, '')}
+                    {etiquetaRol(r)}
                   </Badge>
                 ))}
-              </dd>
-            </div>
-            <div className="pj-portal-kv">
-              <dt className="pj-portal-kv-label">Permisos Habilitados</dt>
-              <dd style={{ margin: '0.15rem 0 0', display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                {(user?.authorities ?? []).length > 0 ? (
-                  user!.authorities.map((a) => (
-                    <Badge key={a} variant="neutral">
-                      {a}
-                    </Badge>
-                  ))
-                ) : (
-                  <span style={{ fontSize: '0.85rem', color: 'var(--pj-slate-muted)' }}>Sin permisos específicos</span>
-                )}
               </dd>
             </div>
           </dl>
@@ -202,7 +199,7 @@ export const BeneficiaryProfilePage: React.FC = () => {
               style={{ minHeight: '44px' }}
             >
               <LogOut size={16} aria-hidden="true" />
-              <span>Cerrar Sesión Segura</span>
+              <span>Cerrar sesión</span>
             </Button>
           </div>
         </section>

@@ -73,6 +73,8 @@ public class SolicitudCambioService {
     public static final String AUTHORITY_ASOCIACION_REVOCAR_VALIDAR = "ASOCIACION_REVOCAR_VALIDAR";
 
     private static final int MAX_MOTIVO_LENGTH = 500;
+    /** TASK-UX-03 (E): espacio de nombres del bloqueo transaccional por número de depósito. */
+    static final String CLAVE_BLOQUEO_NUMERO_DEPOSITO = "scs:deposito:numero:";
     private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
     private static final List<EstadoSolicitud> ESTADOS_SOLICITUD_ABIERTA = List.of(EstadoSolicitud.PENDIENTE,
             EstadoSolicitud.OBSERVADA);
@@ -201,6 +203,12 @@ public class SolicitudCambioService {
         if (idUsuarioRegistra == null) {
             throw new IllegalArgumentException("El identificador del usuario solicitante es obligatorio");
         }
+        // TASK-77J: contención del registro de anulaciones. Se rechaza en el servicio (cualquier ruta, incluida la
+        // invocación directa) antes de leer o bloquear el depósito y de cualquier escritura, auditoría u Outbox.
+        // El permiso de registro (versión con autoridades) se sigue verificando antes.
+        if (req.tipoCambio() == TipoCambio.ANULACION_DEPOSITO) {
+            throw new OperacionSuspendidaException(MENSAJE_REGISTRO_ANULACION_SUSPENDIDO);
+        }
         if (req.tipoCambio() == TipoCambio.REVOCACION_ASOCIACION) {
             if (req.idRelacion() == null) {
                 throw new IllegalArgumentException(
@@ -248,11 +256,21 @@ public class SolicitudCambioService {
                 .orElseThrow(() -> new ExpedienteNotFoundException(req.idExpediente()));
 
         var validado = depositoPayloadValidator.validateAndNormalize(
-                TipoCambio.ALTA_DEPOSITO, req.datosPropuestos(), expediente.getIdExpediente());
+                TipoCambio.ALTA_DEPOSITO, req.datosPropuestos(), expediente.getIdExpediente(), expediente.getAnio());
 
-        if (depositoRepository.findByNumeroDeposito(validado.numeroDeposito()).isPresent()) {
+        // TASK-UX-03 (E): unicidad del número frente a depósitos registrados y altas abiertas, serializada por
+        // número mediante un bloqueo transaccional para que dos registros simultáneos no pasen ambos la comprobación.
+        // TASK-UX-03C (D1, D2): la aprobación del alta toma el MISMO bloqueo (misma clave normalizada) antes de crear
+        // el depósito, y ambas comprobaciones ignoran mayúsculas/minúsculas.
+        bloquearNumeroDeposito(validado.numeroDeposito());
+        if (depositoRepository.existsByNumeroDepositoIgnoreCase(validado.numeroDeposito())) {
             throw new SolicitudDuplicadaException(
                     "Ya existe un depósito registrado con el número: " + validado.numeroDeposito());
+        }
+        if (solicitudRepository.existeAltaDepositoAbiertaConNumero(validado.numeroDeposito())) {
+            throw new SolicitudDuplicadaException(
+                    "Ya existe una solicitud de alta abierta (pendiente u observada) para el número de depósito: "
+                            + validado.numeroDeposito());
         }
 
         if (validado.idBeneficiario() != null) {
@@ -336,8 +354,25 @@ public class SolicitudCambioService {
         var validado = depositoPayloadValidator.validateAndNormalize(
                 req.tipoCambio(), req.datosPropuestos(), null);
 
+        // TASK-UX-03C (D5, D2): el número oficial verificado es obligatorio (lo exige el validador) y siempre debe
+        // corresponder al depósito objetivo; la comparación no distingue mayúsculas de minúsculas.
+        if (req.tipoCambio() == TipoCambio.MODIFICACION_DEPOSITO
+                && !mismoNumeroDeposito(validado.numeroDeposito(), deposito.getNumeroDeposito())) {
+            throw new IllegalArgumentException(
+                    "El número de depósito verificado no corresponde al depósito id=" + req.idDeposito());
+        }
+
         if (solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
                 deposito.getIdDeposito(), TIPOS_DEPOSITO_MUTABLES, ESTADOS_SOLICITUD_ABIERTA)) {
+            // TASK-77J: una anulación abierta registrada antes de la suspensión no puede aprobarse, pero el índice
+            // uq_solicitud_deposito_abierta sigue impidiendo otra solicitud abierta sobre el depósito. Se indica al
+            // usuario la causa concreta y cómo liberarla (rechazar la anulación), sin crear ni modificar nada.
+            if (req.tipoCambio() == TipoCambio.MODIFICACION_DEPOSITO
+                    && solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+                            deposito.getIdDeposito(), EnumSet.of(TipoCambio.ANULACION_DEPOSITO),
+                            ESTADOS_SOLICITUD_ABIERTA)) {
+                throw new SolicitudDuplicadaException(MENSAJE_MODIFICACION_BLOQUEADA_POR_ANULACION);
+            }
             throw new SolicitudDuplicadaException(
                     "Ya existe una solicitud abierta (PENDIENTE u OBSERVADA) de modificación o anulación para el depósito id="
                             + deposito.getIdDeposito());
@@ -352,6 +387,10 @@ public class SolicitudCambioService {
         if (versionVigente.getIdVersion() == null) {
             throw new EstadoInvalidoException(
                 "La versión vigente del depósito id=" + deposito.getIdDeposito() + " no tiene identificador válido");
+        }
+
+        if (req.tipoCambio() == TipoCambio.MODIFICACION_DEPOSITO) {
+            exigirCambiosEfectivos(validado.canonicalJson(), versionVigente);
         }
 
         String snapshotAnterior = construirSnapshotAnteriorDeposito(deposito, versionVigente);
@@ -385,6 +424,28 @@ public class SolicitudCambioService {
                 String.valueOf(guardada.getIdSolicitudCambio()), toJson(detalle), direccionIp);
 
         return SolicitudCambioResponse.from(guardada);
+    }
+
+    /**
+     * TASK-UX-03 (D): una modificación debe cambiar al menos un dato de la versión vigente. Se compara con la misma
+     * semántica que aplicará la aprobación (campos opcionales omitidos conservan el valor vigente).
+     */
+    private void exigirCambiosEfectivos(String datosPropuestosCanonicos, DepositoVersion vigente) {
+        var mod = depositoPayloadValidator.parseModificacion(datosPropuestosCanonicos);
+        boolean sinCambios = Objects.equals(mod.organoJurisdiccional(), vigente.getOrganoJurisdiccional())
+                && Objects.equals(mod.secretario(), vigente.getSecretario())
+                && Objects.equals(mod.demandante(), vigente.getDemandante())
+                && Objects.equals(mod.demandado(), vigente.getDemandado())
+                && Objects.equals(mod.motivoDeposito().resolveAgainst(vigente.getMotivoDeposito()),
+                        vigente.getMotivoDeposito())
+                && Objects.equals(mod.proveidoArchivoUuid().resolveAgainst(vigente.getProveidoArchivoUuid()),
+                        vigente.getProveidoArchivoUuid())
+                && Objects.equals(mod.proveidoHashSha256().resolveAgainst(vigente.getProveidoHashSha256()),
+                        vigente.getProveidoHashSha256());
+        if (sinCambios) {
+            throw new IllegalArgumentException(
+                    "La solicitud de modificación no contiene cambios respecto de la versión vigente del depósito");
+        }
     }
 
     private SolicitudCambio guardarSolicitudDepositoConMapeoDuplicado(SolicitudCambio solicitud, Long idDeposito) {
@@ -640,6 +701,34 @@ public class SolicitudCambioService {
     }
 
     /**
+     * TASK-77H (P1-2): mensaje institucional de la contención de anulaciones. La aprobación de
+     * ANULACION_DEPOSITO no aplica todavía el cambio de estado del depósito, por lo que se suspende.
+     */
+    public static final String MENSAJE_ANULACION_SUSPENDIDA =
+            "La aprobación de solicitudes de anulación de depósito está temporalmente suspendida: "
+                    + "el sistema todavía no aplica de forma integral el cambio de estado del depósito. "
+                    + "La solicitud se mantiene sin cambios; puede observarla o rechazarla.";
+
+    /**
+     * TASK-77J: mensaje institucional del registro suspendido de anulaciones. Mientras la aprobación esté
+     * suspendida (TASK-77H), registrar una anulación solo crearía una solicitud imposible de aprobar que, además,
+     * bloquearía las modificaciones del depósito (una única solicitud abierta por depósito).
+     */
+    public static final String MENSAJE_REGISTRO_ANULACION_SUSPENDIDO =
+            "El registro de solicitudes de anulación de depósito está temporalmente suspendido: "
+                    + "el sistema todavía no aplica de forma integral el cambio de estado del depósito. "
+                    + "No se registró ninguna solicitud.";
+
+    /**
+     * TASK-77J: una anulación abierta anterior a la suspensión ocupa la única solicitud abierta permitida por
+     * depósito. Se informa al usuario que debe rechazarse para registrar la modificación.
+     */
+    public static final String MENSAJE_MODIFICACION_BLOQUEADA_POR_ANULACION =
+            "No se puede registrar la modificación: el depósito tiene una solicitud de anulación abierta, registrada "
+                    + "antes de la suspensión de anulaciones, que no puede aprobarse. Un validador debe rechazarla "
+                    + "para registrar la modificación.";
+
+    /**
      * CU-07: Aprueba una solicitud validando además permisos granulares por tipo de
      * cambio.
      */
@@ -696,6 +785,14 @@ public class SolicitudCambioService {
         if (solicitud.fueObservadaPor(idUsuarioValida)) {
             throw new AutoaprobacionException(
                     "El validador que observó previamente la solicitud no puede aprobarla tras su subsanación (separación de validadores)");
+        }
+
+        // TASK-77H (P1-2): contención. Aprobar una anulación marcaba la solicitud como APROBADA (con auditoría y
+        // evento) sin anular el depósito. Hasta implementar la anulación real se rechaza aquí, en el servicio, antes
+        // de cualquier escritura y para cualquier ruta de aprobación (API o invocación directa). Los permisos, la
+        // regla de cuatro ojos y las validaciones de estado anteriores conservan su prioridad.
+        if (solicitud.getTipoCambio() == TipoCambio.ANULACION_DEPOSITO) {
+            throw new OperacionSuspendidaException(MENSAJE_ANULACION_SUSPENDIDA);
         }
 
         String estadoAnterior = solicitud.getEstadoSolicitud().name();
@@ -774,6 +871,20 @@ public class SolicitudCambioService {
         return SolicitudCambioResponse.from(guardada);
     }
 
+    /** TASK-UX-03C (D1): clave única del bloqueo por número de depósito (recortada y en mayúsculas). */
+    static String claveBloqueoNumeroDeposito(String numeroDeposito) {
+        return CLAVE_BLOQUEO_NUMERO_DEPOSITO + numeroDeposito.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private void bloquearNumeroDeposito(String numeroDeposito) {
+        solicitudRepository.bloquearClaveTransaccional(claveBloqueoNumeroDeposito(numeroDeposito));
+    }
+
+    /** TASK-UX-03C (D2, D5): comparación del número oficial sin distinguir mayúsculas ni espacios extremos. */
+    static boolean mismoNumeroDeposito(String a, String b) {
+        return a != null && b != null && a.trim().equalsIgnoreCase(b.trim());
+    }
+
     private SolicitudCambioResponse ejecutarAprobacionAltaDeposito(SolicitudCambio solicitud,
             UUID idUsuarioValida,
             String direccionIp,
@@ -829,7 +940,12 @@ public class SolicitudCambioService {
             }
         }
 
-        if (depositoRepository.findByNumeroDeposito(altaData.numeroDeposito()).isPresent()) {
+        // TASK-UX-03C (D1): mismo bloqueo transaccional por número que el registro de altas. Se toma después de los
+        // bloqueos de fila (solicitud -> asociación) y ningún flujo los pide en orden inverso, de modo que no
+        // introduce ciclos de espera. Con el bloqueo tomado, la comprobación y la inserción del depósito no se
+        // intercalan con el registro ni con la aprobación de otra alta del mismo número (sin distinguir mayúsculas).
+        bloquearNumeroDeposito(altaData.numeroDeposito());
+        if (depositoRepository.existsByNumeroDepositoIgnoreCase(altaData.numeroDeposito())) {
             throw new SolicitudDuplicadaException(
                     "Ya existe un depósito registrado con el número: " + altaData.numeroDeposito());
         }
@@ -1363,7 +1479,82 @@ public class SolicitudCambioService {
     public SolicitudCambioResponse buscarPorId(Long idSolicitud, Set<String> actorAuthorities) {
         SolicitudCambio solicitud = buscarSolicitud(idSolicitud);
         validarPermisoLecturaPorTipo(solicitud.getTipoCambio(), actorAuthorities);
-        return SolicitudCambioResponse.from(solicitud);
+        return enriquecerRevision(solicitud, SolicitudCambioResponse.from(solicitud));
+    }
+
+    /**
+     * TASK-77G (P1-1): datos de revisión para el validador, calculados en el servidor y en solo lectura.
+     * <ul>
+     *   <li>MODIFICACION_DEPOSITO: si la versión base capturada al registrar sigue siendo la vigente.</li>
+     *   <li>ALTA/MODIFICACION/ANULACION: beneficiario vinculado (nombre y DNI enmascarado). En ALTA se toma del
+     *       {@code idBeneficiario} persistido en datosPropuestos; en las demás, del propio depósito.</li>
+     * </ul>
+     * No modifica entidades, no audita ni publica eventos.
+     */
+    private SolicitudCambioResponse enriquecerRevision(SolicitudCambio solicitud, SolicitudCambioResponse base) {
+        TipoCambio tipo = solicitud.getTipoCambio();
+        if (tipo != TipoCambio.ALTA_DEPOSITO
+                && tipo != TipoCambio.MODIFICACION_DEPOSITO
+                && tipo != TipoCambio.ANULACION_DEPOSITO) {
+            return base;
+        }
+        Boolean versionBaseVigente = null;
+        if (tipo == TipoCambio.MODIFICACION_DEPOSITO) {
+            Long idVersionBase = extraerIdVersionVigenteSnapshot(solicitud.getDatosAnteriores());
+            DepositoJudicial deposito = solicitud.getDeposito();
+            if (idVersionBase == null || deposito == null || versionRepository == null) {
+                versionBaseVigente = Boolean.FALSE;
+            } else {
+                versionBaseVigente = versionRepository.findVersionVigente(deposito.getIdDeposito())
+                        .map(v -> Objects.equals(v.getIdVersion(), idVersionBase))
+                        .orElse(Boolean.FALSE);
+            }
+        }
+        Beneficiario beneficiario = null;
+        if (tipo == TipoCambio.ALTA_DEPOSITO) {
+            Long idBeneficiario = extraerIdBeneficiarioPropuesto(solicitud.getDatosPropuestos());
+            if (idBeneficiario != null && beneficiarioRepository != null) {
+                beneficiario = beneficiarioRepository.findById(idBeneficiario).orElse(null);
+            }
+        } else if (solicitud.getDeposito() != null) {
+            beneficiario = solicitud.getDeposito().getBeneficiario();
+        }
+        String nombre = null;
+        String dniEnmascarado = null;
+        if (beneficiario != null) {
+            String nombres = beneficiario.getNombres() != null ? beneficiario.getNombres().trim() : "";
+            String apellidos = beneficiario.getApellidos() != null ? beneficiario.getApellidos().trim() : "";
+            String completo = (nombres + " " + apellidos).trim();
+            nombre = completo.isEmpty() ? null : completo;
+            dniEnmascarado = enmascararDni(beneficiario.getDni());
+        }
+        return base.conRevision(versionBaseVigente, nombre, dniEnmascarado);
+    }
+
+    private Long extraerIdBeneficiarioPropuesto(String datosPropuestos) {
+        if (datosPropuestos == null || datosPropuestos.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(datosPropuestos);
+            JsonNode idNode = node != null ? node.get("idBeneficiario") : null;
+            if (idNode == null || !idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
+                return null;
+            }
+            long id = idNode.longValue();
+            return id > 0 ? id : null;
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    /** Enmascara el DNI conservando solo los cuatro últimos caracteres. */
+    static String enmascararDni(String dni) {
+        String limpio = dni != null ? dni.trim() : "";
+        if (limpio.isEmpty()) {
+            return null;
+        }
+        return limpio.length() <= 4 ? "****" : "****" + limpio.substring(limpio.length() - 4);
     }
 
     /**

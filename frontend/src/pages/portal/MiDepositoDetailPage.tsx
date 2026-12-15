@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, FolderOpen } from 'lucide-react'
+import { ArrowLeft, FileDown, FolderOpen } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { portalBeneficiarioService } from '../../services/portalBeneficiario.service'
 import { ApiError } from '../../types/api.types'
@@ -9,6 +9,7 @@ import {
   MiHistorialDepositoResponse,
 } from '../../types/portalBeneficiario.types'
 import { PortalLayout } from '../../components/portal/PortalLayout'
+import { mensajeErrorEstandar } from '../../utils/etiquetasUI'
 import { PortalErrorAlert } from '../../components/portal/PortalErrorAlert'
 import { DepositoVerificacionCard } from '../../components/portal/DepositoVerificacionCard'
 import { DepositoHistorialTimeline } from '../../components/portal/DepositoHistorialTimeline'
@@ -40,6 +41,22 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
   const [historial, setHistorial] = useState<MiHistorialDepositoResponse[]>([])
   const [historialError, setHistorialError] = useState<string | null>(null)
   const [errorState, setErrorState] = useState<{ status?: number; message: string } | null>(null)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
+  const [pdfSuccess, setPdfSuccess] = useState<string | null>(null)
+  const [pdfError, setPdfError] = useState<string | null>(null)
+  /**
+   * TASK-113-FIX: descarga PDF vigente. Se cancela al salir de la pantalla (p. ej., al cerrar sesión) o al
+   * pasar a otro depósito; una descarga cancelada o reemplazada nunca guarda el archivo ni modifica la interfaz.
+   */
+  const descargaPdfRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      descargaPdfRef.current?.abort()
+      descargaPdfRef.current = null
+      setDownloadingPdf(false)
+    }
+  }, [parsedId])
 
   useEffect(() => {
     if (!isValidId) {
@@ -67,8 +84,8 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
               status: err.status,
               message:
                 err.status === 404
-                  ? 'El depósito solicitado no existe, no ha sido publicado o no pertenece a un expediente con asociación activa.'
-                  : err.message,
+                  ? 'No encontramos este depósito entre los que puede consultar. Puede que aún no esté publicado o que su vinculación con el expediente no esté vigente.'
+                  : mensajeErrorEstandar(err.status),
             })
           } else {
             setErrorState({ message: 'No fue posible consultar el detalle del depósito.' })
@@ -83,7 +100,7 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
             setDeposito(null)
             setHistorial([])
             setHistorialError(null)
-            setErrorState({ status: histErr.status, message: histErr.message })
+            setErrorState({ status: histErr.status, message: mensajeErrorEstandar(histErr.status) })
             return
           }
           setDeposito(detalleRes.value)
@@ -91,8 +108,8 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
           setHistorial([])
           setHistorialError(
             histErr instanceof ApiError
-              ? histErr.message
-              : 'No se pudo cargar el historial cronológico del depósito.'
+              ? mensajeErrorEstandar(histErr.status)
+              : 'No se pudo cargar el historial del depósito.'
           )
           return
         }
@@ -122,6 +139,56 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
     setReloadKey((k) => k + 1)
   }
 
+  const handleDescargarPdf = async () => {
+    if (!deposito || downloadingPdf) return
+    descargaPdfRef.current?.abort()
+    const controller = new AbortController()
+    descargaPdfRef.current = controller
+    const esVigente = () => descargaPdfRef.current === controller && !controller.signal.aborted
+    const idExpediente = deposito.idExpediente
+
+    setDownloadingPdf(true)
+    setPdfError(null)
+    setPdfSuccess(null)
+    try {
+      const result = canExpedientes
+        ? await portalBeneficiarioService.descargarReporteMiExpedientePdf(idExpediente, controller.signal)
+        : await portalBeneficiarioService.descargarReporteMisDepositosPdf(controller.signal)
+      // Comprobación inmediatamente anterior a guardar: la respuesta pudo llegar justo antes de la cancelación.
+      if (!esVigente()) return
+      const filename = result.filename ?? `reporte_depositos_exp_${idExpediente}.pdf`
+      const objectUrl = URL.createObjectURL(result.blob)
+      try {
+        const anchor = document.createElement('a')
+        anchor.href = objectUrl
+        anchor.download = filename
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+      setPdfSuccess(
+        `Reporte informativo descargado (${filename}). Este documento es estrictamente informativo y no constituye certificado judicial ni autorización de cobro.`
+      )
+    } catch (err) {
+      // Una descarga cancelada o reemplazada no es un error de descarga: no se muestra ningún aviso.
+      if (!esVigente()) return
+      if (err instanceof Error && err.name === 'AbortError') return
+      if (err instanceof ApiError) {
+        setPdfError(mensajeErrorEstandar(err.status, { accion: 'descargar este reporte' }))
+      } else {
+        setPdfError('No fue posible descargar el reporte PDF informativo.')
+      }
+    } finally {
+      // Solo la descarga vigente libera el indicador; la invalidación ya lo restablece por su cuenta.
+      if (descargaPdfRef.current === controller) {
+        descargaPdfRef.current = null
+        setDownloadingPdf(false)
+      }
+    }
+  }
+
   const pageTitle =
     initialSection === 'historial'
       ? `Historial — ${deposito ? `Depósito ${deposito.numeroDeposito}` : 'Depósito'}`
@@ -133,7 +200,7 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
     { label: 'Inicio', to: '/portal' },
     { label: 'Mis Depósitos', to: '/portal/depositos' },
     {
-      label: deposito?.numeroDeposito ?? `#${id ?? ''}`,
+      label: deposito?.numeroDeposito ?? 'Detalle',
       to: `/portal/depositos/${id ?? ''}`,
     },
     ...(initialSection === 'historial'
@@ -144,7 +211,7 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
   return (
     <PortalLayout
       title={pageTitle}
-      subtitle="Detalle vigente, estado de verificación documental y línea de tiempo de cambios."
+      subtitle="Datos del depósito, estado de verificación e historial de cambios."
       breadcrumbs={breadcrumbs}
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
@@ -161,12 +228,53 @@ export const MiDepositoDetailPage: React.FC<MiDepositoDetailPageProps> = ({
             <span>Ver expediente {deposito.numeroExpediente}</span>
           </Link>
         )}
+        {deposito && (
+          <button
+            type="button"
+            className="pj-btn pj-btn-primary pj-btn-sm"
+            onClick={handleDescargarPdf}
+            disabled={downloadingPdf}
+          >
+            <FileDown size={14} aria-hidden="true" />
+            <span>{downloadingPdf ? 'Descargando PDF...' : 'Descargar PDF informativo'}</span>
+          </button>
+        )}
       </div>
+
+      {pdfSuccess && (
+        <div
+          role="status"
+          className="pj-card"
+          style={{
+            borderColor: 'var(--pj-success-border, #86efac)',
+            backgroundColor: 'var(--pj-success-bg, #f0fdf4)',
+            color: 'var(--pj-success-text, #166534)',
+            padding: '0.85rem 1rem',
+          }}
+        >
+          {pdfSuccess}
+        </div>
+      )}
+
+      {pdfError && (
+        <div
+          role="alert"
+          className="pj-card"
+          style={{
+            borderColor: 'var(--pj-danger-border, #fca5a5)',
+            backgroundColor: 'var(--pj-danger-bg, #fef2f2)',
+            color: 'var(--pj-danger-text, #991b1b)',
+            padding: '0.85rem 1rem',
+          }}
+        >
+          {pdfError}
+        </div>
+      )}
 
       {!isValidId && (
         <PortalErrorAlert
           status={404}
-          message="El identificador de depósito en la URL no es válido."
+          message="El enlace que utilizó no es válido. Vuelva al listado e inténtelo nuevamente."
           notFoundBackTo="/portal/depositos"
           notFoundBackLabel="Volver a Mis Depósitos"
         />

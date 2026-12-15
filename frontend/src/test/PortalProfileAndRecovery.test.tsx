@@ -40,8 +40,13 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
       .fn()
       .mockResolvedValueOnce(
         new Response(
-          JSON.stringify({ status: 422, detail: 'La contraseña actual ingresada es incorrecta.' }),
-          { status: 422, headers: { 'Content-Type': 'application/problem+json' } }
+          JSON.stringify({
+            type: 'urn:pj-ayacucho:problem:invalid-credentials',
+            title: 'Credenciales inválidas',
+            status: 401,
+            detail: 'La contraseña actual ingresada es incorrecta.',
+          }),
+          { status: 401, headers: { 'Content-Type': 'application/problem+json' } }
         )
       )
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -59,14 +64,22 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     expect(screen.getByText('benef.perfil')).toBeInTheDocument()
     expect(screen.getByText('benef.perfil@example.invalid')).toBeInTheDocument()
 
-    // Error 422 al fallar contraseña actual
+    // Error 401 (contraseña actual incorrecta) al fallar contraseña actual
     fireEvent.change(screen.getByLabelText(/Contraseña actual/i), { target: { value: 'ClaveErrada#1' } })
     fireEvent.change(screen.getByLabelText(/^Nueva contraseña/i), { target: { value: 'ClaveNueva#2026' } })
     fireEvent.change(screen.getByLabelText(/Confirmar nueva contraseña/i), { target: { value: 'ClaveNueva#2026' } })
     fireEvent.click(screen.getByRole('button', { name: /Actualizar Contraseña/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/contraseña actual ingresada es incorrecta/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('La contraseña actual no es correcta. Verifíquela e inténtelo nuevamente.')
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|401|ingresada es incorrecta/)
+    })
+    // La sesión se conserva: el error del formulario no cierra la sesión.
+    expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(token)
+    expect(screen.getByText('benef.perfil')).toBeInTheDocument()
+    expect(screen.queryByText('Acceso Institucional')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
     // Reintento válido HTTP 204
@@ -78,7 +91,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     })
 
     // Cierre de sesión limpia storage y lleva a /login
-    fireEvent.click(screen.getByRole('button', { name: /Cerrar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
     await waitFor(() => {
       expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
     })
@@ -118,8 +131,9 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
 
     // No debe exponer nombres internos de adaptadores Java
     expect(screen.queryByText(/NoOpPasswordRecoveryDeliveryAdapter/i)).not.toBeInTheDocument()
-    expect(screen.getByText(/sin confirmar ni revelar si el correo electrónico está registrado/i)).toBeInTheDocument()
-    expect(screen.getByText(/envío automático de correos no se encuentra habilitado/i)).toBeInTheDocument()
+    expect(screen.getByText(/no confirmamos si un correo está registrado/i)).toBeInTheDocument()
+    expect(screen.queryByText(/identity-service|fixture-user|token/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/no se envía automáticamente por correo/i)).toBeInTheDocument()
 
     // Error tras blur inválido
     fireEvent.change(emailInput, { target: { value: 'correo-invalido' } })
@@ -131,16 +145,17 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     fireEvent.click(screen.getByRole('button', { name: /Solicitar Recuperación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Error en la Solicitud/i)).toBeInTheDocument()
-      expect(screen.getByText(/temporalmente no disponible/i)).toBeInTheDocument()
+      expect(screen.getByText(/No se pudo registrar la solicitud/i)).toBeInTheDocument()
+      expect(screen.getByText('El sistema no está disponible en este momento. Inténtelo más tarde.')).toBeInTheDocument()
     })
 
     // Reintento exitoso HTTP 202 con mensaje neutro
     fireEvent.click(screen.getByRole('button', { name: /Solicitar Recuperación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud Registrada \(HTTP 202\)/i)).toBeInTheDocument()
-      expect(screen.getByText(/se registró la solicitud/i)).toBeInTheDocument()
+      expect(screen.getByText('Solicitud registrada')).toBeInTheDocument()
+      expect(screen.queryByText(/HTTP|202/)).not.toBeInTheDocument()
+      expect(screen.getByText(/Si el correo corresponde a una cuenta activa, se generará un código de recuperación/)).toBeInTheDocument()
     })
   })
 
@@ -168,7 +183,7 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
       </MemoryRouter>
     )
 
-    const tokenInput = screen.getByLabelText(/Token de recuperación/i) as HTMLInputElement
+    const tokenInput = screen.getByLabelText(/Código de recuperación/i) as HTMLInputElement
     expect(tokenInput.value).toBe(tokenEjemplo)
 
     fireEvent.change(screen.getByLabelText(/^Nueva contraseña/i), { target: { value: 'NuevaClave#2026' } })
@@ -177,7 +192,8 @@ describe('Unit 5: Perfil, Cambio de Contraseña, Recuperación y Restablecimient
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Nueva Contraseña/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/expirado o ya fue utilizado/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/El código de recuperación no es válido, ya fue utilizado o ha expirado/i)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/token|HTTP|422/i)
     })
 
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Nueva Contraseña/i }))

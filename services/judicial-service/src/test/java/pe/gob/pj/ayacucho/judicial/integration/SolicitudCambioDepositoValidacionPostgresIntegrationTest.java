@@ -333,7 +333,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modConFinancierosJson, null))))
+                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modConFinancierosJson, depAId), null))))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
@@ -353,7 +353,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modJson, null))))
+                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depAId), null))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.estadoSolicitud").value("PENDIENTE"))
                 .andReturn();
@@ -372,15 +372,21 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
         assertThat(propNode.has("proveidoArchivoUuid")).isFalse();
         assertThat(propNode.has("proveidoHashSha256")).isFalse();
 
-        // 5. ANULACION_DEPOSITO simultánea sobre mismo depA -> 409 Conflict RFC 7807
+        // 5. TASK-77J: el registro de ANULACION_DEPOSITO está suspendido -> 422 RFC 7807, aunque haya otra solicitud
+        //    abierta sobre depA (la suspensión se aplica antes que la unicidad y no crea ninguna solicitud)
         mockMvc.perform(post("/api/v1/solicitudes-cambio")
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
                                 depAId, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Competencia simultánea\"}", null))))
-                .andExpect(status().isConflict())
+                .andExpect(status().isUnprocessableEntity())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.status").value(409));
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                        "registro de solicitudes de anulación de depósito está temporalmente suspendido")));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ? AND tipo_cambio = 'ANULACION_DEPOSITO'",
+                Integer.class, depAId)).isZero();
 
         // 6. Observar solicitud de depA -> sigue abierta en OBSERVADA -> bloquea nueva modificación en depA (409)
         mockMvc.perform(post("/api/v1/solicitudes-cambio/" + solicitudDepAId + "/observar")
@@ -394,18 +400,25 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modJson, null))))
+                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depAId), null))))
                 .andExpect(status().isConflict());
 
-        // 7. Coexistencia en depósito diferente (depB) -> 201 Created
+        // 7. Coexistencia en depósito diferente (depB) -> 201 Created. Se usa MODIFICACION_DEPOSITO porque el registro de
+        //    ANULACION_DEPOSITO está suspendido (TASK-77J), lo que se comprueba también en depB (422, sin crear nada).
         mockMvc.perform(post("/api/v1/solicitudes-cambio")
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
                                 depBId, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Depósito distinto\"}", null))))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                depBId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depBId), null))))
                 .andExpect(status().isCreated());
 
-        // 8. Cerrar (rechazar) solicitud en depA -> permite nueva solicitud sobre depA
+        // 8. Cerrar (rechazar) solicitud en depA -> permite nueva solicitud (MODIFICACION_DEPOSITO) sobre depA
         mockMvc.perform(post("/api/v1/solicitudes-cambio/" + solicitudDepAId + "/rechazar")
                         .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -417,7 +430,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depAId, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Nueva tras cierre\"}", null))))
+                                depAId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depAId), null))))
                 .andExpect(status().isCreated());
 
         // 9. Depósito terminal COBRADO_TOTAL -> 422
@@ -425,7 +438,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depTerminalId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modJson, null))))
+                                depTerminalId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depTerminalId), null))))
                 .andExpect(status().isUnprocessableEntity());
 
         // 10. RBAC intacto (ADMIN 403, VALIDADOR 403 al registrar, 401 sin token)
@@ -433,13 +446,13 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_ADMIN)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depBId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modJson, null))))
+                                depBId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depBId), null))))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/solicitudes-cambio")
                         .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                depBId, null, TipoCambio.MODIFICACION_DEPOSITO, null, modJson, null))))
+                                depBId, null, TipoCambio.MODIFICACION_DEPOSITO, null, conNumeroVerificado(modJson, depBId), null))))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/solicitudes-cambio")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -487,14 +500,18 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
             assertThat(exitos.get()).isEqualTo(1);
             assertThat(conflictosDb.get()).isEqualTo(1);
 
-            // B) Concurrencia HTTP sobre depD (201 vs 409 RFC 7807)
+            // B) Concurrencia HTTP real sobre depD: dos MODIFICACION_DEPOSITO compiten por la única solicitud abierta
+            //    permitida (uq_solicitud_deposito_abierta). Exactamente una se registra (201) y la otra recibe 409,
+            //    sea por la comprobación previa o por el índice único, según el orden de llegada.
             String modBody = objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
                     depDConcurrentHttpId, null, TipoCambio.MODIFICACION_DEPOSITO, null,
-                    "{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"Carrera HTTP\"}",
+                    conNumeroVerificado("{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"Carrera HTTP A\"}",
+                            depDConcurrentHttpId),
                     null));
-            String anuBody = objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                    depDConcurrentHttpId, null, TipoCambio.ANULACION_DEPOSITO, null,
-                    "{\"motivo\":\"Carrera HTTP\"}",
+            String modBody2 = objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                    depDConcurrentHttpId, null, TipoCambio.MODIFICACION_DEPOSITO, null,
+                    conNumeroVerificado("{\"organoJurisdiccional\":\"J\",\"secretario\":\"S\",\"demandante\":\"D\",\"demandado\":\"Dd\",\"motivoCambio\":\"Carrera HTTP B\"}",
+                            depDConcurrentHttpId),
                     null));
 
             CountDownLatch httpReady = new CountDownLatch(2);
@@ -518,7 +535,7 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                 int st = mockMvc.perform(post("/api/v1/solicitudes-cambio")
                                 .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(anuBody))
+                                .content(modBody2))
                         .andReturn().getResponse().getStatus();
                 statuses.add(st);
                 return null;
@@ -528,6 +545,27 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
             f1.get(15, TimeUnit.SECONDS);
             f2.get(15, TimeUnit.SECONDS);
             assertThat(statuses).containsExactlyInAnyOrder(201, 409);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ? AND tipo_cambio = 'MODIFICACION_DEPOSITO'"
+                            + " AND estado_solicitud IN ('PENDIENTE', 'OBSERVADA')",
+                    Integer.class, depDConcurrentHttpId)).isEqualTo(1);
+
+            // B2) Prueba independiente de la carrera: la ANULACION_DEPOSITO, suspendida (TASK-77J), se rechaza con 422
+            //     RFC 7807 antes de cualquier comprobación de unicidad y no crea ninguna solicitud.
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                    depDConcurrentHttpId, null, TipoCambio.ANULACION_DEPOSITO, null,
+                                    "{\"motivo\":\"Anulación suspendida\"}", null))))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(422))
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                            "registro de solicitudes de anulación de depósito está temporalmente suspendido")));
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ? AND tipo_cambio = 'ANULACION_DEPOSITO'",
+                    Integer.class, depDConcurrentHttpId)).isZero();
         } finally {
             pool.shutdownNow();
         }
@@ -573,5 +611,17 @@ class SolicitudCambioDepositoValidacionPostgresIntegrationTest {
                 .creadoEn(fecha)
                 .build());
         return dep.getIdDeposito();
+    }
+
+    /**
+     * TASK-UX-03C (D5): el número oficial verificado es obligatorio al registrar MODIFICACION_DEPOSITO. Se añade el
+     * número real del depósito al inicio del payload sin alterar el resto del JSON.
+     */
+    private String conNumeroVerificado(String payload, Number idDeposito) {
+        String numero = jdbcTemplate.queryForObject(
+                "SELECT numero_deposito FROM deposito_judicial WHERE id_deposito = ?", String.class, idDeposito);
+        int llave = payload.indexOf('{');
+        return payload.substring(0, llave + 1) + "\"numeroDepositoVerificado\":\"" + numero + "\","
+                + payload.substring(llave + 1);
     }
 }

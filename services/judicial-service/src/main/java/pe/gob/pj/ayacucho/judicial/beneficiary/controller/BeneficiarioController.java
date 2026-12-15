@@ -9,7 +9,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.BeneficiarioBusquedaResponse;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.BeneficiarioResponse;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.BuscarBeneficiarioPorDniRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CorregirVinculacionUsuarioRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.DesvincularUsuarioBeneficiarioRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.RegistrarBeneficiarioRequest;
@@ -65,6 +67,16 @@ public class BeneficiarioController {
     @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
     public ResponseEntity<BeneficiarioResponse> buscarPorId(@PathVariable Long id) {
         return ResponseEntity.ok(beneficiarioService.buscarPorId(id));
+    }
+
+    /**
+     * POST /api/v1/beneficiarios/buscar — Consultar beneficiario por DNI sin exponer PII en la URL.
+     */
+    @PostMapping("/buscar")
+    @PreAuthorize("hasAnyAuthority('DEPOSITO_REGISTRAR', 'DEPOSITO_VALIDAR')")
+    public ResponseEntity<BeneficiarioBusquedaResponse> buscarPorDni(
+            @Valid @RequestBody BuscarBeneficiarioPorDniRequest request) {
+        return ResponseEntity.ok(beneficiarioService.buscarPorDni(request.dni()));
     }
 
     /**
