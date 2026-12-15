@@ -1,5 +1,6 @@
 import http from 'k6/http'
-import { check, Rate } from 'k6'
+import { check } from 'k6'
+import { Rate } from 'k6/metrics'
 
 export const functionalChecks = new Rate('functional_checks')
 
