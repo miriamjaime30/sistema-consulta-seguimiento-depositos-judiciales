@@ -6,6 +6,7 @@ import { portalBeneficiarioService } from '../../services/portalBeneficiario.ser
 import { ApiError, PageResponse } from '../../types/api.types'
 import { MiDepositoResumenResponse, MiExpedienteResponse } from '../../types/portalBeneficiario.types'
 import { PortalLayout } from '../../components/portal/PortalLayout'
+import { mensajeErrorEstandar } from '../../utils/etiquetasUI'
 import { PortalErrorAlert } from '../../components/portal/PortalErrorAlert'
 import { PortalPagination } from '../../components/portal/PortalPagination'
 import { Badge, mapEstadoToBadgeVariant } from '../../components/common/Badge'
@@ -107,7 +108,7 @@ export const MisDepositosPage: React.FC = () => {
           } else {
             setIsStaleData(true)
           }
-          setErrorState({ status: err.status, message: err.message })
+          setErrorState({ status: err.status, message: mensajeErrorEstandar(err.status) })
         } else {
           setIsStaleData(true)
           setErrorState({ message: 'No fue posible consultar sus depósitos judiciales.' })
@@ -192,7 +193,7 @@ export const MisDepositosPage: React.FC = () => {
   return (
     <PortalLayout
       title="Mis Depósitos Judiciales"
-      subtitle="Consulta paginada de depósitos publicados asociados a sus expedientes vigentes."
+      subtitle="Depósitos judiciales de los expedientes en los que usted es beneficiario."
       breadcrumbs={[
         { label: 'Inicio', to: '/portal' },
         { label: 'Mis Depósitos', to: '/portal/depositos' },
@@ -230,7 +231,7 @@ export const MisDepositosPage: React.FC = () => {
           {canExpedientes && (
             <div>
               <label htmlFor="depositos-expediente-filter" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                Expediente asociado
+                Expediente
               </label>
               <select
                 id="depositos-expediente-filter"
@@ -248,7 +249,7 @@ export const MisDepositosPage: React.FC = () => {
                 ))}
                 {idExpediente &&
                   !expedientesFiltro.some((e) => e.idExpediente === idExpediente) && (
-                    <option value={String(idExpediente)}>Expediente #{idExpediente}</option>
+                    <option value={String(idExpediente)}>Expediente seleccionado</option>
                   )}
               </select>
             </div>
@@ -329,8 +330,8 @@ export const MisDepositosPage: React.FC = () => {
                   <Banknote size={16} aria-hidden="true" />
                   <span>
                     {isStaleData
-                      ? `Resultados previos almacenados temporalmente (${data?.totalElements ?? items.length}) — no actualizados por error en la última consulta`
-                      : `Depósitos judiciales consultables (${data?.totalElements ?? items.length})`}
+                      ? `Mostrando la última información disponible (${data?.totalElements ?? items.length}). No se pudo actualizar; inténtelo nuevamente.`
+                      : `Sus depósitos judiciales (${data?.totalElements ?? items.length})`}
                   </span>
                 </span>
               </caption>

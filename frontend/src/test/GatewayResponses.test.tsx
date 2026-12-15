@@ -55,7 +55,10 @@ describe('Manejo de Respuestas HTTP 401 y 403 del API Gateway (Integración con 
     await waitFor(() => {
       expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
     })
-    expect(screen.getByText(/Sesión Expirada/i)).toBeInTheDocument()
+    // El token de acceso seguía vigente: el 401 no demuestra vencimiento, así que no se afirma que la sesión expiró.
+    expect(screen.getByText('Sesión no validada')).toBeInTheDocument()
+    expect(screen.getByText('No se pudo validar su sesión. Inicie sesión nuevamente.')).toBeInTheDocument()
+    expect(screen.queryByText(/Sesión expirada|Su sesión ha expirado/i)).not.toBeInTheDocument()
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
@@ -92,12 +95,13 @@ describe('Manejo de Respuestas HTTP 401 y 403 del API Gateway (Integración con 
       </MemoryRouter>
     )
 
-    const input = screen.getByLabelText(/Número o Código de Expediente Judicial/i)
+    const input = screen.getByLabelText(/código interno/i)
     fireEvent.change(input, { target: { value: '105' } })
     fireEvent.click(screen.getByRole('button', { name: /Consultar/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Acceso denegado \(HTTP 403 Forbidden\)/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('Su cuenta no tiene autorización para consultar esta información.')
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP|403|REPORTE_CONSULTAR|reports-service/)
     })
     // Ante 403 el usuario sigue autenticado (solo faltan privilegios para ese recurso)
     expect(sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe(token)

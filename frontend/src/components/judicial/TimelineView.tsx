@@ -2,6 +2,16 @@ import React from 'react'
 import { ExpedienteTimeline } from '../../types/expediente.types'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
 import { Clock, CheckCircle2, AlertOctagon, GitCommit } from 'lucide-react'
+import { etiquetaEstado } from '../../utils/etiquetasUI'
+
+const NO_REGISTRADO = 'No registrado'
+
+/** Muestra el dato recibido o «No registrado»; nunca sustituye por valores supuestos. */
+const valorRegistrado = (valor?: string | null): string => {
+  if (typeof valor !== 'string') return NO_REGISTRADO
+  const limpio = valor.trim()
+  return limpio ? limpio : NO_REGISTRADO
+}
 
 export interface TimelineViewProps {
   timeline: ExpedienteTimeline
@@ -9,34 +19,38 @@ export interface TimelineViewProps {
 
 export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
   const formatDate = (dateString?: string) => {
-    if (!dateString) return 'Sin fecha'
-    try {
-      return new Intl.DateTimeFormat('es-PE', {
-        dateStyle: 'medium',
-        timeStyle: 'medium',
-      }).format(new Date(dateString))
-    } catch {
-      return dateString
-    }
+    if (!dateString) return 'Fecha no registrada'
+    const fecha = new Date(dateString)
+    if (Number.isNaN(fecha.getTime())) return 'Fecha no registrada'
+    return new Intl.DateTimeFormat('es-PE', {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }).format(fecha)
   }
+
+  const total = timeline.totalVersionesRegistradas
+  const totalFaltantes =
+    typeof timeline.totalVersionesFaltantes === 'number' && timeline.totalVersionesFaltantes > 0
+      ? timeline.totalVersionesFaltantes
+      : timeline.versionesFaltantes?.length ?? 0
 
   return (
     <div className="pj-card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid var(--pj-border)', paddingBottom: '1rem' }}>
         <div>
-          <h3 style={{ fontSize: '1.2rem' }}>Línea de Tiempo Jurisdiccional</h3>
+          <h3 style={{ fontSize: '1.2rem' }}>Historial del expediente</h3>
           <p style={{ fontSize: '0.85rem', marginTop: '0.2rem' }}>
-            Secuencia causal estricta de versiones procesadas en orden monotónico ascendente.
+            Actualizaciones registradas del expediente, de la más antigua a la más reciente.
           </p>
         </div>
 
         <div style={{ fontSize: '0.85rem', color: 'var(--pj-slate-muted)' }}>
-          {timeline.totalVersionesRegistradas} evento(s) registrado(s)
+          {total === 1 ? '1 actualización registrada' : `${total} actualizaciones registradas`}
         </div>
       </div>
 
-      {/* Alerta de versiones faltantes (gaps) */}
-      {!timeline.historialCompleto && timeline.versionesFaltantes && timeline.versionesFaltantes.length > 0 && (
+      {/* Aviso de actualizaciones faltantes en el historial registrado */}
+      {!timeline.historialCompleto && totalFaltantes > 0 && (
         <div
           role="alert"
           style={{
@@ -54,14 +68,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
         >
           <AlertOctagon size={18} aria-hidden="true" />
           <div>
-            <strong>Discontinuidad causal detectada:</strong> Faltan las versiones{' '}
-            {timeline.versionesFaltantes.join(', ')} del expediente en la proyección.
+            <strong>Historial incompleto:</strong>{' '}
+            {totalFaltantes === 1
+              ? 'falta 1 actualización del expediente en el historial registrado.'
+              : `faltan ${totalFaltantes} actualizaciones del expediente en el historial registrado.`}
           </div>
         </div>
       )}
 
+      {timeline.versiones.length === 0 && (
+        <p style={{ fontSize: '0.9rem', color: 'var(--pj-slate-muted)' }}>
+          No hay actualizaciones registradas para este expediente.
+        </p>
+      )}
+
       {/* Listado cronológico vertical */}
-      <div style={{ position: 'relative', paddingLeft: '2rem' }}>
+      <div style={{ position: 'relative', paddingLeft: '2rem' }} hidden={timeline.versiones.length === 0}>
         <div
           style={{
             position: 'absolute',
@@ -126,42 +148,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
                     marginBottom: '0.5rem',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '0.85rem',
-                        fontWeight: 700,
-                        backgroundColor: 'var(--pj-sand)',
-                        padding: '0.15rem 0.45rem',
-                        borderRadius: 'var(--radius-xs)',
-                        color: 'var(--pj-slate-dark)',
-                      }}
-                    >
-                      v{v.version}
-                    </span>
-                    <span style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--pj-slate-dark)' }}>
-                      {v.estado || 'ACTUALIZACIÓN'}
-                    </span>
-                  </div>
+                  <span style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--pj-slate-dark)' }}>
+                    Actualización N.º {v.version}
+                  </span>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <Badge variant={mapEstadoToBadgeVariant(v.estado)}>
-                      {v.estado}
-                    </Badge>
-                    <span
-                      style={{
-                        fontSize: '0.75rem',
-                        color: 'var(--pj-slate-muted)',
-                        backgroundColor: 'var(--pj-sand)',
-                        padding: '0.15rem 0.4rem',
-                        borderRadius: '2px',
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      {v.causalStatus}
-                    </span>
-                  </div>
+                  {/* El estado interno de procesamiento (causalStatus) no se muestra al usuario. */}
+                  <Badge variant={mapEstadoToBadgeVariant(v.estado)}>
+                    {valorRegistrado(v.estado) === NO_REGISTRADO ? 'Estado no registrado' : etiquetaEstado(v.estado)}
+                  </Badge>
                 </div>
 
                 <div
@@ -177,12 +171,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ timeline }) => {
                 >
                   <div>
                     <span style={{ color: 'var(--pj-slate-muted)' }}>Materia: </span>
-                    <span style={{ fontWeight: 500 }}>{v.materia || 'No especificada'}</span>
+                    <span style={{ fontWeight: 500 }}>{valorRegistrado(v.materia)}</span>
                   </div>
 
                   <div>
                     <span style={{ color: 'var(--pj-slate-muted)' }}>Órgano: </span>
-                    <span style={{ fontWeight: 500 }}>{v.tipoOrgano}</span>
+                    <span style={{ fontWeight: 500 }}>{valorRegistrado(v.tipoOrgano)}</span>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--pj-slate-light)' }}>

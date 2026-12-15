@@ -2,6 +2,7 @@ package pe.gob.pj.ayacucho.judicial.beneficiary.service;
 
 import pe.gob.pj.ayacucho.judicial.audit.service.AuditoriaJudicialService;
 import pe.gob.pj.ayacucho.judicial.beneficiary.domain.Beneficiario;
+import pe.gob.pj.ayacucho.judicial.beneficiary.dto.BeneficiarioBusquedaResponse;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.BeneficiarioResponse;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.RegistrarBeneficiarioRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * CU-02: Gestión de beneficiarios judiciales.
@@ -25,6 +27,7 @@ import java.util.UUID;
 public class BeneficiarioService {
 
     private static final Logger log = LoggerFactory.getLogger(BeneficiarioService.class);
+    private static final Pattern IDENTIFICADOR_DNI = Pattern.compile("^\\d{8}$");
 
     private final BeneficiarioRepository beneficiarioRepository;
     private final AuditoriaJudicialService auditoria;
@@ -43,6 +46,10 @@ public class BeneficiarioService {
     @Transactional
     public BeneficiarioResponse registrar(RegistrarBeneficiarioRequest req,
                                           UUID idUsuario, String direccionIp) {
+        // TASK-UX-03C (D4): la dirección (opcional) cumple la misma regla de texto que el formulario.
+        pe.gob.pj.ayacucho.judicial.shared.validation.ValidacionTextoJudicial
+            .exigirTextoInstitucionalOpcional("direccion", req.direccion());
+
         // Verificar unicidad de DNI sin loguearlo
         if (beneficiarioRepository.findByDni(req.dni()).isPresent()) {
             throw new DataIntegrityViolationException("Ya existe un beneficiario registrado con ese DNI");
@@ -76,5 +83,19 @@ public class BeneficiarioService {
         return beneficiarioRepository.findById(idBeneficiario)
             .map(BeneficiarioResponse::from)
             .orElseThrow(() -> new BeneficiarioNotFoundException(idBeneficiario));
+    }
+
+    /**
+     * Busca un beneficiario por su DNI (8 dígitos) sin registrar el DNI en logs ni excepciones.
+     * El esquema V13 solo admite DNI de 8 caracteres, por lo que no hay tipos de identidad que filtrar.
+     */
+    public BeneficiarioBusquedaResponse buscarPorDni(String dni) {
+        String normalized = dni != null ? dni.trim() : "";
+        if (!IDENTIFICADOR_DNI.matcher(normalized).matches()) {
+            throw new IllegalArgumentException("El DNI debe tener exactamente 8 dígitos numéricos");
+        }
+        return beneficiarioRepository.findByDni(normalized)
+            .map(BeneficiarioBusquedaResponse::from)
+            .orElseThrow(() -> new BeneficiarioNotFoundException("DNI", normalized));
     }
 }

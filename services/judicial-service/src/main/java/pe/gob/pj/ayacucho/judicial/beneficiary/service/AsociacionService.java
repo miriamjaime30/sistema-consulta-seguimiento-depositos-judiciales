@@ -10,7 +10,9 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.dto.AsociacionResponse;
 import pe.gob.pj.ayacucho.judicial.beneficiary.dto.CrearAsociacionRequest;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
+import pe.gob.pj.ayacucho.judicial.expediente.domain.ExpedienteValidator;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
+import pe.gob.pj.ayacucho.judicial.shared.validation.ValidacionTextoJudicial;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionDuplicadaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNoActivaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.AsociacionNotFoundException;
@@ -71,10 +73,34 @@ public class AsociacionService {
     @Transactional
     public AsociacionResponse crear(CrearAsociacionRequest req,
                                     UUID idUsuario, String direccionIp) {
+        // TASK-UX-03 (C): la relación es un código controlado (mayúsculas y guion bajo), no texto arbitrario.
+        String relacion = ValidacionTextoJudicial.normalizarRelacionExpediente(req.relacionExpediente());
+        // TASK-UX-03C (D4): la observación (opcional) cumple la misma regla de texto que el formulario.
+        ValidacionTextoJudicial.exigirTextoInstitucionalOpcional("observacion", req.observacion());
+
         var beneficiario = beneficiarioRepository.findById(req.idBeneficiario())
             .orElseThrow(() -> new BeneficiarioNotFoundException(req.idBeneficiario()));
         var expediente = expedienteRepository.findById(req.idExpediente())
             .orElseThrow(() -> new ExpedienteNotFoundException(req.idExpediente()));
+
+        // TASK-UX-03C (D5): los IDs deben corresponder SIEMPRE a los registros que el usuario verificó en pantalla.
+        // Los identificadores verificados son obligatorios (también se valida aquí por si el servicio se invoca sin
+        // pasar por la validación del controlador).
+        if (req.numeroExpedienteVerificado() == null || req.numeroExpedienteVerificado().isBlank()) {
+            throw new IllegalArgumentException("El número de expediente verificado es obligatorio");
+        }
+        if (req.dniBeneficiarioVerificado() == null || req.dniBeneficiarioVerificado().isBlank()) {
+            throw new IllegalArgumentException("El DNI verificado del beneficiario es obligatorio");
+        }
+        if (!ExpedienteValidator.normalizar(req.numeroExpedienteVerificado())
+                .equals(ExpedienteValidator.normalizar(expediente.getNumeroExpediente()))) {
+            throw new IllegalArgumentException(
+                "El expediente indicado no corresponde al número de expediente verificado");
+        }
+        if (!req.dniBeneficiarioVerificado().trim().equals(beneficiario.getDni())) {
+            throw new IllegalArgumentException(
+                "El beneficiario indicado no corresponde al DNI verificado");
+        }
 
         // Protección en capa de aplicación (el índice DB también lo garantiza)
         asociacionRepository.findAsociacionActiva(req.idExpediente(), req.idBeneficiario())
@@ -86,7 +112,7 @@ public class AsociacionService {
         BeneficiarioExpediente asociacion = BeneficiarioExpediente.builder()
             .beneficiario(beneficiario)
             .expediente(expediente)
-            .relacionExpediente(req.relacionExpediente())
+            .relacionExpediente(relacion)
             .fechaInicio(req.fechaInicio() != null ? req.fechaInicio() : ahora)
             .fechaFin(req.fechaFin())
             .estadoAsociacion(EstadoAsociacion.ACTIVO)

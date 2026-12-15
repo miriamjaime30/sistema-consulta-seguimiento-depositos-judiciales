@@ -18,22 +18,19 @@ export const NotFoundPage: React.FC = () => {
           margin: '0 auto 1.5rem',
         }}
       >
-        <AlertCircle size={32} />
+        <AlertCircle size={32} aria-hidden="true" />
       </div>
 
-      <div style={{ fontSize: '0.85rem', color: 'var(--pj-slate-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-        Error HTTP 404
-      </div>
       <h1 style={{ fontSize: '1.85rem', marginTop: '0.25rem', marginBottom: '0.75rem' }}>
-        Página o Recurso No Encontrado
+        Página no encontrada
       </h1>
       <p style={{ fontSize: '0.95rem', color: 'var(--pj-slate-light)', marginBottom: '2rem', lineHeight: 1.5 }}>
-        La ruta solicitada no corresponde a ningún servicio o vista habilitada en la plataforma de consulta de la Corte Superior de Justicia de Ayacucho.
+        La dirección que intentó abrir no existe o ya no está disponible. Verifique el enlace o vuelva a la página de inicio.
       </p>
 
       <div style={{ display: 'flex', justifyContent: 'center', gap: '1rem' }}>
         <Link to="/" className="pj-btn pj-btn-primary">
-          <Home size={16} />
+          <Home size={16} aria-hidden="true" />
           <span>Volver al Inicio</span>
         </Link>
       </div>

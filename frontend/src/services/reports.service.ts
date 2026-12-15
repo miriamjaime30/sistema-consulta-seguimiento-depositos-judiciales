@@ -7,16 +7,16 @@ export class ReportsService {
    * Consulta el historial causal ordenado de versiones del expediente judicial.
    * Requiere permiso REPORTE_CONSULTAR.
    */
-  async getTimeline(expedienteId: number): Promise<ExpedienteTimeline> {
-    return apiClient.get<ExpedienteTimeline>(`/reports/expedientes/${expedienteId}/timeline`)
+  async getTimeline(expedienteId: number, signal?: AbortSignal): Promise<ExpedienteTimeline> {
+    return apiClient.get<ExpedienteTimeline>(`/reports/expedientes/${expedienteId}/timeline`, undefined, signal)
   }
 
   /**
    * Consulta el estado más reciente y los indicadores de integridad causal del expediente.
    * Requiere permiso REPORTE_CONSULTAR.
    */
-  async getResumen(expedienteId: number): Promise<ExpedienteResumen> {
-    return apiClient.get<ExpedienteResumen>(`/reports/expedientes/${expedienteId}/resumen`)
+  async getResumen(expedienteId: number, signal?: AbortSignal): Promise<ExpedienteResumen> {
+    return apiClient.get<ExpedienteResumen>(`/reports/expedientes/${expedienteId}/resumen`, undefined, signal)
   }
 
   /**

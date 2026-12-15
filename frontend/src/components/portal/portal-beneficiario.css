@@ -100,15 +100,6 @@
   box-shadow: inset 0 -2px 0 var(--pj-crimson-dark);
 }
 
-.desktop-nav a[aria-current="page"],
-#mobile-nav-menu a[aria-current="page"] {
-  color: var(--pj-crimson-dark) !important;
-  font-weight: 700 !important;
-  text-decoration: underline !important;
-  text-decoration-thickness: 2px !important;
-  text-underline-offset: 4px !important;
-}
-
 /* Tarjetas KPI e información resumen */
 .pj-portal-kpi-grid {
   display: grid;

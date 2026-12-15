@@ -30,7 +30,13 @@ import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioExpediente
 import pe.gob.pj.ayacucho.judicial.beneficiary.repository.BeneficiarioRepository;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
 import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRequest;
+import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.beneficiary.service.PortalBeneficiarioConsultaService;
+import pe.gob.pj.ayacucho.judicial.deposit.DepositoAltaDirectaHistoricaFixture;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoJudicialRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.DepositoVersionRepository;
+import pe.gob.pj.ayacucho.judicial.deposit.repository.HistorialDepositoRepository;
 import pe.gob.pj.ayacucho.judicial.expediente.domain.Expediente;
 import pe.gob.pj.ayacucho.judicial.expediente.repository.ExpedienteRepository;
 import pe.gob.pj.ayacucho.judicial.security.JwtTokenValidator;
@@ -106,6 +112,11 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
     @Autowired private ExpedienteRepository expedienteRepository;
     @Autowired private BeneficiarioRepository beneficiarioRepository;
     @Autowired private BeneficiarioExpedienteRepository asociacionRepository;
+    @Autowired private DepositoJudicialRepository depositoRepository;
+    @Autowired private DepositoVersionRepository versionRepository;
+    @Autowired private HistorialDepositoRepository historialRepository;
+    @Autowired private AuditoriaJudicialRepository auditoriaRepository;
+    @Autowired private PortalBeneficiarioConsultaService portalService;
 
     @MockBean
     private JwtTokenValidator tokenValidator;
@@ -197,6 +208,15 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                 .build());
     }
 
+    /** TASK-77F: depósito histórico de alta directa (ruta retirada), sin ALTA_DEPOSITO. */
+    private long crearDepositoAltaDirectaHistorico(RegistrarDepositoRequest req) {
+        return DepositoAltaDirectaHistoricaFixture.crear(
+                new DepositoAltaDirectaHistoricaFixture.Repositorios(
+                        expedienteRepository, beneficiarioRepository, depositoRepository,
+                        versionRepository, historialRepository, auditoriaRepository),
+                req, REGISTRADOR_ID).getIdDeposito();
+    }
+
     private long aprobarAltaDeposito(
             Long idExpediente,
             Long idBeneficiario,
@@ -271,19 +291,23 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                 expCompartido.getIdExpediente(), null,
                 "DEP-NULL-03", new BigDecimal("900.00"), "1er Juzgado Ayacucho", "Sin beneficiario");
 
-        // Depósito registrado por DepositoService.registrar (sin four-eyes) para B1
-        MvcResult manualRes = mockMvc.perform(post("/api/v1/depositos")
+        // TASK-77F: el alta directa está retirada -> 410 Gone sin persistir ningún depósito
+        RegistrarDepositoRequest altaDirecta = new RegistrarDepositoRequest(
+                expCompartido.getIdExpediente(), b1.getIdBeneficiario(),
+                "DEP-MANUAL-04", "Depositante Manual", "PEN", new BigDecimal("700.00"),
+                Instant.now().minus(1, ChronoUnit.DAYS), "1er Juzgado Ayacucho",
+                "Sec. Soto", "Rosa", "Demandado", "Borrador sin validar");
+        mockMvc.perform(post("/api/v1/depositos")
                         .header("Authorization", "Bearer " + TOKEN_REGISTRADOR)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RegistrarDepositoRequest(
-                                expCompartido.getIdExpediente(), b1.getIdBeneficiario(),
-                                "DEP-MANUAL-04", "Depositante Manual", "PEN", new BigDecimal("700.00"),
-                                Instant.now().minus(1, ChronoUnit.DAYS), "1er Juzgado Ayacucho",
-                                "Sec. Soto", "Rosa", "Demandado", "Borrador sin validar"))))
-                .andExpect(status().isCreated())
-                .andReturn();
-        long depManualSinValidar = objectMapper.readTree(manualRes.getResponse().getContentAsString())
-                .get("idDeposito").asLong();
+                        .content(objectMapper.writeValueAsString(altaDirecta)))
+                .andExpect(status().isGone());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM deposito_judicial WHERE numero_deposito = ?", Integer.class, "DEP-MANUAL-04"))
+                .isZero();
+
+        // Depósito histórico de alta directa (anterior a TASK-77F, sin four-eyes) para B1
+        long depManualSinValidar = crearDepositoAltaDirectaHistorico(altaDirecta);
 
         // Incluso si alguien inserta una fecha_ultima_verificacion manual en depManualSinValidar sin flujo acreditado,
         // NO debe exponerlo ni marcarlo verificado.
@@ -373,7 +397,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
         String modJson = """
                 {
                   "organoJurisdiccional": "2do Juzgado Modificado V2",
-                  "secretario": "Sec. Modificada V2",
+                  "secretario": "Sec. Modificada Segunda",
                   "demandante": "Elena Ayacucho",
                   "demandado": "Demandado Uno",
                   "motivoDeposito": "Motivo Actualizado V2",
@@ -385,7 +409,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_REGISTRADOR)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, modJson, null))))
+                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, conNumeroVerificado(modJson, idDeposito), null))))
                 .andExpect(status().isCreated())
                 .andReturn();
         long idSolMod = objectMapper.readTree(regMod.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
@@ -426,7 +450,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_REGISTRADOR)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, modJson, null))))
+                                idDeposito, null, TipoCambio.MODIFICACION_DEPOSITO, datosAnt, conNumeroVerificado(modJson, idDeposito), null))))
                 .andExpect(status().isCreated())
                 .andReturn();
         long idSolMod2 = objectMapper.readTree(regMod2.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
@@ -611,7 +635,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
         String modJson = """
                 {
                   "organoJurisdiccional": "Juzgado Concurrente V2",
-                  "secretario": "Sec. Concurrente V2",
+                  "secretario": "Sec. Concurrente Segunda",
                   "demandante": "Sofía Ayacucho",
                   "demandado": "Demandado Uno",
                   "motivoDeposito": "Motivo Concurrente V2",
@@ -622,7 +646,7 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                         .header("Authorization", "Bearer " + TOKEN_REGISTRADOR)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                d1, null, TipoCambio.MODIFICACION_DEPOSITO, "{\"idVersionVigente\":" + idVersionV1 + "}", modJson, null))))
+                                d1, null, TipoCambio.MODIFICACION_DEPOSITO, "{\"idVersionVigente\":" + idVersionV1 + "}", conNumeroVerificado(modJson, d1), null))))
                 .andExpect(status().isCreated())
                 .andReturn();
         long idSol = objectMapper.readTree(regMod.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
@@ -723,5 +747,100 @@ class MisConsultasBeneficiarioPostgresIntegrationTest {
                 WHERE id_usuario = ? AND resultado = 'EXITOSO'
                 """, Integer.class, beneficiarioUserId);
         assertThat(exitosos).isEqualTo(1);
+    }
+
+    @Test
+    @Order(6)
+    @DisplayName("6. TASK-77F: alta directa histórica + MODIFICACION aprobada con cuatro ojos no se publica en listado, detalle, historial ni PDF")
+    void altaDirectaHistoricaConModificacionAprobada_noSePublica() throws Exception {
+        stubStaffTokens();
+        UUID u1 = UUID.randomUUID();
+        String tokenB1 = stubBeneficiaryJwt(u1, "b.legado77f");
+        Beneficiario b1 = crearBeneficiario(u1, "Legado");
+        Expediente exp = crearExpediente(2026, "LEGADO");
+        asociar(b1, exp, EstadoAsociacion.ACTIVO, true, Instant.now().minus(1, ChronoUnit.HOURS), null);
+
+        // Control positivo: depósito nacido de ALTA_DEPOSITO aprobada con cuatro ojos
+        long depOficial = aprobarAltaDeposito(exp.getIdExpediente(), b1.getIdBeneficiario(),
+                "DEP-77F-OFICIAL", new BigDecimal("320.00"), "Juzgado Oficial", "Alta oficial");
+
+        // Depósito histórico de alta directa
+        long depLegado = crearDepositoAltaDirectaHistorico(new RegistrarDepositoRequest(
+                exp.getIdExpediente(), b1.getIdBeneficiario(), "DEP-77F-LEGADO", "Consignante Judicial S.A.", "PEN",
+                new BigDecimal("990.00"), Instant.parse("2026-11-20T10:00:00Z"), "Juzgado Legado",
+                "Sec. Soto", "Beneficiario Titular", "Demandado Uno", "Alta directa histórica"));
+        Long idVersionLegadoV1 = jdbcTemplate.queryForObject(
+                "SELECT id_version FROM deposito_version WHERE id_deposito = ? AND es_vigente = TRUE",
+                Long.class, depLegado);
+
+        // MODIFICACION_DEPOSITO correctamente registrada y aprobada por otro usuario sobre el depósito legado
+        String modJson = """
+                {
+                  "organoJurisdiccional": "Juzgado Legado Modificado",
+                  "secretario": "Sec. Soto",
+                  "demandante": "Beneficiario Titular",
+                  "demandado": "Demandado Uno",
+                  "motivoDeposito": "Alta directa histórica",
+                  "motivoCambio": "Actualización administrativa"
+                }
+                """;
+        MvcResult regMod = mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_REGISTRADOR)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                depLegado, null, TipoCambio.MODIFICACION_DEPOSITO,
+                                "{\"idVersionVigente\":" + idVersionLegadoV1 + "}", conNumeroVerificado(modJson, depLegado), null))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long idMod = objectMapper.readTree(regMod.getResponse().getContentAsString()).get("idSolicitudCambio").asLong();
+        mockMvc.perform(post("/api/v1/solicitudes-cambio/{id}/aprobar", idMod)
+                        .header("Authorization", "Bearer " + TOKEN_VALIDADOR_1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estadoSolicitud").value("APROBADA"));
+
+        // La evidencia de la modificación existe; el alta oficial no
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM auditoria_judicial WHERE entidad = 'deposito_judicial' AND id_entidad = ? "
+                        + "AND accion = 'DEPOSITO_VERSIONADO'", Integer.class, String.valueOf(depLegado))).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE id_deposito = ? AND tipo_cambio = 'ALTA_DEPOSITO'",
+                Integer.class, depLegado)).isZero();
+
+        // Listado: solo el depósito oficial
+        mockMvc.perform(get("/api/v1/mis-depositos").header("Authorization", "Bearer " + tokenB1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].idDeposito").value(depOficial));
+
+        // Detalle e historial: oficial visible, legado 404 uniforme
+        mockMvc.perform(get("/api/v1/mis-depositos/{id}", depOficial).header("Authorization", "Bearer " + tokenB1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.numeroDeposito").value("DEP-77F-OFICIAL"));
+        mockMvc.perform(get("/api/v1/mis-depositos/{id}", depLegado).header("Authorization", "Bearer " + tokenB1))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/mis-depositos/{id}/historial", depLegado).header("Authorization", "Bearer " + tokenB1))
+                .andExpect(status().isNotFound());
+
+        // PDF: mismos datos que el informe consolidado (consulta JPQL real en PostgreSQL + regla central)
+        var datosReporte = portalService.prepararDatosReporte(u1, null);
+        assertThat(datosReporte.items())
+                .extracting(pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem::idDeposito)
+                .containsExactly(depOficial);
+        var datosReporteExpediente = portalService.prepararDatosReporte(u1, exp.getIdExpediente());
+        assertThat(datosReporteExpediente.items())
+                .extracting(pe.gob.pj.ayacucho.judicial.report.dto.ReporteDepositoItem::idDeposito)
+                .containsExactly(depOficial);
+    }
+
+    /**
+     * TASK-UX-03C (D5): el número oficial verificado es obligatorio al registrar MODIFICACION_DEPOSITO. Se añade el
+     * número real del depósito al inicio del payload sin alterar el resto del JSON.
+     */
+    private String conNumeroVerificado(String payload, Number idDeposito) {
+        String numero = jdbcTemplate.queryForObject(
+                "SELECT numero_deposito FROM deposito_judicial WHERE id_deposito = ?", String.class, idDeposito);
+        int llave = payload.indexOf('{');
+        return payload.substring(0, llave + 1) + "\"numeroDepositoVerificado\":\"" + numero + "\","
+                + payload.substring(llave + 1);
     }
 }

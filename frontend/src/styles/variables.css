@@ -53,3 +53,61 @@
   --tap-target-min: 48px;
   --container-max: 1200px;
 }
+
+/* =====================================================================
+   Rediseño visual institucional — Etapa 1 (tokens nuevos, solo adición)
+   Ninguno de estos nombres existía antes ni redefine un token anterior.
+   Pendientes deliberadamente (no se definen aquí): --pj-surface,
+   --pj-border-dark, --pj-bg, --pj-success-text y --pj-danger-text, que
+   ya se usan con o sin valor de reserva y cambiarían pantallas actuales.
+   ===================================================================== */
+:root {
+  /* Superficies oscuras institucionales (portada, panel de acceso, pie) */
+  --pj-ink: #1a1e24;
+  --pj-ink-soft: #2b303a;
+  --pj-on-ink: #ffffff;
+  --pj-on-ink-muted: #d1cbc0;
+  --pj-on-ink-subtle: #a8a296;
+
+  /* Acentos granate de fondo y filete honorífico (uso restringido) */
+  --pj-crimson-50: #fdf7f7;
+  --pj-crimson-100: #f6e6e7;
+  --pj-gold: #b08d57;
+
+  /* Radios y sombras adicionales */
+  --radius-lg: 10px;
+  --radius-pill: 999px;
+  --shadow-raised: 0 6px 18px rgba(26, 30, 36, 0.08), 0 2px 4px rgba(26, 30, 36, 0.05);
+  --shadow-overlay: 0 20px 44px -12px rgba(26, 30, 36, 0.32);
+
+  /* Escala de espaciado (base 4 px) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* Escala tipográfica modular (1.25) */
+  --fs-xs: 0.8rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.563rem;
+  --fs-2xl: 1.953rem;
+  --fs-3xl: 2.441rem;
+  --fs-4xl: 3.052rem;
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-body: 1.6;
+  --tracking-caps: 0.08em;
+
+  /* Movimiento */
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}

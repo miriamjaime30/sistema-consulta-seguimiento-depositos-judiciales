@@ -26,7 +26,7 @@ describe('LoginPage (Autenticación y Seguridad)', () => {
     expect(screen.getByText('PODER JUDICIAL DEL PERÚ', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Acceso Institucional')).toBeInTheDocument()
 
-    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
 
     expect(userInput).toHaveAttribute('autocomplete', 'username')
@@ -75,16 +75,16 @@ describe('LoginPage (Autenticación y Seguridad)', () => {
 
     renderWithProviders(<LoginPage />)
 
-    fireEvent.change(screen.getByLabelText(/Usuario Institucional o Correo/i), {
+    fireEvent.change(screen.getByLabelText(/Usuario o correo electrónico/i), {
       target: { value: 'usuario.prueba' },
     })
     fireEvent.change(screen.getByLabelText(/^Contraseña/i), {
       target: { value: 'ClaveTemporal#1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Credenciales incorrectas/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('Usuario o contraseña incorrectos. Verifique sus datos e inténtelo nuevamente.')
     })
     expect(loginSpy).toHaveBeenCalledWith({
       username: 'usuario.prueba',

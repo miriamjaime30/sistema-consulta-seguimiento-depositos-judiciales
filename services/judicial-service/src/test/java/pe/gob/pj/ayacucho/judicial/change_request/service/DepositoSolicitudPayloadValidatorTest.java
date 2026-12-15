@@ -101,7 +101,13 @@ class DepositoSolicitudPayloadValidatorTest {
         assertThatThrownBy(() -> validator.parseAlta(conIdExpedienteDistinto, 30L))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        var normalized = validator.validateAndNormalize(TipoCambio.ALTA_DEPOSITO, sinOpcionales, 30L);
+        // TASK-UX-03C: parseAlta (aprobación de solicitudes ya registradas) sigue aceptando USD; la captura de nuevas
+        // altas solo admite PEN.
+        assertThatThrownBy(() -> validator.validateAndNormalize(TipoCambio.ALTA_DEPOSITO, sinOpcionales, 30L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("PEN");
+        var normalized = validator.validateAndNormalize(
+                TipoCambio.ALTA_DEPOSITO, sinOpcionales.replace("\"USD\"", "\"PEN\""), 30L);
         assertThat(normalized.numeroDeposito()).isEqualTo("DEP-2026-0043");
     }
 
@@ -119,6 +125,7 @@ class DepositoSolicitudPayloadValidatorTest {
               "secretario": "Sec. Ramos",
               "demandante": "Rosa Huamán",
               "demandado": "Empresa X",
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Actualización administrativa sin tocar proveído"
             }
             """;
@@ -146,6 +153,7 @@ class DepositoSolicitudPayloadValidatorTest {
               "motivoDeposito": null,
               "proveidoArchivoUuid": "   ",
               "proveidoHashSha256": "",
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Limpieza explícita de metadatos documentales"
             }
             """;
@@ -176,6 +184,7 @@ class DepositoSolicitudPayloadValidatorTest {
               "motivoDeposito": "  Resolución aclaratoria  ",
               "proveidoArchivoUuid": " %s ",
               "proveidoHashSha256": " %s ",
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Carga de nuevo proveído"
             }
             """.formatted(proveidoUuid, hashUpper);
@@ -196,6 +205,7 @@ class DepositoSolicitudPayloadValidatorTest {
               "secretario": "Sec. Paz",
               "demandante": "Ana",
               "demandado": "Luis",
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Rectificación administrativa"
             }
             """;

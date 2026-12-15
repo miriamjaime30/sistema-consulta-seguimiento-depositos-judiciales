@@ -5,7 +5,25 @@ const BASE_URL = import.meta.env.VITE_API_URL || '/api/v1'
 export const AUTH_TOKEN_STORAGE_KEY = 'pj_auth_token'
 export const REFRESH_TOKEN_STORAGE_KEY = 'pj_refresh_token'
 
-type UnauthorizedListener = () => void
+/**
+ * Tipo RFC 7807 con el que identity-service responde (401) cuando la contraseña actual enviada a
+ * POST /api/v1/auth/change-password no es correcta. Esa comprobación ocurre después de autenticar el JWT,
+ * por lo que no indica un problema de sesión. Los rechazos de sesión del gateway y del identity-service
+ * usan otro tipo (`https://pj.ayacucho.gob.pe/errors/unauthorized`) y siguen el tratamiento habitual.
+ */
+const TIPO_CONTRASENA_ACTUAL_INCORRECTA = 'urn:pj-ayacucho:problem:invalid-credentials'
+
+/**
+ * Motivo por el que se invalida la sesión local:
+ * - 'sesion-expirada': hay evidencia local de que el token de acceso venció según su propio `exp`
+ *   y no existe un token de renovación con el que continuar la sesión.
+ * - 'sesion-no-validada': el servidor rechazó la sesión sin que conste un vencimiento. Incluye la renovación
+ *   rechazada: el token de renovación es opaco y el servidor responde igual si venció, fue revocado o no es
+ *   válido, por lo que no se afirma que la sesión haya expirado. También el 401 de un recurso tras una
+ *   renovación correcta o con un token de acceso aún vigente.
+ */
+export type UnauthorizedReason = 'sesion-expirada' | 'sesion-no-validada'
+type UnauthorizedListener = (reason: UnauthorizedReason) => void
 type TokenRefreshedListener = () => void
 
 /**
@@ -43,10 +61,20 @@ function isJwtLocallyExpired(token: string): boolean {
   return payload.exp * 1000 <= Date.now()
 }
 
+/** Error que el navegador emite al cancelar una petición. Se identifica por nombre: no siempre hereda de Error. */
+function isAbortError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'AbortError'
+}
+
+/** La sesión cambió (inicio o cierre de sesión) mientras la petición estaba en curso: se descarta sin reintentos. */
+const MENSAJE_SESION_CAMBIADA = 'La sesión cambió mientras se procesaba la solicitud.'
+
 class ApiClient {
   private unauthorizedListeners = new Set<UnauthorizedListener>()
   private tokenRefreshedListeners = new Set<TokenRefreshedListener>()
   private refreshPromise: Promise<TokenResponse> | null = null
+  // Época de sesión que originó refreshPromise: solo peticiones de esa misma sesión pueden compartirla.
+  private refreshPromiseEpoch = -1
   private sessionEpoch = 0
 
   onUnauthorized(listener: UnauthorizedListener): () => void {
@@ -69,6 +97,9 @@ class ApiClient {
       sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, accessToken)
       if (refreshToken) {
         sessionStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken)
+      } else {
+        // Sesión nueva sin token de renovación propio: no debe heredar el de una sesión anterior.
+        sessionStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
       }
     } catch {
       // Ignorar si sessionStorage no está disponible
@@ -97,11 +128,11 @@ class ApiClient {
     return this.getRefreshToken() !== null
   }
 
-  private notifyUnauthorized(): void {
+  private notifyUnauthorized(reason: UnauthorizedReason): void {
     this.clearTokens()
     this.unauthorizedListeners.forEach((listener) => {
       try {
-        listener()
+        listener(reason)
       } catch {
         // Aislar fallos de listeners UI
       }
@@ -155,6 +186,18 @@ class ApiClient {
     return endpoint.includes('/auth/logout')
   }
 
+  /**
+   * 401 de cambio de contraseña por contraseña actual incorrecta (ver TIPO_CONTRASENA_ACTUAL_INCORRECTA).
+   * Solo se reconoce en ese endpoint y con ese tipo exacto; cualquier otro 401 se trata como rechazo de sesión.
+   */
+  private isCurrentPasswordRejection(endpoint: string, status: number, problemDetails?: ProblemDetails): boolean {
+    return (
+      status === 401 &&
+      endpoint.includes('/auth/change-password') &&
+      problemDetails?.type === TIPO_CONTRASENA_ACTUAL_INCORRECTA
+    )
+  }
+
   private async readProblemDetails(response: Response): Promise<{ problemDetails?: ProblemDetails; errorMessage: string }> {
     let problemDetails: ProblemDetails | undefined
     let errorMessage = `HTTP error ${response.status} ${response.statusText}`.trim()
@@ -178,7 +221,8 @@ class ApiClient {
    * - Si falla por infraestructura (ej. 503 o error de red), preserva refreshToken sin bucles y propaga ApiError real.
    */
   async refreshSession(): Promise<TokenResponse> {
-    if (this.refreshPromise) {
+    // Single-flight por sesión: una renovación pendiente de una sesión anterior no se comparte con la actual.
+    if (this.refreshPromise && this.refreshPromiseEpoch === this.sessionEpoch) {
       return this.refreshPromise
     }
 
@@ -189,7 +233,7 @@ class ApiClient {
 
     const startEpoch = this.sessionEpoch
 
-    this.refreshPromise = (async () => {
+    const flight: Promise<TokenResponse> = (async () => {
       try {
         const response = await fetch(`${BASE_URL}/auth/refresh`, {
           method: 'POST',
@@ -210,7 +254,9 @@ class ApiClient {
             response.status === 423
 
           if (isAuthRejection && startEpoch === this.sessionEpoch) {
-            this.notifyUnauthorized()
+            // El servidor no distingue un token de renovación vencido de uno revocado o inválido:
+            // no hay evidencia suficiente para afirmar que la sesión expiró.
+            this.notifyUnauthorized('sesion-no-validada')
           }
 
           throw new ApiError(response.status, errorMessage, problemDetails)
@@ -219,7 +265,7 @@ class ApiClient {
         const data = (await response.json()) as TokenResponse
         if (!data?.accessToken || !data.accessToken.trim()) {
           if (startEpoch === this.sessionEpoch) {
-            this.notifyUnauthorized()
+            this.notifyUnauthorized('sesion-no-validada')
           }
           throw new ApiError(401, 'La respuesta de renovación no incluyó un token de acceso válido.')
         }
@@ -244,12 +290,17 @@ class ApiClient {
           0,
           err instanceof Error ? err.message : 'Error de conexión al renovar la sesión.'
         )
-      } finally {
+      }
+    })().finally(() => {
+      // Solo la renovación vigente libera la referencia: una anterior no borra la de una sesión nueva.
+      if (this.refreshPromise === flight) {
         this.refreshPromise = null
       }
-    })()
+    })
 
-    return this.refreshPromise
+    this.refreshPromise = flight
+    this.refreshPromiseEpoch = startEpoch
+    return flight
   }
 
   private formatInvalidParams(invalidParams: ProblemDetails['invalidParams']): string {
@@ -315,7 +366,9 @@ class ApiClient {
     endpoint: string,
     options: RequestInit = {},
     defaultAccept: string,
-    hasRetriedAfterRefresh = false
+    hasRetriedAfterRefresh = false,
+    // Época de sesión en la que se inició la petición; los reintentos la heredan.
+    requestEpoch = this.sessionEpoch
   ): Promise<Response> {
     const url = endpoint.startsWith('http') ? endpoint : `${BASE_URL}${endpoint}`
     const isPublicAuth = this.isPublicAuthEndpoint(endpoint)
@@ -338,11 +391,14 @@ class ApiClient {
 
       if ((!token && hasRefresh) || (token && isJwtLocallyExpired(token) && hasRefresh)) {
         const refreshed = await this.refreshSession()
+        if (requestEpoch !== this.sessionEpoch) {
+          throw new ApiError(401, MENSAJE_SESION_CAMBIADA)
+        }
         attemptedRefreshBeforeSend = true
         sentBearerToken = refreshed.accessToken
         headers.set('Authorization', `Bearer ${refreshed.accessToken}`)
       } else if (token && isJwtLocallyExpired(token)) {
-        this.notifyUnauthorized()
+        this.notifyUnauthorized('sesion-expirada')
         throw new ApiError(401, 'Su sesión ha expirado. Por favor inicie sesión nuevamente.')
       } else if (token) {
         sentBearerToken = token
@@ -368,7 +424,19 @@ class ApiClient {
         const { problemDetails, errorMessage } = await this.readProblemDetails(response)
 
         // Ante 401 en rutas protegidas (excluyendo /auth/logout y endpoints públicos), intentar rotación única si procede
-        if (response.status === 401 && !isPublicAuth && !isLogout) {
+        // Una contraseña actual incorrecta no invalida la sesión: no se renueva ni se cierra la sesión.
+        if (
+          response.status === 401 &&
+          !isPublicAuth &&
+          !isLogout &&
+          !this.isCurrentPasswordRejection(endpoint, response.status, problemDetails)
+        ) {
+          // El 401 pertenece a una sesión que ya no está activa: no se reintenta con las credenciales
+          // de la sesión actual ni se invalida esta.
+          if (requestEpoch !== this.sessionEpoch) {
+            throw new ApiError(401, MENSAJE_SESION_CAMBIADA)
+          }
+
           if (!hasRetriedAfterRefresh && !attemptedRefreshBeforeSend) {
             const latestToken = this.getValidToken()
             if (
@@ -379,17 +447,21 @@ class ApiClient {
             ) {
               const retryHeaders = new Headers(options.headers || {})
               retryHeaders.set('Authorization', `Bearer ${latestToken}`)
-              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true)
+              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true, requestEpoch)
             }
 
             if (this.hasRefreshToken()) {
               const refreshed = await this.refreshSession()
+              if (requestEpoch !== this.sessionEpoch) {
+                throw new ApiError(401, MENSAJE_SESION_CAMBIADA)
+              }
               const retryHeaders = new Headers(options.headers || {})
               retryHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`)
-              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true)
+              return this.executeFetch(endpoint, { ...options, headers: retryHeaders }, defaultAccept, true, requestEpoch)
             }
           }
-          this.notifyUnauthorized()
+          // 401 final del recurso: tras una renovación correcta, o con un token aún vigente según su exp.
+          this.notifyUnauthorized('sesion-no-validada')
         }
 
         throw new ApiError(response.status, errorMessage, problemDetails)
@@ -400,7 +472,7 @@ class ApiClient {
       if (error instanceof ApiError) {
         throw error
       }
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (isAbortError(error)) {
         throw error
       }
       throw new ApiError(
@@ -437,7 +509,7 @@ class ApiClient {
     endpoint: string,
     headers?: HeadersInit,
     signal?: AbortSignal
-  ): Promise<{ blob: Blob; filename: string | null; contentType: string | null }> {
+  ): Promise<{ blob: Blob; filename: string | null; contentType: string | null; sha256: string | null }> {
     const response = await this.executeFetch(
       endpoint,
       { method: 'GET', headers, signal },
@@ -450,6 +522,7 @@ class ApiClient {
       blob,
       filename: this.parseContentDispositionFilename(contentDisposition),
       contentType: response.headers.get('content-type'),
+      sha256: response.headers.get('x-report-sha256'),
     }
   }
 
@@ -457,11 +530,12 @@ class ApiClient {
     return this.request<T>(endpoint, { method: 'GET', headers, signal })
   }
 
-  post<T>(endpoint: string, data?: unknown, headers?: HeadersInit): Promise<T> {
+  post<T>(endpoint: string, data?: unknown, headers?: HeadersInit, signal?: AbortSignal): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
       body: data ? JSON.stringify(data) : undefined,
       headers,
+      signal,
     })
   }
 

@@ -231,4 +231,50 @@ describe('Unit 1: PortalBeneficiarioService, AuthService recovery/change-passwor
     expect(isDepositoVerificado({ verificado: false, fechaUltimaVerificacion: '2026-11-26T10:00:00Z' })).toBe(false)
     expect(isDepositoVerificado({ verificado: true, fechaUltimaVerificacion: '2026-11-26T10:00:00Z' })).toBe(true)
   })
+
+  it('descargarReporteMisDepositosPdf y descargarReporteMiExpedientePdf envían Bearer y leen X-Report-SHA256', async () => {
+    const validJwt = makeJwt({
+      sub: 'ben-1',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR', 'BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+    sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, validJwt)
+
+    const sha = 'b'.repeat(64)
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('%PDF-1.5\n%%EOF\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="reporte_depositos_exp_1.pdf"',
+            'X-Report-SHA256': sha,
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response('%PDF-1.5\n%%EOF\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="reporte_depositos.pdf"',
+            'X-Report-SHA256': sha,
+          },
+        })
+      )
+    globalThis.fetch = fetchMock as typeof fetch
+
+    const resExp = await portalBeneficiarioService.descargarReporteMiExpedientePdf(1)
+    expect(resExp.filename).toBe('reporte_depositos_exp_1.pdf')
+    expect(resExp.contentType).toBe('application/pdf')
+    expect(resExp.sha256).toBe(sha)
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/v1/mis-expedientes/1/reporte-pdf')
+
+    const resAll = await portalBeneficiarioService.descargarReporteMisDepositosPdf()
+    expect(resAll.filename).toBe('reporte_depositos.pdf')
+    expect(resAll.sha256).toBe(sha)
+    expect(String(fetchMock.mock.calls[1][0])).toBe('/api/v1/mis-depositos/reporte-pdf')
+  })
 })

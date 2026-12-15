@@ -59,12 +59,14 @@ public class ExpedienteService {
     public ExpedienteResponse registrar(RegistrarExpedienteRequest req,
                                         UUID idUsuario, String direccionIp) {
         // 1. Construir entidad provisional para validar coherencia
+        // TASK-UX-03 (G): número y códigos se normalizan a la forma canónica (mayúsculas) antes de validar y de
+        // comprobar la unicidad, para que «00999-2026-0-0501-jr-ci-01» no se registre como un expediente distinto.
         Expediente exp = Expediente.builder()
-            .numeroExpediente(req.numeroExpediente().trim())
+            .numeroExpediente(ExpedienteValidator.normalizar(req.numeroExpediente()))
             .anio(req.anio())
-            .codigoDistritoJudicial(req.codigoDistritoJudicial().trim())
-            .tipoOrgano(req.tipoOrgano().trim())
-            .especialidad(req.especialidad().trim())
+            .codigoDistritoJudicial(ExpedienteValidator.normalizar(req.codigoDistritoJudicial()))
+            .tipoOrgano(ExpedienteValidator.normalizar(req.tipoOrgano()))
+            .especialidad(ExpedienteValidator.normalizar(req.especialidad()))
             .numeroJuzgado(req.numeroJuzgado().trim())
             .estado("EN_TRAMITE")
             .materia(req.materia())
@@ -182,7 +184,14 @@ public class ExpedienteService {
      * Busca un expediente por su número oficial.
      */
     public ExpedienteResponse buscarPorNumero(String numeroExpediente) {
-        return expedienteRepository.findByNumeroExpediente(numeroExpediente)
+        // TASK-UX-03 (A): se busca primero el valor exacto (compatibilidad con registros existentes) y, si no hay
+        // coincidencia, su forma canónica en mayúsculas.
+        String exacto = numeroExpediente == null ? null : numeroExpediente.trim();
+        String canonico = ExpedienteValidator.normalizar(numeroExpediente);
+        return expedienteRepository.findByNumeroExpediente(exacto)
+            .or(() -> canonico != null && !canonico.equals(exacto)
+                ? expedienteRepository.findByNumeroExpediente(canonico)
+                : java.util.Optional.empty())
             .map(ExpedienteResponse::from)
             .orElseThrow(() -> new ExpedienteNotFoundException(numeroExpediente));
     }

@@ -101,7 +101,7 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
     const form = userInput.closest('form')
 
@@ -163,7 +163,7 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
 
     // Capturar en document (burbujeo posterior a la delegación de eventos de React 19)
@@ -176,7 +176,7 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
     try {
       fireEvent.change(userInput, { target: { value: '  evaluador.scs  ' } })
       fireEvent.change(passInput, { target: { value: secretPass } })
-      fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }))
 
       await waitFor(() => {
         expect(screen.getByTestId('current-pathname')).toHaveTextContent('/judicial')
@@ -232,9 +232,9 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
-    const submitBtn = screen.getByRole('button', { name: /Iniciar Sesión Segura/i }) as HTMLButtonElement
+    const submitBtn = screen.getByRole('button', { name: 'Iniciar sesión' }) as HTMLButtonElement
     const form = userInput.closest('form')!
 
     const preventedStates: boolean[] = []
@@ -275,7 +275,7 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    const userInput = screen.getByLabelText(/Usuario Institucional o Correo/i) as HTMLInputElement
+    const userInput = screen.getByLabelText(/Usuario o correo electrónico/i) as HTMLInputElement
     const passInput = screen.getByLabelText(/^Contraseña/i) as HTMLInputElement
     const form = userInput.closest('form')!
 
@@ -291,17 +291,17 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(
-        'Por favor complete su usuario y contraseña institucional.'
+        'Ingrese su usuario y su contraseña.'
       )
     })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it.each([
-    [401, 'Credenciales incorrectas. Verifique su usuario y contraseña institucional.'],
-    [423, 'Cuenta temporalmente bloqueada por reiterados intentos fallidos. Intente más tarde.'],
-    [403, 'La cuenta de usuario se encuentra inactiva o sin acceso autorizado.'],
-    [503, 'El servicio de autenticación no se encuentra disponible temporalmente.'],
+    [401, 'Usuario o contraseña incorrectos. Verifique sus datos e inténtelo nuevamente.'],
+    [423, 'Su cuenta está bloqueada temporalmente por varios intentos fallidos. Inténtelo nuevamente más tarde.'],
+    [403, 'No es posible iniciar sesión en este momento. Si el problema continúa, comuníquese con la administración del sistema.'],
+    [503, 'El sistema no está disponible en este momento. Inténtelo más tarde.'],
   ])('muestra alerta institucional ante HTTP %i sin filtrar contraseña en alerta o consola', async (status, expectedMessage) => {
     const fetchMock = vi.fn().mockResolvedValue(
       mockJsonResponse(status, { status, detail: 'Acceso rechazado' })
@@ -320,16 +320,17 @@ describe('VERIFY-02: Logotipo Institucional y Formulario de Acceso', () => {
       </MemoryRouter>
     )
 
-    fireEvent.change(screen.getByLabelText(/Usuario Institucional o Correo/i), {
+    fireEvent.change(screen.getByLabelText(/Usuario o correo electrónico/i), {
       target: { value: 'usuario.prueba' },
     })
     fireEvent.change(screen.getByLabelText(/^Contraseña/i), {
       target: { value: secret },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Iniciar Sesión Segura/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }))
 
     const alertEl = await screen.findByRole('alert')
     expect(alertEl).toHaveTextContent(expectedMessage)
+    expect(alertEl).not.toHaveTextContent(/HTTP|\b\d{3}\b|Gateway|identity|servicio de autenticación|Acceso rechazado/i)
     expect(alertEl.textContent).not.toContain(secret)
     expect(sessionStorage.length).toBe(0)
 

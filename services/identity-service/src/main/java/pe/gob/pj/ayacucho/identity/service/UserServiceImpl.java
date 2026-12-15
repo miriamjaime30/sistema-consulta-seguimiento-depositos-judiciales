@@ -176,6 +176,35 @@ public class UserServiceImpl implements UserService {
         );
     }
 
+    /**
+     * TASK-UX-03 (H): solo se resuelven cuentas internas (con algún rol distinto de BENEFICIARIO); los actores de
+     * las operaciones judiciales son siempre personal interno. Una cuenta de beneficiario no se revela por esta vía.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.List<pe.gob.pj.ayacucho.identity.dto.user.UserReferenceResponse> getUserReferences(
+            java.util.Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return java.util.List.of();
+        }
+        return usuarioRepository.findAllById(new java.util.LinkedHashSet<>(ids)).stream()
+                .filter(u -> u.getRoles().stream()
+                        .map(Rol::getNombreRol)
+                        .filter(Objects::nonNull)
+                        .anyMatch(r -> !ROLE_BENEFICIARIO_NAME.equalsIgnoreCase(r.trim())))
+                // TASK-UX-03C (D3): solo el nombre para mostrar; el nombre de usuario no se revela.
+                .map(u -> new pe.gob.pj.ayacucho.identity.dto.user.UserReferenceResponse(
+                        u.getIdUsuario(),
+                        java.util.Optional.of(java.util.stream.Stream.of(u.getNombres(), u.getApellidos())
+                                        .filter(Objects::nonNull)
+                                        .map(String::trim)
+                                        .filter(s -> !s.isEmpty())
+                                        .collect(Collectors.joining(" ")))
+                                .filter(s -> !s.isEmpty())
+                                .orElse(null)))
+                .toList();
+    }
+
     @Override
     @Transactional
     public UserResponse updateUser(UUID id, UpdateUserRequest request, UserPrincipal currentUser, String ipAddress) {

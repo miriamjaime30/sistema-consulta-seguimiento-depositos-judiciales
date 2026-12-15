@@ -1,5 +1,5 @@
 import React from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { Alert } from '../components/common/Alert'
 
@@ -8,6 +8,26 @@ export interface ProtectedRouteProps {
   requiredRole?: string | string[]
   requiredAuthority?: string | string[]
 }
+
+/**
+ * Aviso único de acceso no autorizado. No revela roles, permisos internos ni códigos de respuesta,
+ * para no exponer cómo está organizado el control de acceso.
+ */
+const AccesoNoAutorizado: React.FC = () => (
+  <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
+    <Alert variant="danger" title="Acceso no autorizado">
+      <p>Su cuenta no tiene autorización para acceder a esta sección.</p>
+      <p style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--pj-slate-light)' }}>
+        Si considera que debería tener acceso, comuníquese con la administración del sistema.
+      </p>
+      <div style={{ marginTop: '0.85rem' }}>
+        <Link to="/" className="pj-btn pj-btn-outline pj-btn-sm">
+          Volver al inicio
+        </Link>
+      </div>
+    </Alert>
+  </div>
+)
 
 /**
  * Guardia de ruta de interfaz basado en el payload decodificado de sesión.
@@ -20,19 +40,19 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requiredRole,
   requiredAuthority,
 }) => {
-  const { user, isAuthenticated, loading, hasRole, hasAnyAuthority } = useAuth()
+  const { user, isAuthenticated, loading, isManualLogout, hasRole, hasAnyAuthority } = useAuth()
   const location = useLocation()
 
   if (loading) {
     return (
       <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--pj-slate-muted)' }}>
-        Cargando contexto de autorización...
+        Verificando su sesión...
       </div>
     )
   }
 
   if (!isAuthenticated || !user) {
-    return <Navigate to="/login" state={{ from: location }} replace />
+    return <Navigate to="/login" state={isManualLogout ? undefined : { from: location }} replace />
   }
 
   if (requiredRole) {
@@ -40,36 +60,14 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     const matchesRole = roles.some((r) => hasRole(r))
 
     if (!matchesRole) {
-      return (
-        <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
-          <Alert variant="danger" title="Acceso Denegado (HTTP 403 Forbidden)">
-            <p>
-              Su cuenta (<strong>{user.username}</strong>) no cuenta con el rol requerido (
-              {roles.join(' o ')}) para acceder a este módulo institucional.
-            </p>
-            <p style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: 'var(--pj-slate-light)' }}>
-              Por directivas de seguridad jurídica del Poder Judicial, las funciones jurisdiccionales,
-              de validación y administrativas se encuentran estrictamente segregadas.
-            </p>
-          </Alert>
-        </div>
-      )
+      return <AccesoNoAutorizado />
     }
   }
 
   if (requiredAuthority) {
     const authorities = Array.isArray(requiredAuthority) ? requiredAuthority : [requiredAuthority]
     if (!hasAnyAuthority(authorities)) {
-      return (
-        <div style={{ maxWidth: '600px', margin: '3rem auto' }}>
-          <Alert variant="danger" title="Permiso Insuficiente (HTTP 403 Forbidden)">
-            <p>
-              Su cuenta (<strong>{user.username}</strong>) no posee el permiso específico{' '}
-              <code>{authorities.join(' o ')}</code> requerido para acceder a esta vista.
-            </p>
-          </Alert>
-        </div>
-      )
+      return <AccesoNoAutorizado />
     }
   }
 

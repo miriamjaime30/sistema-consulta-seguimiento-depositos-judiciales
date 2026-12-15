@@ -32,8 +32,6 @@ import pe.gob.pj.ayacucho.judicial.change_request.dto.RegistrarSolicitudCambioRe
 import pe.gob.pj.ayacucho.judicial.change_request.dto.SolicitudCambioResponse;
 import pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService;
 import pe.gob.pj.ayacucho.judicial.deposit.controller.DepositoController;
-import pe.gob.pj.ayacucho.judicial.deposit.domain.EstadoDeposito;
-import pe.gob.pj.ayacucho.judicial.deposit.dto.DepositoResponse;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.DepositoVersionResponse;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.NuevaVersionDepositoRequest;
 import pe.gob.pj.ayacucho.judicial.deposit.dto.RegistrarDepositoRequest;
@@ -176,30 +174,23 @@ class JudicialIdentityAttributionIntegrationTest {
     class DepositoControllerIdentityTests {
 
         @Test
-        @DisplayName("POST /api/v1/depositos no falla con 500 y pasa el UUID exacto al servicio")
-        void registrarDeposito_noColapsaYAtribuyeUuid() throws Exception {
+        @DisplayName("POST /api/v1/depositos (alta directa retirada, TASK-77F) responde 410 Gone sin invocar servicio")
+        void registrarDeposito_altaDirectaRetiradaRetorna410SinInvocarServicio() throws Exception {
             RegistrarDepositoRequest req = new RegistrarDepositoRequest(
                     10L, null, "DEP-2026-0001", "Banco de la Nación", "PEN", new BigDecimal("1500.00"),
                     Instant.now(), "1° Juzgado de Paz Letrado", "Sec. Flores",
                     "Demandante Corp", "Demandado SAC", "Pago de costas"
             );
-            DepositoResponse resp = new DepositoResponse(
-                    100L, 10L, null, "DEP-2026-0001", "Banco de la Nación", "PEN", new BigDecimal("1500.00"),
-                    EstadoDeposito.PENDIENTE_PROVEIDO, Instant.now(), 1L, Instant.now(), null
-            );
-
-            when(depositoService.registrar(any(), eq(userUuid), any())).thenReturn(resp);
 
             mockMvcDeposito.perform(post("/api/v1/depositos")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(req))
                             .principal(authenticatedToken))
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.idDeposito").value(100L));
+                    .andExpect(status().isGone())
+                    .andExpect(jsonPath("$.status").value(410))
+                    .andExpect(jsonPath("$.title").value("Endpoint retirado"));
 
-            ArgumentCaptor<UUID> captor = ArgumentCaptor.forClass(UUID.class);
-            verify(depositoService).registrar(any(), captor.capture(), any());
-            assertThat(captor.getValue()).isEqualTo(userUuid);
+            verifyNoInteractions(depositoService);
         }
 
         @Test
@@ -235,10 +226,10 @@ class JudicialIdentityAttributionIntegrationTest {
         @DisplayName("POST /api/v1/beneficiarios atribuye correctamente el UUID")
         void registrarBeneficiario_atribuyeUuid() throws Exception {
             RegistrarBeneficiarioRequest req = new RegistrarBeneficiarioRequest(
-                    "45678901", "Juana", "Quispe Mamani", "PHONE-TEST-001", "juana@example.test", "Jr. Lima 123"
+                    "45678901", "Juana", "Quispe Mamani", "+51 900 000 001", "juana@example.test", "Jr. Lima 123"
             );
             BeneficiarioResponse resp = new BeneficiarioResponse(
-                    20L, userUuid, "45678901", "Juana", "Quispe Mamani", "PHONE-TEST-001", "juana@example.test", "Jr. Lima 123", Instant.now()
+                    20L, userUuid, "45678901", "Juana", "Quispe Mamani", "+51 900 000 001", "juana@example.test", "Jr. Lima 123", Instant.now()
             );
 
             when(beneficiarioService.registrar(any(), eq(userUuid), any())).thenReturn(resp);
@@ -261,7 +252,8 @@ class JudicialIdentityAttributionIntegrationTest {
         @Test
         @DisplayName("Operaciones de asociar, desvincular y solicitar revocación cuatro ojos reciben UUID del usuario")
         void operacionesAsociacion_atribuyenUuid() throws Exception {
-            CrearAsociacionRequest req = new CrearAsociacionRequest(20L, 10L, "DEMANDANTE", Instant.now(), null, "Vinculación inicial");
+            CrearAsociacionRequest req = new CrearAsociacionRequest(20L, 10L, "DEMANDANTE", Instant.now(), null, "Vinculación inicial",
+                    "00100-2026-0-AYAC-JR-FA-01", "12345678");
             AsociacionResponse resp = new AsociacionResponse(
                     1L, 20L, 10L, "DEMANDANTE", Instant.now(), null, EstadoAsociacion.ACTIVO, true, null, Instant.now()
             );
@@ -375,20 +367,19 @@ class JudicialIdentityAttributionIntegrationTest {
                     List.of(new SimpleGrantedAuthority("ROLE_PERSONAL_JUDICIAL"))
             );
 
-            RegistrarDepositoRequest req = new RegistrarDepositoRequest(
-                    10L, null, "DEP-2026-0002", "Banco de la Nación", "PEN", new BigDecimal("100.00"),
-                    Instant.now(), "1° Juzgado", "Sec. Flores",
-                    "Demandante", "Demandado", "Motivo"
+            // TASK-77F: POST /api/v1/depositos ya no resuelve identidad (410); se usa un endpoint de registro vigente.
+            RegistrarExpedienteRequest req = new RegistrarExpedienteRequest(
+                    "00124-2026-0-AYAC-JR-FA-01", 2026, "AYAC", "JR", "FA", "01", "ALIMENTOS", "Dr. ALVAREZ", "Sra. PEREZ"
             );
 
-            mockMvcDeposito.perform(post("/api/v1/depositos")
+            mockMvcExpediente.perform(post("/api/v1/expedientes")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(req))
                             .principal(invalidAuth))
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.status").value(401));
 
-            verifyNoInteractions(depositoService);
+            verifyNoInteractions(expedienteService);
         }
     }
 }

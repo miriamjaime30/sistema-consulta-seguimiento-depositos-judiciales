@@ -48,26 +48,22 @@ public interface DepositoVersionRepository extends JpaRepository<DepositoVersion
                 AND be.fechaInicio <= :ahora
                 AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
           )
+          AND EXISTS (
+              SELECT 1 FROM SolicitudCambio scAlta
+              WHERE scAlta.deposito.idDeposito = d.idDeposito
+                AND scAlta.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
+                AND scAlta.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
+                AND scAlta.idUsuarioRegistra IS NOT NULL
+                AND scAlta.idUsuarioValida IS NOT NULL
+                AND scAlta.idUsuarioValida <> scAlta.idUsuarioRegistra
+                AND EXISTS (
+                    SELECT 1 FROM HistorialDeposito hAlta
+                    WHERE hAlta.deposito.idDeposito = d.idDeposito
+                      AND hAlta.idSolicitudCambio = scAlta.idSolicitudCambio
+                )
+          )
           AND (
-              (
-                  (SELECT COUNT(vAll) FROM DepositoVersion vAll WHERE vAll.deposito.idDeposito = d.idDeposito) = 1
-                  AND EXISTS (
-                      SELECT 1 FROM SolicitudCambio scAlta
-                      WHERE scAlta.deposito.idDeposito = d.idDeposito
-                        AND scAlta.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
-                        AND scAlta.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
-                        AND scAlta.idUsuarioValida IS NOT NULL
-                        AND scAlta.idUsuarioValida <> scAlta.idUsuarioRegistra
-                  )
-                  AND EXISTS (
-                      SELECT 1 FROM HistorialDeposito hAlta, SolicitudCambio scAltaH
-                      WHERE hAlta.deposito.idDeposito = d.idDeposito
-                        AND hAlta.idSolicitudCambio = scAltaH.idSolicitudCambio
-                        AND scAltaH.deposito.idDeposito = d.idDeposito
-                        AND scAltaH.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
-                        AND scAltaH.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
-                  )
-              )
+              (SELECT COUNT(vAll) FROM DepositoVersion vAll WHERE vAll.deposito.idDeposito = d.idDeposito) = 1
               OR
               (
                   EXISTS (
@@ -122,26 +118,24 @@ public interface DepositoVersionRepository extends JpaRepository<DepositoVersion
                 AND be.autorizado = true AND be.fechaInicio <= :ahora
                 AND (be.fechaFin IS NULL OR be.fechaFin > :ahora)
           )
+          AND EXISTS (
+              SELECT 1 FROM SolicitudCambio scAlta
+              WHERE scAlta.deposito.idDeposito = d.idDeposito
+                AND scAlta.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
+                AND scAlta.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
+                AND scAlta.idUsuarioRegistra IS NOT NULL
+                AND scAlta.idUsuarioValida IS NOT NULL
+                AND scAlta.idUsuarioValida <> scAlta.idUsuarioRegistra
+                AND EXISTS (
+                    SELECT 1 FROM HistorialDeposito hAlta
+                    WHERE hAlta.deposito.idDeposito = d.idDeposito
+                      AND hAlta.idSolicitudCambio = scAlta.idSolicitudCambio
+                )
+          )
           AND (
+              (SELECT COUNT(vAll) FROM DepositoVersion vAll WHERE vAll.deposito.idDeposito = d.idDeposito) = 1
+              OR
               (
-                  (SELECT COUNT(vAll) FROM DepositoVersion vAll WHERE vAll.deposito.idDeposito = d.idDeposito) = 1
-                  AND EXISTS (
-                      SELECT 1 FROM SolicitudCambio scAlta
-                      WHERE scAlta.deposito.idDeposito = d.idDeposito
-                        AND scAlta.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
-                        AND scAlta.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
-                        AND scAlta.idUsuarioValida IS NOT NULL
-                        AND scAlta.idUsuarioValida <> scAlta.idUsuarioRegistra
-                  )
-                  AND EXISTS (
-                      SELECT 1 FROM HistorialDeposito hAlta, SolicitudCambio scAltaH
-                      WHERE hAlta.deposito.idDeposito = d.idDeposito
-                        AND hAlta.idSolicitudCambio = scAltaH.idSolicitudCambio
-                        AND scAltaH.deposito.idDeposito = d.idDeposito
-                        AND scAltaH.tipoCambio = pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio.ALTA_DEPOSITO
-                        AND scAltaH.estadoSolicitud = pe.gob.pj.ayacucho.judicial.change_request.domain.EstadoSolicitud.APROBADA
-                  )
-              ) OR (
                   EXISTS (
                       SELECT 1 FROM SolicitudCambio scMod
                       WHERE scMod.deposito.idDeposito = d.idDeposito

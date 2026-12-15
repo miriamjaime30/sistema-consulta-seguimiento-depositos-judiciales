@@ -39,6 +39,7 @@ import pe.gob.pj.ayacucho.judicial.shared.exception.AutoaprobacionException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.DepositoNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.EstadoInvalidoException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.ExpedienteNotFoundException;
+import pe.gob.pj.ayacucho.judicial.shared.exception.OperacionSuspendidaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudDuplicadaException;
 import pe.gob.pj.ayacucho.judicial.shared.exception.SolicitudNotFoundException;
 import pe.gob.pj.ayacucho.judicial.shared.service.OutboxService;
@@ -174,6 +175,7 @@ class SolicitudCambioServiceTest {
               "demandante": "Ana Rojas",
               "demandado": "Consignante Original",
               "motivoDeposito": null,
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Rectificación administrativa de órgano y secretario"
             }
             """;
@@ -237,6 +239,7 @@ class SolicitudCambioServiceTest {
               "secretario": "Dr. Sánchez",
               "demandante": "Ana Rojas",
               "demandado": "Consignante Original",
+              "numeroDepositoVerificado": "DEP-2026-0100",
               "motivoCambio": "Sin versión previa"
             }
             """;
@@ -258,14 +261,18 @@ class SolicitudCambioServiceTest {
     @Test
     @DisplayName("Aprobar por validador diferente al registrador debe aprobar exitosamente (cuatro ojos)")
     void aprobar_validadorDiferente_apruebaExitosamente() {
-        SolicitudCambio anulacionPendiente = SolicitudCambio.builder()
+        // TASK-77H: antes usaba ANULACION_DEPOSITO, cuya aprobación queda suspendida (ver
+        // aprobarAnulacion_suspendida_*). Se conserva la intención con un tipo cuya aprobación sí se aplica.
+        SolicitudCambio revocacionPendiente = SolicitudCambio.builder()
             .idSolicitudCambio(1L)
+            .beneficiarioExpediente(asociacionActiva)
             .idUsuarioRegistra(usuarioRegistrador)
-            .tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .tipoCambio(TipoCambio.REVOCACION_ASOCIACION)
             .datosPropuestos("{\"motivo\":\"Error de registro\"}")
             .estadoSolicitud(EstadoSolicitud.PENDIENTE)
             .build();
-        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(anulacionPendiente));
+        when(solicitudRepository.findByIdWithLock(1L)).thenReturn(Optional.of(revocacionPendiente));
+        when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
         when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SolicitudCambioResponse resp = solicitudService.aprobar(1L, usuarioValidador, "127.0.0.1");
@@ -883,7 +890,7 @@ class SolicitudCambioServiceTest {
         );
 
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-0999")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-0999")).thenReturn(false);
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(benef));
         when(asociacionRepository.findAsociacionVigenteParaConsulta(
             eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
@@ -963,8 +970,7 @@ class SolicitudCambioServiceTest {
 
         // 6. Número de depósito ya existente -> 409 SolicitudDuplicadaException
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-0999"))
-            .thenReturn(Optional.of(DepositoJudicial.builder().idDeposito(100L).build()));
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-0999")).thenReturn(true);
         assertThatThrownBy(() -> solicitudService.registrar(
             new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.ALTA_DEPOSITO, null, propuestaBase, null),
             usuarioRegistrador, "127.0.0.1"))
@@ -984,7 +990,7 @@ class SolicitudCambioServiceTest {
               "demandado": "Ddo"
             }
             """;
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-1000")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-1000")).thenReturn(false);
         when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(asociacionActiva.getBeneficiario()));
         when(asociacionRepository.findAsociacionVigenteParaConsulta(
             eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
@@ -1055,9 +1061,9 @@ class SolicitudCambioServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
         }
 
-        // Hash SHA-256 inválido en solicitud de depósito
+        // Hash SHA-256 inválido en solicitud de depósito (TASK-77J: con MODIFICACION; el registro de ANULACION está suspendido)
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Error\"}", "no-hex"),
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, "{\"motivoCambio\":\"Error\"}", "no-hex"),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(IllegalArgumentException.class);
 
@@ -1087,30 +1093,37 @@ class SolicitudCambioServiceTest {
             .esVigente(true)
             .build();
 
-        // 1. ANULACION sin idDeposito -> IllegalArgumentException
+        // TASK-77J: el registro de ANULACION_DEPOSITO está suspendido; las validaciones comunes de mutación
+        // (objetivo, terminalidad, duplicidad, snapshot) se comprueban con MODIFICACION_DEPOSITO.
+        // TASK-UX-03 (D): la modificación debe cambiar algún dato de la versión vigente (aquí, el secretario).
+        String mod = "{\"organoJurisdiccional\":\"1er Juzgado\",\"secretario\":\"Sec Rojas\",\"demandante\":\"Ana\","
+            + "\"demandado\":\"Consignante\",\"motivoCambio\":\"Rectificación\","
+            + "\"numeroDepositoVerificado\":\"DEP-2026-0100\"}";
+
+        // 1. MODIFICACION sin idDeposito -> IllegalArgumentException
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Error\"}", null),
+            new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(IllegalArgumentException.class);
 
         // 2. Depósito inexistente -> 404
         when(depositoRepository.findByIdWithLock(404L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(404L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Error\"}", null),
+            new RegistrarSolicitudCambioRequest(404L, null, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(DepositoNotFoundException.class);
 
         // 3. idExpediente contradictorio -> IllegalArgumentException
         when(depositoRepository.findByIdWithLock(100L)).thenReturn(Optional.of(dep));
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, 999L, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Error\"}", null),
+            new RegistrarSolicitudCambioRequest(100L, 999L, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(IllegalArgumentException.class);
 
         // 4. Depósito terminal -> EstadoInvalidoException (422)
         dep.setEstadoDeposito(EstadoDeposito.ANULADO);
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Error\"}", null),
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(EstadoInvalidoException.class);
 
@@ -1119,18 +1132,20 @@ class SolicitudCambioServiceTest {
         when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
             eq(100L), anyCollection(), anyCollection())).thenReturn(true);
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Duplicado\"}", null),
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(SolicitudDuplicadaException.class);
 
-        // 6. Estado inválido en ANULACION_DEPOSITO -> IllegalArgumentException
+        // 6. ANULACION_DEPOSITO, incluso con payload válido -> registro suspendido (422), sin tocar el depósito
+        clearInvocations(depositoRepository);
         assertThatThrownBy(() -> solicitudService.registrar(
             new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null,
-                "{\"estadoDeposito\":\"DISPONIBLE_COBRO\",\"motivo\":\"No permitido\"}", null),
+                "{\"motivo\":\"Duplicidad material\"}", null),
             usuarioRegistrador, "127.0.0.1"))
-            .isInstanceOf(IllegalArgumentException.class);
+            .isInstanceOf(OperacionSuspendidaException.class);
+        verifyNoInteractions(depositoRepository);
 
-        // 7. ANULACION válida genera snapshot server-side de datosAnteriores y deriva expediente
+        // 7. MODIFICACION válida genera snapshot server-side de datosAnteriores y deriva expediente
         when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
             eq(100L), anyCollection(), anyCollection())).thenReturn(false);
         when(versionRepository.findVersionVigente(100L)).thenReturn(Optional.of(version));
@@ -1141,7 +1156,7 @@ class SolicitudCambioServiceTest {
         });
 
         SolicitudCambioResponse resp = solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Duplicidad material\"}", null),
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1");
 
         assertThat(resp.idSolicitudCambio()).isEqualTo(201L);
@@ -1156,7 +1171,7 @@ class SolicitudCambioServiceTest {
         when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class)))
             .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint \"uq_solicitud_deposito_abierta\""));
         assertThatThrownBy(() -> solicitudService.registrar(
-            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Carrera\"}", null),
+            new RegistrarSolicitudCambioRequest(100L, null, TipoCambio.MODIFICACION_DEPOSITO, null, mod, null),
             usuarioRegistrador, "127.0.0.1"))
             .isInstanceOf(SolicitudDuplicadaException.class);
 
@@ -1221,7 +1236,7 @@ class SolicitudCambioServiceTest {
             eq(20L), eq(10L), eq(EstadoAsociacion.ACTIVO), any(Instant.class)))
             .thenReturn(Optional.of(50L));
         when(asociacionRepository.findByIdWithLock(50L)).thenReturn(Optional.of(asociacionActiva));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-ALTA-100")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-ALTA-100")).thenReturn(false);
         when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
             DepositoJudicial d = inv.getArgument(0);
             d.setIdDeposito(700L);
@@ -1429,14 +1444,19 @@ class SolicitudCambioServiceTest {
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
 
         // 1. Pre-check positivo -> SolicitudDuplicadaException sin saveAndFlush
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE"))
-            .thenReturn(Optional.of(DepositoJudicial.builder().idDeposito(1L).build()));
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-RACE")).thenReturn(true);
         assertThatThrownBy(() -> solicitudService.aprobar(302L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
             .isInstanceOf(SolicitudDuplicadaException.class);
         verify(depositoRepository, never()).saveAndFlush(any());
+        // TASK-UX-03C (D1): la aprobación toma el MISMO bloqueo transaccional por número que el registro del alta
+        // (misma clave normalizada) ANTES de comprobar la existencia del depósito. Verificación con dobles de prueba:
+        // la exclusión real entre transacciones depende de PostgreSQL (pg_advisory_xact_lock) y no se ejecuta aquí.
+        org.mockito.InOrder ordenBloqueo = org.mockito.Mockito.inOrder(solicitudRepository, depositoRepository);
+        ordenBloqueo.verify(solicitudRepository).bloquearClaveTransaccional("scs:deposito:numero:DEP-2026-RACE");
+        ordenBloqueo.verify(depositoRepository).existsByNumeroDepositoIgnoreCase("DEP-2026-RACE");
 
         // 2. Carrera concurrente en saveAndFlush (violación UNIQUE deposito_judicial_numero_deposito_key)
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-RACE")).thenReturn(false);
         when(depositoRepository.saveAndFlush(any(DepositoJudicial.class)))
             .thenThrow(new DataIntegrityViolationException(
                 "could not execute statement",
@@ -1451,7 +1471,7 @@ class SolicitudCambioServiceTest {
 
         // 3. Fallo en historial propaga excepción antes de auditoría/Outbox
         org.mockito.Mockito.reset(depositoRepository, versionRepository, historialRepository, outboxService, auditoria);
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-RACE")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-RACE")).thenReturn(false);
         when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
             DepositoJudicial d = inv.getArgument(0);
             d.setIdDeposito(702L);
@@ -1558,7 +1578,7 @@ class SolicitudCambioServiceTest {
             .build();
         when(solicitudRepository.findByIdWithLock(303L)).thenReturn(Optional.of(sol));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-NO-HIST")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-NO-HIST")).thenReturn(false);
 
         assertThatThrownBy(() -> servicioSinHistorial.aprobar(303L, usuarioValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
             .isInstanceOf(IllegalStateException.class)
@@ -1595,7 +1615,7 @@ class SolicitudCambioServiceTest {
 
         when(solicitudRepository.findByIdWithLock(304L)).thenReturn(Optional.of(sol));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-ERR-TYPE")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-ERR-TYPE")).thenReturn(false);
 
         DataIntegrityViolationException notNullEx = new DataIntegrityViolationException(
             "could not execute statement",
@@ -1648,7 +1668,7 @@ class SolicitudCambioServiceTest {
 
         when(solicitudRepository.findByIdWithLock(305L)).thenReturn(Optional.of(solSinBen));
         when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
-        when(depositoRepository.findByNumeroDeposito("DEP-2026-SIN-BEN")).thenReturn(Optional.empty());
+        when(depositoRepository.existsByNumeroDepositoIgnoreCase("DEP-2026-SIN-BEN")).thenReturn(false);
         when(depositoRepository.saveAndFlush(any(DepositoJudicial.class))).thenAnswer(inv -> {
             DepositoJudicial d = inv.getArgument(0);
             d.setIdDeposito(705L);
@@ -1786,13 +1806,13 @@ class SolicitudCambioServiceTest {
               "secretario": "Dr. Nuevo",
               "demandante": "Ana Rojas Huamán",
               "demandado": "Demandado Rectificado",
-              "proveidoArchivoUuid": null,
+              "proveidoArchivoUuid": "%s",
               "proveidoHashSha256": "%s",
               "motivoCambio": "Resolución administrativa N° 44"
             }
-            """.formatted("B".repeat(64));
+            """.formatted(uuidNuevo, "B".repeat(64));
 
-        // omitido: motivoDeposito (debe conservar V1); null: proveidoArchivoUuid (debe limpiar a null); valor: proveidoHashSha256
+        // omitido: motivoDeposito (debe conservar V1); valor: proveído (UUID y hash se reemplazan juntos, TASK-77J)
         SolicitudCambio solMod = SolicitudCambio.builder()
             .idSolicitudCambio(400L)
             .deposito(deposito)
@@ -1856,7 +1876,7 @@ class SolicitudCambioServiceTest {
         assertThat(vNueva.getDemandante()).isEqualTo("Ana Rojas Huamán");
         assertThat(vNueva.getDemandado()).isEqualTo("Demandado Rectificado");
         assertThat(vNueva.getMotivoDeposito()).isEqualTo("Pensión alimenticia inicial"); // omitido -> conserva
-        assertThat(vNueva.getProveidoArchivoUuid()).isNull(); // null explícito -> limpia
+        assertThat(vNueva.getProveidoArchivoUuid()).isEqualTo(uuidNuevo); // valor -> sustituye
         assertThat(vNueva.getProveidoHashSha256()).isEqualTo("b".repeat(64)); // valor -> sustituye normalizado
 
         ArgumentCaptor<HistorialDeposito> histCaptor = ArgumentCaptor.forClass(HistorialDeposito.class);
@@ -2102,5 +2122,710 @@ class SolicitudCambioServiceTest {
         UUID otroValidador = UUID.randomUUID();
         assertThatThrownBy(() -> solicitudService.aprobar(403L, otroValidador, "127.0.0.1", Set.of("DEPOSITO_VALIDAR")))
             .isInstanceOf(EstadoInvalidoException.class);
+    }
+
+    // ── TASK-77G (P1-1): consulta de revisión para el validador (solo lectura) ───────────────────────────
+
+    private static final Set<String> AUTH_VALIDADOR = Set.of("DEPOSITO_VALIDAR");
+
+    private Expediente expedienteRevision(Long id, String numero) {
+        return Expediente.builder().idExpediente(id).numeroExpediente(numero).anio(2026).build();
+    }
+
+    private DepositoJudicial depositoRevision(Long id, String numero, Expediente exp, Beneficiario ben) {
+        return DepositoJudicial.builder()
+            .idDeposito(id).expediente(exp).beneficiario(ben).numeroDeposito(numero)
+            .depositante("BANCO DE LA NACION").moneda("PEN").monto(new java.math.BigDecimal("1500.00"))
+            .estadoDeposito(EstadoDeposito.PENDIENTE_PROVEIDO).build();
+    }
+
+    private String snapshotServidor(Long idDeposito, String numero, Long idVersion) {
+        return "{\"idDeposito\":" + idDeposito + ",\"numeroDeposito\":\"" + numero + "\",\"depositante\":\"BANCO DE LA NACION\","
+            + "\"moneda\":\"PEN\",\"monto\":1500.00,\"estadoDeposito\":\"PENDIENTE_PROVEIDO\",\"idVersionVigente\":" + idVersion + ","
+            + "\"organoJurisdiccional\":\"1er Juzgado\",\"secretario\":\"Sec. Soto\",\"demandante\":\"Ana Rojas\","
+            + "\"demandado\":\"Juan Perez\",\"motivoDeposito\":\"Alimentos\","
+            + "\"proveidoArchivoUuid\":\"6f1c2d3e-4a5b-4c6d-8e7f-0123456789ab\","
+            + "\"proveidoHashSha256\":\"" + "a".repeat(64) + "\"}";
+    }
+
+    private void verificarSinEfectosSecundarios() {
+        verify(solicitudRepository, never()).save(any());
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verify(solicitudRepository, never()).findByIdWithLock(any());
+        verifyNoInteractions(auditoria, outboxService, historialRepository, depositoRepository, asociacionRepository);
+        verify(versionRepository, never()).save(any());
+        verify(versionRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("TASK-77G: revisión de ALTA devuelve número de expediente, beneficiario con DNI enmascarado y ningún dato anterior")
+    void revisionAlta_completa() {
+        Beneficiario ben = Beneficiario.builder().idBeneficiario(10L).dni("44556677").nombres("Ana").apellidos("Rojas").build();
+        SolicitudCambio alta = SolicitudCambio.builder()
+            .idSolicitudCambio(500L).expediente(expedienteRevision(20L, "00100-2026-0-AYAC-JR-FA-01"))
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.ALTA_DEPOSITO)
+            .datosPropuestos("{\"idExpediente\":20,\"idBeneficiario\":10,\"numeroDeposito\":\"DEP-2026-0500\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(500L)).thenReturn(Optional.of(alta));
+        when(beneficiarioRepository.findById(10L)).thenReturn(Optional.of(ben));
+
+        SolicitudCambioResponse r = solicitudService.buscarPorId(500L, AUTH_VALIDADOR);
+
+        assertThat(r.numeroExpediente()).isEqualTo("00100-2026-0-AYAC-JR-FA-01");
+        assertThat(r.numeroDeposito()).isNull();
+        assertThat(r.datosAnteriores()).isNull();
+        assertThat(r.versionBaseVigente()).isNull();
+        assertThat(r.beneficiarioNombre()).isEqualTo("Ana Rojas");
+        assertThat(r.beneficiarioDniEnmascarado()).isEqualTo("****6677");
+        assertThat(r.toString()).doesNotContain("44556677");
+        assertThat(r.datosPropuestos()).contains("DEP-2026-0500");
+        verify(beneficiarioRepository).findById(10L);
+        verifyNoInteractions(versionRepository);
+        verificarSinEfectosSecundarios();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: revisión de MODIFICACION expone la instantánea del servidor depurada y si la versión base sigue vigente")
+    void revisionModificacion_comparacionYVersionBase() throws Exception {
+        Beneficiario ben = Beneficiario.builder().idBeneficiario(11L).dni("12345678").nombres("Luis").apellidos("Quispe").build();
+        Expediente exp = expedienteRevision(21L, "00200-2026-0-AYAC-JR-FA-01");
+        DepositoJudicial dep = depositoRevision(70L, "DEP-2026-0070", exp, ben);
+        SolicitudCambio mod = SolicitudCambio.builder()
+            .idSolicitudCambio(501L).deposito(dep).expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores(snapshotServidor(70L, "DEP-2026-0070", 700L))
+            .datosPropuestos("{\"organoJurisdiccional\":\"2do Juzgado\",\"secretario\":\"Sec. Soto\",\"demandante\":\"Ana Rojas\","
+                + "\"demandado\":\"Juan Perez\",\"motivoCambio\":\"Cambio de juzgado\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(501L)).thenReturn(Optional.of(mod));
+        when(versionRepository.findVersionVigente(70L))
+            .thenReturn(Optional.of(DepositoVersion.builder().idVersion(700L).deposito(dep).build()));
+
+        SolicitudCambioResponse r = solicitudService.buscarPorId(501L, AUTH_VALIDADOR);
+
+        assertThat(r.numeroDeposito()).isEqualTo("DEP-2026-0070");
+        assertThat(r.numeroExpediente()).isEqualTo("00200-2026-0-AYAC-JR-FA-01");
+        assertThat(r.versionBaseVigente()).isTrue();
+        assertThat(r.beneficiarioDniEnmascarado()).isEqualTo("****5678");
+        JsonNode anterior = objectMapper.readTree(r.datosAnteriores());
+        assertThat(anterior.get("organoJurisdiccional").asText()).isEqualTo("1er Juzgado");
+        assertThat(anterior.get("monto").decimalValue()).isEqualByComparingTo("1500.00");
+        assertThat(anterior.get("tieneProveido").asBoolean()).isTrue();
+        assertThat(anterior.has("idDeposito")).isFalse();
+        assertThat(anterior.has("idVersionVigente")).isFalse();
+        assertThat(anterior.has("proveidoArchivoUuid")).isFalse();
+        assertThat(anterior.has("proveidoHashSha256")).isFalse();
+        verificarSinEfectosSecundarios();
+
+        // La versión vigente cambió después del registro: la revisión lo advierte
+        when(versionRepository.findVersionVigente(70L))
+            .thenReturn(Optional.of(DepositoVersion.builder().idVersion(701L).deposito(dep).build()));
+        assertThat(solicitudService.buscarPorId(501L, AUTH_VALIDADOR).versionBaseVigente()).isFalse();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: revisión de ANULACION identifica el depósito afectado y su estado anterior")
+    void revisionAnulacion_depositoAfectado() throws Exception {
+        Expediente exp = expedienteRevision(22L, "00300-2026-0-AYAC-JR-FA-01");
+        DepositoJudicial dep = depositoRevision(71L, "DEP-2026-0071", exp, null);
+        SolicitudCambio anul = SolicitudCambio.builder()
+            .idSolicitudCambio(502L).deposito(dep).expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .datosAnteriores(snapshotServidor(71L, "DEP-2026-0071", 710L))
+            .datosPropuestos("{\"accion\":\"ANULACION_DEPOSITO\",\"estadoDeposito\":\"ANULADO\",\"motivo\":\"Duplicado\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(502L)).thenReturn(Optional.of(anul));
+
+        SolicitudCambioResponse r = solicitudService.buscarPorId(502L, AUTH_VALIDADOR);
+
+        assertThat(r.numeroDeposito()).isEqualTo("DEP-2026-0071");
+        assertThat(r.versionBaseVigente()).isNull();
+        assertThat(r.beneficiarioNombre()).isNull();
+        assertThat(objectMapper.readTree(r.datosAnteriores()).get("estadoDeposito").asText()).isEqualTo("PENDIENTE_PROVEIDO");
+        verifyNoInteractions(versionRepository, beneficiarioRepository);
+        verificarSinEfectosSecundarios();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: datos incompletos no se reconstruyen (instantánea heredada, beneficiario inexistente, sin versión vigente)")
+    void revisionDatosIncompletos_noSeReconstruyen() {
+        Expediente exp = expedienteRevision(23L, "00400-2026-0-AYAC-JR-FA-01");
+        DepositoJudicial dep = depositoRevision(72L, "DEP-2026-0072", exp, null);
+        SolicitudCambio modHeredada = SolicitudCambio.builder()
+            .idSolicitudCambio(503L).deposito(dep).expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":720}")
+            .datosPropuestos("{}").estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(503L)).thenReturn(Optional.of(modHeredada));
+        when(versionRepository.findVersionVigente(72L)).thenReturn(Optional.empty());
+
+        SolicitudCambioResponse r = solicitudService.buscarPorId(503L, AUTH_VALIDADOR);
+        assertThat(r.datosAnteriores()).isNull();
+        assertThat(r.versionBaseVigente()).isFalse();
+
+        SolicitudCambio modSinSnapshot = SolicitudCambio.builder()
+            .idSolicitudCambio(504L).deposito(dep).expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("no-es-json").datosPropuestos("{}").estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(504L)).thenReturn(Optional.of(modSinSnapshot));
+        SolicitudCambioResponse r2 = solicitudService.buscarPorId(504L, AUTH_VALIDADOR);
+        assertThat(r2.datosAnteriores()).isNull();
+        assertThat(r2.versionBaseVigente()).isFalse();
+
+        SolicitudCambio altaBenInexistente = SolicitudCambio.builder()
+            .idSolicitudCambio(505L).expediente(exp).idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO).datosPropuestos("{\"idBeneficiario\":999}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(505L)).thenReturn(Optional.of(altaBenInexistente));
+        when(beneficiarioRepository.findById(999L)).thenReturn(Optional.empty());
+        SolicitudCambioResponse r3 = solicitudService.buscarPorId(505L, AUTH_VALIDADOR);
+        assertThat(r3.beneficiarioNombre()).isNull();
+        assertThat(r3.beneficiarioDniEnmascarado()).isNull();
+
+        SolicitudCambio altaSinExpediente = SolicitudCambio.builder()
+            .idSolicitudCambio(506L).idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO).datosPropuestos("no-es-json")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(506L)).thenReturn(Optional.of(altaSinExpediente));
+        SolicitudCambioResponse r4 = solicitudService.buscarPorId(506L, AUTH_VALIDADOR);
+        assertThat(r4.numeroExpediente()).isNull();
+        assertThat(r4.beneficiarioNombre()).isNull();
+        verificarSinEfectosSecundarios();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: sin autoridad de depósitos no se consulta la revisión ni se calculan sus datos")
+    void revisionSinPermiso_rechazaSinCalcular() {
+        Expediente exp = expedienteRevision(24L, "00500-2026-0-AYAC-JR-FA-01");
+        SolicitudCambio alta = SolicitudCambio.builder()
+            .idSolicitudCambio(507L).expediente(exp).idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ALTA_DEPOSITO).datosPropuestos("{\"idBeneficiario\":10}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(507L)).thenReturn(Optional.of(alta));
+
+        for (Set<String> auths : List.<Set<String>>of(Set.of(), Set.of("ASOCIACION_REVOCAR_VALIDAR"), Set.of("ASOCIACION_CONSULTAR"))) {
+            assertThatThrownBy(() -> solicitudService.buscarPorId(507L, auths)).isInstanceOf(AccessDeniedException.class);
+        }
+        assertThatThrownBy(() -> solicitudService.buscarPorId(507L, null)).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(beneficiarioRepository, versionRepository);
+        verificarSinEfectosSecundarios();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: cada revisión usa solo su propio depósito, expediente y beneficiario (aislamiento)")
+    void revisionAislamientoEntreSolicitudes() {
+        Beneficiario benA = Beneficiario.builder().idBeneficiario(31L).dni("11112222").nombres("A").apellidos("Uno").build();
+        Beneficiario benB = Beneficiario.builder().idBeneficiario(32L).dni("33334444").nombres("B").apellidos("Dos").build();
+        Expediente expA = expedienteRevision(41L, "00601-2026-0-AYAC-JR-FA-01");
+        Expediente expB = expedienteRevision(42L, "00602-2026-0-AYAC-JR-FA-01");
+        DepositoJudicial depA = depositoRevision(81L, "DEP-A", expA, benA);
+        DepositoJudicial depB = depositoRevision(82L, "DEP-B", expB, benB);
+        SolicitudCambio solA = SolicitudCambio.builder().idSolicitudCambio(601L).deposito(depA).expediente(expA)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .datosAnteriores(snapshotServidor(81L, "DEP-A", 810L)).datosPropuestos("{\"motivo\":\"x\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        SolicitudCambio solB = SolicitudCambio.builder().idSolicitudCambio(602L).deposito(depB).expediente(expB)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .datosAnteriores(snapshotServidor(82L, "DEP-B", 820L)).datosPropuestos("{\"motivo\":\"y\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).build();
+        when(solicitudRepository.findById(601L)).thenReturn(Optional.of(solA));
+        when(solicitudRepository.findById(602L)).thenReturn(Optional.of(solB));
+
+        SolicitudCambioResponse a = solicitudService.buscarPorId(601L, AUTH_VALIDADOR);
+        SolicitudCambioResponse b = solicitudService.buscarPorId(602L, AUTH_VALIDADOR);
+
+        assertThat(a.numeroDeposito()).isEqualTo("DEP-A");
+        assertThat(a.numeroExpediente()).isEqualTo("00601-2026-0-AYAC-JR-FA-01");
+        assertThat(a.beneficiarioDniEnmascarado()).isEqualTo("****2222");
+        assertThat(a.datosAnteriores()).contains("DEP-A").doesNotContain("DEP-B");
+        assertThat(b.numeroDeposito()).isEqualTo("DEP-B");
+        assertThat(b.beneficiarioDniEnmascarado()).isEqualTo("****4444");
+        assertThat(b.datosAnteriores()).contains("DEP-B").doesNotContain("DEP-A");
+        verificarSinEfectosSecundarios();
+    }
+
+    @Test
+    @DisplayName("TASK-77G: el listado de pendientes incluye números de negocio pero no calcula datos de revisión")
+    void listadoPendientes_incluyeNumerosSinRevision() {
+        Expediente exp = expedienteRevision(25L, "00700-2026-0-AYAC-JR-FA-01");
+        DepositoJudicial dep = depositoRevision(73L, "DEP-2026-0073", exp, null);
+        SolicitudCambio mod = SolicitudCambio.builder().idSolicitudCambio(508L).deposito(dep).expediente(exp)
+            .idUsuarioRegistra(usuarioRegistrador).tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores(snapshotServidor(73L, "DEP-2026-0073", 730L)).datosPropuestos("{}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE).fechaRegistro(Instant.now()).build();
+        when(solicitudRepository.findByEstadoSolicitudAndTipoCambioIn(eq(EstadoSolicitud.PENDIENTE), any(), any()))
+            .thenReturn(new PageImpl<>(List.of(mod), PageRequest.of(0, 20), 1));
+
+        SolicitudCambioResponse fila = solicitudService.listarPendientes(AUTH_VALIDADOR, 0, 20, null).content().get(0);
+
+        assertThat(fila.numeroDeposito()).isEqualTo("DEP-2026-0073");
+        assertThat(fila.numeroExpediente()).isEqualTo("00700-2026-0-AYAC-JR-FA-01");
+        assertThat(fila.versionBaseVigente()).isNull();
+        assertThat(fila.beneficiarioDniEnmascarado()).isNull();
+        verifyNoInteractions(versionRepository, beneficiarioRepository);
+    }
+
+    // ── TASK-77H (P1-2): contención de la aprobación de ANULACION_DEPOSITO ─────────────────────────────
+
+    private DepositoJudicial depositoAnulable() {
+        return DepositoJudicial.builder()
+            .idDeposito(700L)
+            .expediente(Expediente.builder().idExpediente(20L).numeroExpediente("00700-2026-0-0501-JR-CI-01").anio(2026).build())
+            .numeroDeposito("DEP-2026-0700")
+            .depositante("BANCO DE LA NACION")
+            .moneda("PEN")
+            .monto(new BigDecimal("700.00"))
+            .estadoDeposito(EstadoDeposito.DISPONIBLE_COBRO)
+            .build();
+    }
+
+    private SolicitudCambio anulacionPendiente(Long id, DepositoJudicial deposito) {
+        return SolicitudCambio.builder()
+            .idSolicitudCambio(id)
+            .deposito(deposito)
+            .expediente(deposito.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.ANULACION_DEPOSITO)
+            .datosPropuestos("{\"accion\":\"ANULACION_DEPOSITO\",\"estadoDeposito\":\"ANULADO\",\"motivo\":\"Duplicidad\"}")
+            .datosAnteriores("{\"idDeposito\":700,\"estadoDeposito\":\"DISPONIBLE_COBRO\"}")
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .rondaRevision(1)
+            .build();
+    }
+
+    private void verificarSinEscriturasNiEfectos() {
+        verify(solicitudRepository, never()).save(any());
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(depositoRepository, versionRepository, historialRepository,
+            auditoria, auditoriaRepository, outboxService, asociacionRepository);
+    }
+
+    @Test
+    @DisplayName("TASK-77H: aprobar ANULACION_DEPOSITO (con permisos, API) se rechaza 422 sin cambiar solicitud ni depósito y sin efectos")
+    void aprobarAnulacion_suspendida_rutaConPermisosSinEfectos() {
+        DepositoJudicial deposito = depositoAnulable();
+        SolicitudCambio solicitud = anulacionPendiente(700L, deposito);
+        when(solicitudRepository.findByIdWithLock(700L)).thenReturn(Optional.of(solicitud));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(700L, usuarioValidador, "10.0.0.70", AUTH_VALIDADOR))
+            .isInstanceOf(OperacionSuspendidaException.class)
+            // Subclase de EstadoInvalidoException: el manejador global responde 422 (regla de negocio no cumplida).
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessage(SolicitudCambioService.MENSAJE_ANULACION_SUSPENDIDA)
+            .hasMessageNotContaining("700")
+            .hasMessageNotContaining(usuarioValidador.toString());
+
+        assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(solicitud.getIdUsuarioValida()).isNull();
+        assertThat(solicitud.getFechaValidacion()).isNull();
+        assertThat(solicitud.getMotivoObservacion()).isNull();
+        assertThat(solicitud.getRondaRevision()).isEqualTo(1);
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+        verificarSinEscriturasNiEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77H: la suspensión se aplica también a la invocación directa del servicio (sin autoridades)")
+    void aprobarAnulacion_suspendida_invocacionDirectaDelServicio() {
+        DepositoJudicial deposito = depositoAnulable();
+        SolicitudCambio solicitud = anulacionPendiente(701L, deposito);
+        when(solicitudRepository.findByIdWithLock(701L)).thenReturn(Optional.of(solicitud));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(701L, usuarioValidador, "10.0.0.71"))
+            .isInstanceOf(OperacionSuspendidaException.class);
+
+        assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+        verificarSinEscriturasNiEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77H: permisos y cuatro ojos conservan su prioridad sobre la suspensión")
+    void aprobarAnulacion_permisosYCuatroOjosIntactos() {
+        DepositoJudicial deposito = depositoAnulable();
+        SolicitudCambio solicitud = anulacionPendiente(702L, deposito);
+        when(solicitudRepository.findByIdWithLock(702L)).thenReturn(Optional.of(solicitud));
+
+        // Sin DEPOSITO_VALIDAR: acceso denegado (403), no un 422 que revele la regla.
+        assertThatThrownBy(() -> solicitudService.aprobar(702L, usuarioValidador, "10.0.0.72", Set.of("DEPOSITO_REGISTRAR")))
+            .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> solicitudService.aprobar(702L, usuarioValidador, "10.0.0.72", Set.of("ASOCIACION_REVOCAR_VALIDAR")))
+            .isInstanceOf(AccessDeniedException.class);
+        // El propio solicitante: regla de cuatro ojos.
+        assertThatThrownBy(() -> solicitudService.aprobar(702L, usuarioRegistrador, "10.0.0.72", AUTH_VALIDADOR))
+            .isInstanceOf(AutoaprobacionException.class);
+
+        assertThat(solicitud.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+        verificarSinEscriturasNiEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77H: una ANULACION_DEPOSITO puede observarse y rechazarse normalmente, sin tocar el depósito")
+    void anulacion_observarYRechazarSiguenFuncionando() {
+        DepositoJudicial deposito = depositoAnulable();
+        SolicitudCambio aObservar = anulacionPendiente(703L, deposito);
+        SolicitudCambio aRechazar = anulacionPendiente(704L, deposito);
+        when(solicitudRepository.findByIdWithLock(703L)).thenReturn(Optional.of(aObservar));
+        when(solicitudRepository.findByIdWithLock(704L)).thenReturn(Optional.of(aRechazar));
+        when(solicitudRepository.save(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse observada = solicitudService.observar(703L, "Adjunte la resolución", usuarioValidador, "10.0.0.73", AUTH_VALIDADOR);
+        assertThat(observada.estadoSolicitud()).isEqualTo(EstadoSolicitud.OBSERVADA);
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_OBSERVADA"), eq("solicitud_cambio"), eq("703"), anyString(), anyString());
+
+        SolicitudCambioResponse rechazada = solicitudService.rechazar(704L, "No corresponde anular", usuarioValidador, "10.0.0.74", AUTH_VALIDADOR);
+        assertThat(rechazada.estadoSolicitud()).isEqualTo(EstadoSolicitud.RECHAZADA);
+        verify(auditoria).registrar(eq(usuarioValidador), eq("SOLICITUD_RECHAZADA"), eq("solicitud_cambio"), eq("704"), anyString(), anyString());
+
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+        verifyNoInteractions(versionRepository, historialRepository);
+        verify(depositoRepository, never()).save(any());
+        verify(outboxService, never()).registrarEvento(eq("SOLICITUD_APROBADA"), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("TASK-77H: una anulación APROBADA histórica no se modifica ni se regulariza al reintentar")
+    void anulacionHistoricaAprobada_noSeModifica() {
+        DepositoJudicial deposito = depositoAnulable();
+        SolicitudCambio historica = anulacionPendiente(705L, deposito);
+        historica.setEstadoSolicitud(EstadoSolicitud.APROBADA);
+        historica.setIdUsuarioValida(usuarioValidador);
+        when(solicitudRepository.findByIdWithLock(705L)).thenReturn(Optional.of(historica));
+
+        // Reintento idempotente del mismo validador: solo lectura, sin efectos.
+        assertThat(solicitudService.aprobar(705L, usuarioValidador, "10.0.0.75", AUTH_VALIDADOR).estadoSolicitud())
+            .isEqualTo(EstadoSolicitud.APROBADA);
+        // Otro validador: sigue rechazado como antes.
+        assertThatThrownBy(() -> solicitudService.aprobar(705L, UUID.randomUUID(), "10.0.0.75", AUTH_VALIDADOR))
+            .isInstanceOf(EstadoInvalidoException.class);
+
+        assertThat(historica.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+        verificarSinEscriturasNiEfectos();
+    }
+
+    // ── TASK-77J: registro de ANULACION_DEPOSITO suspendido e integridad del proveído ─────────────────
+
+    private static final Set<String> AUTH_REGISTRADOR = Set.of("DEPOSITO_REGISTRAR");
+    private static final String MOD_VALIDA = "{\"organoJurisdiccional\":\"2do Juzgado\",\"secretario\":\"Sec\","
+        + "\"demandante\":\"Ana\",\"demandado\":\"Consignante\",\"motivoCambio\":\"Rectificación\","
+        // TASK-UX-03C (D5): número verificado obligatorio.
+        + "\"numeroDepositoVerificado\":\"DEP-2026-0700\"}";
+
+    private DepositoVersion versionVigenteDe(DepositoJudicial deposito, UUID proveidoUuid, String proveidoHash) {
+        return DepositoVersion.builder()
+            .idVersion(750L)
+            .deposito(deposito)
+            .numeroDeposito(deposito.getNumeroDeposito())
+            .depositante(deposito.getDepositante())
+            .moneda(deposito.getMoneda())
+            .monto(deposito.getMonto())
+            .organoJurisdiccional("1er Juzgado")
+            .secretario("Sec")
+            .demandante("Ana")
+            .demandado("Consignante")
+            .motivoDeposito("Pensión")
+            .proveidoArchivoUuid(proveidoUuid)
+            .proveidoHashSha256(proveidoHash)
+            .esVigente(true)
+            .creadoEn(Instant.parse("2026-11-26T07:00:00Z"))
+            .build();
+    }
+
+    private void verificarRegistroSinEfectos() {
+        verifyNoInteractions(solicitudRepository, depositoRepository, versionRepository, historialRepository,
+            expedienteRepository, beneficiarioRepository, asociacionRepository, auditoria, auditoriaRepository,
+            outboxService);
+    }
+
+    @Test
+    @DisplayName("TASK-77J: registrar ANULACION_DEPOSITO (con permisos, API) se rechaza 422 sin solicitud, auditoría, Outbox ni historial")
+    void registrarAnulacion_suspendido_rutaConPermisosSinEfectos() {
+        RegistrarSolicitudCambioRequest req = new RegistrarSolicitudCambioRequest(
+            700L, null, TipoCambio.ANULACION_DEPOSITO, null,
+            "{\"accion\":\"ANULACION_DEPOSITO\",\"estadoDeposito\":\"ANULADO\",\"motivo\":\"Duplicidad\"}", null);
+
+        assertThatThrownBy(() -> solicitudService.registrar(req, usuarioRegistrador, "10.0.0.80", AUTH_REGISTRADOR))
+            .isInstanceOf(OperacionSuspendidaException.class)
+            // Subclase de EstadoInvalidoException: el manejador global responde 422.
+            .isInstanceOf(EstadoInvalidoException.class)
+            .hasMessage(SolicitudCambioService.MENSAJE_REGISTRO_ANULACION_SUSPENDIDO)
+            .hasMessageNotContaining("700");
+
+        verificarRegistroSinEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: el bloqueo cubre la invocación directa y cualquier payload (válido, inválido, sin depósito, con hash)")
+    void registrarAnulacion_suspendido_todasLasVariantesSinEfectos() {
+        List<RegistrarSolicitudCambioRequest> variantes = List.of(
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Duplicidad\"}", null),
+            new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Sin depósito\"}", null),
+            new RegistrarSolicitudCambioRequest(700L, 999L, TipoCambio.ANULACION_DEPOSITO, null, "{\"campoExtra\":1}", null),
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Con hash\"}", "a".repeat(64)),
+            new RegistrarSolicitudCambioRequest(404L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Inexistente\"}", "no-hex"));
+
+        for (RegistrarSolicitudCambioRequest req : variantes) {
+            assertThatThrownBy(() -> solicitudService.registrar(req, usuarioRegistrador, "10.0.0.81"))
+                .as("Variante: %s", req)
+                .isInstanceOf(OperacionSuspendidaException.class)
+                .hasMessage(SolicitudCambioService.MENSAJE_REGISTRO_ANULACION_SUSPENDIDO);
+        }
+        verificarRegistroSinEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: el permiso de registro conserva su prioridad (403) sobre la suspensión (422)")
+    void registrarAnulacion_sinPermiso_accesoDenegado() {
+        RegistrarSolicitudCambioRequest req = new RegistrarSolicitudCambioRequest(
+            700L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Duplicidad\"}", null);
+
+        assertThatThrownBy(() -> solicitudService.registrar(req, usuarioRegistrador, "10.0.0.82", AUTH_VALIDADOR))
+            .isInstanceOf(AccessDeniedException.class);
+        verificarRegistroSinEfectos();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: una anulación rechazada por la suspensión no bloquea una modificación posterior del mismo depósito")
+    void registrarAnulacionSuspendida_noBloqueaModificacionPosterior() {
+        DepositoJudicial deposito = depositoAnulable();
+
+        assertThatThrownBy(() -> solicitudService.registrar(
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.ANULACION_DEPOSITO, null, "{\"motivo\":\"Duplicidad\"}", null),
+            usuarioRegistrador, "10.0.0.83", AUTH_REGISTRADOR))
+            .isInstanceOf(OperacionSuspendidaException.class);
+        verificarRegistroSinEfectos();
+
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(700L), anyCollection(), anyCollection())).thenReturn(false);
+        when(versionRepository.findVersionVigente(700L)).thenReturn(Optional.of(versionVigenteDe(deposito, null, null)));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> {
+            SolicitudCambio s = inv.getArgument(0);
+            s.setIdSolicitudCambio(801L);
+            return s;
+        });
+
+        SolicitudCambioResponse resp = solicitudService.registrar(
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null, MOD_VALIDA, null),
+            usuarioRegistrador, "10.0.0.83", AUTH_REGISTRADOR);
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(resp.tipoCambio()).isEqualTo(TipoCambio.MODIFICACION_DEPOSITO);
+        ArgumentCaptor<SolicitudCambio> captor = ArgumentCaptor.forClass(SolicitudCambio.class);
+        verify(solicitudRepository, times(1)).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getTipoCambio()).isEqualTo(TipoCambio.MODIFICACION_DEPOSITO);
+        verify(auditoria, times(1)).registrar(eq(usuarioRegistrador), eq("SOLICITUD_REGISTRADA"), eq("solicitud_cambio"),
+            eq("801"), anyString(), anyString());
+        assertThat(deposito.getEstadoDeposito()).isEqualTo(EstadoDeposito.DISPONIBLE_COBRO);
+    }
+
+    @Test
+    @DisplayName("TASK-77J: una anulación abierta anterior a la suspensión produce un 409 explicativo y no escribe nada")
+    void registrarModificacion_anulacionHeredadaAbierta_mensajeEspecificoSinEscrituras() {
+        DepositoJudicial deposito = depositoAnulable();
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(700L), anyCollection(), anyCollection())).thenReturn(true);
+
+        assertThatThrownBy(() -> solicitudService.registrar(
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null, MOD_VALIDA, null),
+            usuarioRegistrador, "10.0.0.84", AUTH_REGISTRADOR))
+            .isInstanceOf(SolicitudDuplicadaException.class)
+            .hasMessage(SolicitudCambioService.MENSAJE_MODIFICACION_BLOQUEADA_POR_ANULACION);
+
+        verify(solicitudRepository).existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(700L), eq(java.util.EnumSet.of(TipoCambio.ANULACION_DEPOSITO)), anyCollection());
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verify(solicitudRepository, never()).save(any());
+        verifyNoInteractions(versionRepository, historialRepository, auditoria, outboxService);
+    }
+
+    @Test
+    @DisplayName("TASK-77J: con una modificación abierta (sin anulación) se conserva el 409 genérico")
+    void registrarModificacion_modificacionAbierta_mensajeGenerico() {
+        DepositoJudicial deposito = depositoAnulable();
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(700L), anyCollection(), anyCollection())).thenAnswer(inv -> {
+                java.util.Collection<?> tipos = inv.getArgument(1);
+                return tipos.contains(TipoCambio.MODIFICACION_DEPOSITO);
+            });
+
+        assertThatThrownBy(() -> solicitudService.registrar(
+            new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null, MOD_VALIDA, null),
+            usuarioRegistrador, "10.0.0.85", AUTH_REGISTRADOR))
+            .isInstanceOf(SolicitudDuplicadaException.class)
+            .hasMessageContaining("Ya existe una solicitud abierta");
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(auditoria, outboxService);
+    }
+
+    @Test
+    @DisplayName("TASK-77J: MODIFICACION rechaza combinaciones parciales de UUID y hash del proveído sin escribir")
+    void registrarModificacion_proveidoIncompleto_rechazaSinEscrituras() {
+        DepositoJudicial deposito = depositoAnulable();
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        String base = "{\"organoJurisdiccional\":\"2do Juzgado\",\"secretario\":\"Sec\",\"demandante\":\"Ana\","
+            + "\"demandado\":\"Consignante\",\"motivoCambio\":\"Rectificación\"";
+        String uuid = "\"22222222-2222-4222-8222-222222222222\"";
+        String hash = "\"" + "b".repeat(64) + "\"";
+        List<String> parciales = List.of(
+            base + ",\"proveidoArchivoUuid\":null}",                                   // se elimina el archivo, el hash queda
+            base + ",\"proveidoHashSha256\":null}",                                    // se elimina el hash, el archivo queda
+            base + ",\"proveidoArchivoUuid\":" + uuid + "}",                           // archivo nuevo con hash antiguo
+            base + ",\"proveidoHashSha256\":" + hash + "}",                            // hash nuevo con archivo antiguo
+            base + ",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":" + hash + "}",
+            base + ",\"proveidoArchivoUuid\":" + uuid + ",\"proveidoHashSha256\":null}",
+            base + ",\"proveidoArchivoUuid\":\"\",\"proveidoHashSha256\":" + hash + "}");
+
+        for (String payload : parciales) {
+            assertThatThrownBy(() -> solicitudService.registrar(
+                new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null, payload, null),
+                usuarioRegistrador, "10.0.0.86", AUTH_REGISTRADOR))
+                .as("Payload parcial: %s", payload)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("proveidoArchivoUuid")
+                .hasMessageContaining("proveidoHashSha256");
+        }
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(versionRepository, historialRepository, auditoria, outboxService);
+    }
+
+    @Test
+    @DisplayName("TASK-77J: MODIFICACION acepta omitir, eliminar o reemplazar el proveído como unidad (payload canónico)")
+    void registrarModificacion_proveidoComoUnidad_aceptaYNormaliza() throws Exception {
+        DepositoJudicial deposito = depositoAnulable();
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        when(solicitudRepository.existsByDeposito_IdDepositoAndTipoCambioInAndEstadoSolicitudIn(
+            eq(700L), anyCollection(), anyCollection())).thenReturn(false);
+        when(versionRepository.findVersionVigente(700L)).thenReturn(Optional.of(
+            versionVigenteDe(deposito, UUID.fromString("11111111-1111-4111-8111-111111111111"), "a".repeat(64))));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+        String base = MOD_VALIDA.substring(0, MOD_VALIDA.length() - 1);
+
+        // Eliminación: ambos null -> ambos persisten como null explícito.
+        solicitudService.registrar(new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null,
+            base + ",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":null}", null), usuarioRegistrador, "10.0.0.87", AUTH_REGISTRADOR);
+        // Reemplazo: ambos con valor (hash normalizado a minúsculas).
+        solicitudService.registrar(new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null,
+            base + ",\"proveidoArchivoUuid\":\"22222222-2222-4222-8222-222222222222\",\"proveidoHashSha256\":\"" + "B".repeat(64) + "\"}",
+            null), usuarioRegistrador, "10.0.0.87", AUTH_REGISTRADOR);
+        // Conservación: ambos omitidos.
+        solicitudService.registrar(new RegistrarSolicitudCambioRequest(700L, null, TipoCambio.MODIFICACION_DEPOSITO, null,
+            MOD_VALIDA, null), usuarioRegistrador, "10.0.0.87", AUTH_REGISTRADOR);
+
+        ArgumentCaptor<SolicitudCambio> captor = ArgumentCaptor.forClass(SolicitudCambio.class);
+        verify(solicitudRepository, times(3)).saveAndFlush(captor.capture());
+        JsonNode eliminado = objectMapper.readTree(captor.getAllValues().get(0).getDatosPropuestos());
+        assertThat(eliminado.has("proveidoArchivoUuid")).isTrue();
+        assertThat(eliminado.get("proveidoArchivoUuid").isNull()).isTrue();
+        assertThat(eliminado.has("proveidoHashSha256")).isTrue();
+        assertThat(eliminado.get("proveidoHashSha256").isNull()).isTrue();
+        JsonNode reemplazado = objectMapper.readTree(captor.getAllValues().get(1).getDatosPropuestos());
+        assertThat(reemplazado.get("proveidoArchivoUuid").asText()).isEqualTo("22222222-2222-4222-8222-222222222222");
+        assertThat(reemplazado.get("proveidoHashSha256").asText()).isEqualTo("b".repeat(64));
+        JsonNode conservado = objectMapper.readTree(captor.getAllValues().get(2).getDatosPropuestos());
+        assertThat(conservado.has("proveidoArchivoUuid")).isFalse();
+        assertThat(conservado.has("proveidoHashSha256")).isFalse();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: ALTA_DEPOSITO rechaza UUID sin hash o hash sin UUID del proveído sin escribir")
+    void registrarAlta_proveidoIncompleto_rechazaSinEscrituras() {
+        Expediente exp = asociacionActiva.getExpediente();
+        when(expedienteRepository.findById(20L)).thenReturn(Optional.of(exp));
+        String base = "{\"numeroDeposito\":\"DEP-77J-1\",\"depositante\":\"Dep\",\"monto\":100.00,"
+            + "\"fechaEmision\":\"2026-11-26T10:00:00Z\",\"organoJurisdiccional\":\"J\",\"secretario\":\"S\","
+            + "\"demandante\":\"D\",\"demandado\":\"Dd\"";
+        for (String payload : List.of(
+            base + ",\"proveidoArchivoUuid\":\"22222222-2222-4222-8222-222222222222\"}",
+            base + ",\"proveidoHashSha256\":\"" + "c".repeat(64) + "\"}",
+            base + ",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":\"" + "c".repeat(64) + "\"}")) {
+            assertThatThrownBy(() -> solicitudService.registrar(
+                new RegistrarSolicitudCambioRequest(null, 20L, TipoCambio.ALTA_DEPOSITO, null, payload, null),
+                usuarioRegistrador, "10.0.0.88", AUTH_REGISTRADOR))
+                .as("Payload parcial: %s", payload)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("proveidoHashSha256");
+        }
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(auditoria, outboxService);
+    }
+
+    private SolicitudCambio modificacionPendienteCon(Long id, DepositoJudicial deposito, String propuesta) {
+        return SolicitudCambio.builder()
+            .idSolicitudCambio(id)
+            .deposito(deposito)
+            .expediente(deposito.getExpediente())
+            .idUsuarioRegistra(usuarioRegistrador)
+            .tipoCambio(TipoCambio.MODIFICACION_DEPOSITO)
+            .datosAnteriores("{\"idVersionVigente\":750}")
+            .datosPropuestos(propuesta)
+            .estadoSolicitud(EstadoSolicitud.PENDIENTE)
+            .rondaRevision(1)
+            .build();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: aprobar una eliminación real del proveído deja UUID y hash en null (sin hash antiguo)")
+    void aprobarModificacion_eliminaProveido_noConservaHashAntiguo() {
+        DepositoJudicial deposito = depositoAnulable();
+        DepositoVersion vigente = versionVigenteDe(deposito,
+            UUID.fromString("11111111-1111-4111-8111-111111111111"), "a".repeat(64));
+        String base = MOD_VALIDA.substring(0, MOD_VALIDA.length() - 1);
+        SolicitudCambio sol = modificacionPendienteCon(810L, deposito,
+            base + ",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":null}");
+        when(solicitudRepository.findByIdWithLock(810L)).thenReturn(Optional.of(sol));
+        when(solicitudRepository.findIdDepositoByIdSolicitudCambio(810L)).thenReturn(Optional.of(700L));
+        when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        when(versionRepository.findVersionVigente(700L)).thenReturn(Optional.of(vigente));
+        when(versionRepository.saveAndFlush(any(DepositoVersion.class))).thenAnswer(inv -> {
+            DepositoVersion v = inv.getArgument(0);
+            if (v.getIdVersion() == null) {
+                v.setIdVersion(751L);
+            }
+            return v;
+        });
+        when(historialRepository.save(any(HistorialDeposito.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(solicitudRepository.saveAndFlush(any(SolicitudCambio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SolicitudCambioResponse resp = solicitudService.aprobar(810L, usuarioValidador, "10.0.0.89", AUTH_VALIDADOR);
+
+        assertThat(resp.estadoSolicitud()).isEqualTo(EstadoSolicitud.APROBADA);
+        ArgumentCaptor<DepositoVersion> captor = ArgumentCaptor.forClass(DepositoVersion.class);
+        verify(versionRepository, times(2)).saveAndFlush(captor.capture());
+        DepositoVersion nueva = captor.getAllValues().get(1);
+        assertThat(nueva.getProveidoArchivoUuid()).isNull();
+        assertThat(nueva.getProveidoHashSha256()).isNull();
+    }
+
+    @Test
+    @DisplayName("TASK-77J: aprobar un payload persistido con proveído parcial (heredado) se rechaza 422 sin escrituras ni eventos")
+    void aprobarModificacion_proveidoParcialPersistido_rechazaSinEfectos() {
+        DepositoJudicial deposito = depositoAnulable();
+        DepositoVersion vigente = versionVigenteDe(deposito,
+            UUID.fromString("11111111-1111-4111-8111-111111111111"), "a".repeat(64));
+        String base = MOD_VALIDA.substring(0, MOD_VALIDA.length() - 1);
+        SolicitudCambio sol = modificacionPendienteCon(811L, deposito,
+            base + ",\"proveidoArchivoUuid\":null,\"proveidoHashSha256\":\"" + "b".repeat(64) + "\"}");
+        when(solicitudRepository.findByIdWithLock(811L)).thenReturn(Optional.of(sol));
+        lenient().when(solicitudRepository.findIdDepositoByIdSolicitudCambio(811L)).thenReturn(Optional.of(700L));
+        lenient().when(depositoRepository.findByIdWithLock(700L)).thenReturn(Optional.of(deposito));
+        lenient().when(versionRepository.findVersionVigente(700L)).thenReturn(Optional.of(vigente));
+
+        assertThatThrownBy(() -> solicitudService.aprobar(811L, usuarioValidador, "10.0.0.90", AUTH_VALIDADOR))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("proveidoHashSha256");
+
+        assertThat(sol.getEstadoSolicitud()).isEqualTo(EstadoSolicitud.PENDIENTE);
+        assertThat(sol.getIdUsuarioValida()).isNull();
+        assertThat(vigente.isEsVigente()).isTrue();
+        assertThat(vigente.getProveidoHashSha256()).isEqualTo("a".repeat(64));
+        verify(versionRepository, never()).saveAndFlush(any());
+        verify(solicitudRepository, never()).save(any());
+        verify(solicitudRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(historialRepository, auditoria, outboxService);
     }
 }

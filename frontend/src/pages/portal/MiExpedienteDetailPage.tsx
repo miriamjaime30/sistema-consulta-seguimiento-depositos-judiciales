@@ -6,6 +6,7 @@ import { portalBeneficiarioService } from '../../services/portalBeneficiario.ser
 import { ApiError, PageResponse } from '../../types/api.types'
 import { MiDepositoResumenResponse, MiExpedienteResponse } from '../../types/portalBeneficiario.types'
 import { PortalLayout } from '../../components/portal/PortalLayout'
+import { mensajeErrorEstandar } from '../../utils/etiquetasUI'
 import { PortalErrorAlert } from '../../components/portal/PortalErrorAlert'
 import { Badge, mapEstadoToBadgeVariant } from '../../components/common/Badge'
 import { Alert } from '../../components/common/Alert'
@@ -64,8 +65,8 @@ export const MiExpedienteDetailPage: React.FC = () => {
             setDepositosPage(null)
             setDepositosError(
               depErr instanceof ApiError
-                ? depErr.message
-                : 'No se pudieron cargar los depósitos vinculados.'
+                ? mensajeErrorEstandar(depErr.status)
+                : 'No se pudieron cargar los depósitos de este expediente.'
             )
           }
         }
@@ -77,8 +78,8 @@ export const MiExpedienteDetailPage: React.FC = () => {
             status: err.status,
             message:
               err.status === 404
-                ? 'El expediente solicitado no existe o no cuenta con una asociación activa para su usuario.'
-                : err.message,
+                ? 'No encontramos este expediente entre los que puede consultar. Puede que su vinculación con el expediente no esté vigente.'
+                : mensajeErrorEstandar(err.status),
           })
         } else {
           setErrorState({ message: 'No se pudo consultar el detalle del expediente.' })
@@ -108,11 +109,11 @@ export const MiExpedienteDetailPage: React.FC = () => {
   return (
     <PortalLayout
       title={displayTitle}
-      subtitle="Información jurisdiccional y vigencia de asociación."
+      subtitle="Datos del expediente y vigencia de su acceso."
       breadcrumbs={[
         { label: 'Inicio', to: '/portal' },
         { label: 'Mis Expedientes', to: '/portal/expedientes' },
-        { label: expediente?.numeroExpediente ?? `#${id ?? ''}`, to: `/portal/expedientes/${id ?? ''}` },
+        { label: expediente?.numeroExpediente ?? 'Detalle', to: `/portal/expedientes/${id ?? ''}` },
       ]}
     >
       <div>
@@ -125,7 +126,7 @@ export const MiExpedienteDetailPage: React.FC = () => {
       {!isValidId && (
         <PortalErrorAlert
           status={404}
-          message="El identificador de expediente en la URL no es válido."
+          message="El enlace que utilizó no es válido. Vuelva al listado e inténtelo nuevamente."
           notFoundBackTo="/portal/expedientes"
           notFoundBackLabel="Volver a Mis Expedientes"
         />
@@ -170,8 +171,8 @@ export const MiExpedienteDetailPage: React.FC = () => {
                 <Badge variant={mapEstadoToBadgeVariant(expediente.estado)}>
                   {formatEstadoLegible(expediente.estado)}
                 </Badge>
-                <Badge variant={mapEstadoToBadgeVariant(expediente.relacionExpediente || 'ACTIVO')}>
-                  Vínculo: {formatEstadoLegible(expediente.relacionExpediente || 'ACTIVO')}
+                <Badge variant={expediente.relacionExpediente ? mapEstadoToBadgeVariant(expediente.relacionExpediente) : 'neutral'}>
+                  Relación: {expediente.relacionExpediente ? formatEstadoLegible(expediente.relacionExpediente) : 'No registrada'}
                 </Badge>
               </div>
             </div>
@@ -209,7 +210,7 @@ export const MiExpedienteDetailPage: React.FC = () => {
                 <dd className="pj-portal-kv-value" style={{ margin: 0 }}>{expediente.secretario || 'No registrado'}</dd>
               </div>
               <div className="pj-portal-kv">
-                <dt className="pj-portal-kv-label">Vigencia de Asociación</dt>
+                <dt className="pj-portal-kv-label">Vigencia de su acceso</dt>
                 <dd className="pj-portal-kv-value" style={{ margin: 0 }}>
                   Inicio: {formatFechaPortal(expediente.fechaInicio || expediente.fechaAsociacion)}
                   {expediente.fechaFin ? ` • Fin: ${formatFechaPortal(expediente.fechaFin)}` : ' • Vigente'}
@@ -245,7 +246,7 @@ export const MiExpedienteDetailPage: React.FC = () => {
               </div>
 
               {depositosError ? (
-                <Alert variant="warning" title="Consulta de depósitos">
+                <Alert variant="warning" title="No se pudieron cargar los depósitos">
                   {depositosError}
                 </Alert>
               ) : (depositosPage?.content.length ?? 0) === 0 ? (

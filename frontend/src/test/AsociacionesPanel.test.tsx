@@ -125,15 +125,27 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
       screen.getByRole('heading', { name: /Confirmar solicitud de revocación cuatro ojos/i })
     ).toBeInTheDocument()
     expect(screen.queryByText(/Solicitud cuatro ojos #91 registrada/i)).not.toBeInTheDocument()
+    // TASK-108 (A2): la consecuencia se expresa sin códigos de estado.
+    const dialogoRevocacion = screen.getByRole('dialog')
+    expect(dialogoRevocacion).toHaveTextContent(
+      'La asociación seguirá activa mientras la solicitud esté pendiente de validación.'
+    )
+    expect(dialogoRevocacion).not.toHaveTextContent(/ACTIVO|PENDIENTE/)
 
     fireEvent.click(screen.getByRole('button', { name: /Confirmar solicitud/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/Solicitud cuatro ojos #91 registrada/i)).toBeInTheDocument()
     })
+    // TASK-108 (A2): el aviso de registro usa etiquetas institucionales.
+    const avisoRegistro = screen.getByText(/Solicitud cuatro ojos #91 registrada/i).closest('[role="alert"]') as HTMLElement
+    expect(avisoRegistro).not.toBeNull()
+    expect(avisoRegistro).toHaveTextContent(/quedó en estado Pendiente/)
+    expect(avisoRegistro).toHaveTextContent(/asociación permanece activa hasta que un validador distinto la apruebe/)
+    expect(avisoRegistro).not.toHaveTextContent(/ACTIVO|PENDIENTE/)
 
     // #5 sigue ACTIVO mientras no exista aprobación del validador
-    const badgesActivo = screen.getAllByText('ACTIVO')
+    const badgesActivo = screen.getAllByText('Activo')
     expect(badgesActivo.length).toBeGreaterThanOrEqual(1)
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/revocar'))).toBe(false)
   })
@@ -213,7 +225,9 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
 
   it('bloquea la vista si no posee ASOCIACION_CONSULTAR', () => {
     render(<AsociacionesPanel canConsult={false} canRequestRevocation={false} />)
-    expect(screen.getByText(/ASOCIACION_CONSULTAR/i)).toBeInTheDocument()
+    // TASK-103: mensaje institucional sin el nombre del permiso.
+    expect(screen.getByText(/Su cuenta no tiene autorización para consultar asociaciones/i)).toBeInTheDocument()
+    expect(screen.queryByText(/ASOCIACION_CONSULTAR/)).not.toBeInTheDocument()
   })
 
   it('muestra error RFC 7807 (409) al intentar duplicar solicitud pendiente y conserva asociación ACTIVO', async () => {
@@ -255,10 +269,12 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     fireEvent.click(screen.getByRole('button', { name: /Confirmar solicitud/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Ya existe una solicitud pendiente para la asociación 5/i)).toBeInTheDocument()
+      expect(screen.getByText(/Ya existe una solicitud de revocación abierta para esta asociación/i)).toBeInTheDocument()
     })
-    expect(screen.getAllByText('ACTIVO').length).toBeGreaterThanOrEqual(1)
-    expect(screen.queryByText('REVOCADO')).not.toBeInTheDocument()
+    // TASK-103: el texto del backend no se muestra.
+    expect(screen.queryByText(/Ya existe una solicitud pendiente para la asociación 5/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Activo').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('Revocado')).not.toBeInTheDocument()
   })
 
   it('D1: consulta solicitudes existentes al abrir formulario y advierte sobre solicitud OBSERVADA bloqueante', async () => {
@@ -305,8 +321,10 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud OBSERVADA existente — Asociación #5/i)).toBeInTheDocument()
+      expect(screen.getByText(/^Solicitud observada existente — Asociación #5$/)).toBeInTheDocument()
     })
+    // TASK-108-FIX-TESTS (H2): el título no debe aceptar el código interno en mayúsculas.
+    expect(screen.queryByText(/OBSERVADA/)).not.toBeInTheDocument()
     expect(screen.getAllByText(/#94/).length).toBeGreaterThanOrEqual(1)
     expect(
       screen.getAllByText(/Falta adjuntar resolución judicial firmada/i).length
@@ -314,7 +332,9 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     expect(
       screen.getByText(/Debe atenderse o resolverse esta observación antes de iniciar otra solicitud/i)
     ).toBeInTheDocument()
-    expect(screen.getByText(/HTTP 409/i)).toBeInTheDocument()
+    // TASK-103: el bloqueo se explica sin códigos HTTP.
+    expect(screen.getByText(/el sistema\s+impide crear una nueva solicitud/i)).toBeInTheDocument()
+    expect(screen.queryByText(/HTTP 409/i)).not.toBeInTheDocument()
   })
 
   it('D1: advierte sobre solicitud PENDIENTE existente al abrir el formulario de revocación', async () => {
@@ -361,8 +381,10 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     fireEvent.click(screen.getByRole('button', { name: /Solicitar revocación de asociación #5/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud PENDIENTE existente — Asociación #5/i)).toBeInTheDocument()
+      expect(screen.getByText(/^Solicitud pendiente existente — Asociación #5$/)).toBeInTheDocument()
     })
+    // TASK-108-FIX-TESTS (H2): el título no debe aceptar el código interno en mayúsculas.
+    expect(screen.queryByText(/PENDIENTE/)).not.toBeInTheDocument()
     expect(screen.getAllByText(/#95/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/pendiente de validación cuatro ojos/i)).toBeInTheDocument()
   })
@@ -432,8 +454,9 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     // Error al consultar el historial preventivo muestra advertencia pero no oculta errores 409 reales
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /No se pudo verificar el historial de solicitudes/i })).toBeInTheDocument()
-      expect(screen.getByText(/Falla temporal al consultar historial/i)).toBeInTheDocument()
+      expect(screen.getByText(/No se pudo verificar si la asociación tiene solicitudes abiertas/i)).toBeInTheDocument()
     })
+    expect(screen.queryByText(/Falla temporal al consultar historial|HTTP 409/i)).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText(/Motivo de la revocación/i), {
       target: { value: 'Intento concurrente' },
@@ -443,10 +466,12 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Ya existe una solicitud abierta para la asociación 5/i)
+        screen.getByText(/Ya existe una solicitud de revocación abierta para esta asociación/i)
       ).toBeInTheDocument()
+      // TASK-103: el texto del backend no se muestra.
+      expect(screen.queryByText(/Ya existe una solicitud abierta para la asociación 5/i)).not.toBeInTheDocument()
       expect(
-        screen.getByText(/Se encontró la solicitud #99 en estado OBSERVADA/i)
+        screen.getByText(/Se encontró la solicitud #99 en estado «Observada»/i)
       ).toBeInTheDocument()
       expect(
         screen.getByText(/Debe atenderse o resolverse la observación existente antes de iniciar otra/i)
@@ -524,10 +549,10 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     await waitFor(() => {
       expect(screen.getByText(/Solicitud #102/i)).toBeInTheDocument()
     })
-    expect(screen.getByText(/Última actuación validadora \(UUID\):/i)).toBeInTheDocument()
+    expect(screen.getByText(/Última actuación validadora:/i)).toBeInTheDocument()
     expect(screen.getByText(/Fecha última actuación:/i)).toBeInTheDocument()
     expect(screen.getByText(/Observación del validador:/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/Validador final \(UUID\):/i)).toHaveLength(2)
+    expect(screen.getAllByText(/Validador final:/i)).toHaveLength(2)
     expect(screen.getAllByText(/Resolución final:/i)).toHaveLength(2)
     expect(screen.getByText(/Motivo de rechazo del validador:/i)).toBeInTheDocument()
   })
@@ -677,9 +702,14 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     fireEvent.click(screen.getByRole('button', { name: /Revisar y reenviar subsanación/i }))
     fireEvent.click(screen.getByRole('button', { name: /Confirmar subsanación/i }))
     await waitFor(() => {
-      expect(screen.getByText(/La asociación ya no está activa\./i)).toBeInTheDocument()
+      expect(
+        screen.getByText(/No se pudo completar la subsanación porque no se cumplen las condiciones requeridas/i)
+      ).toBeInTheDocument()
     })
-    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+    expect(screen.queryByText(/La asociación ya no está activa\./i)).not.toBeInTheDocument()
+    // TASK-103-FIX (O3): el 422 no se atribuye a una causa única.
+    expect(screen.queryByText(/debe estar observada|asociación activa/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Observada')).toBeInTheDocument()
 
     // Segundo envío exitoso -> pasa a PENDIENTE y muestra respuesta de subsanación
     force422 = false
@@ -768,9 +798,14 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     // Comprobar manejo 403
     await waitFor(() => {
       expect(
-        screen.getByText(/Únicamente el usuario que registró originalmente la solicitud puede subsanarla/i)
+        screen.getByText(/su cuenta no cumple las condiciones para subsanar esta solicitud de revocación/i)
       ).toBeInTheDocument()
     })
+    // TASK-103-FIX (O2): el 403 no se atribuye solo a la falta de autorización.
+    expect(screen.queryByText(/Su cuenta no tiene autorización|solicítela a la administración/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Únicamente el usuario que registró originalmente la solicitud puede subsanarla/i)
+    ).not.toBeInTheDocument()
 
     // No se presenta como fallo interno
     expect(screen.queryByText(/error interno/i)).not.toBeInTheDocument()
@@ -780,7 +815,7 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     expect(screen.queryByText(/Subsanación enviada — Solicitud #120/i)).not.toBeInTheDocument()
 
     // No altera el estado local de la solicitud (sigue OBSERVADA)
-    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+    expect(screen.getByText('Observada')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Subsanar solicitud #120/i })).toBeInTheDocument()
   })
 
@@ -866,9 +901,10 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     // 1. Conserva y presenta detalle RFC 7807
     await waitFor(() => {
       expect(
-        screen.getByText(/Conflicto de concurrencia: la solicitud ya fue modificada por otro usuario\./i)
+        screen.getByText(/No se pudo registrar la subsanación porque la solicitud cambió/i)
       ).toBeInTheDocument()
     })
+    expect(screen.queryByText(/Conflicto de concurrencia/i)).not.toBeInTheDocument()
 
     // 2. No duplica el envío automáticamente (exactamente 1 llamada POST)
     expect(subsanarPostCount).toBe(1)
@@ -880,6 +916,6 @@ describe('AsociacionesPanel — Consulta y Solicitud de Revocación Cuatro Ojos'
     expect(screen.queryByText(/Subsanación enviada — Solicitud #130/i)).not.toBeInTheDocument()
 
     // 5. La solicitud sigue en OBSERVADA y no se altera a subsanada
-    expect(screen.getByText('OBSERVADA')).toBeInTheDocument()
+    expect(screen.getByText('Observada')).toBeInTheDocument()
   })
 })

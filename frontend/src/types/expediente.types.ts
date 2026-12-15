@@ -152,6 +152,21 @@ export interface SolicitudCambio {
   motivoResolucion?: string | null
   rondaRevision?: number
   validadoresObservadores?: string[]
+  /** TASK-77G: número de negocio del expediente vinculado. */
+  numeroExpediente?: string | null
+  /** TASK-77G: número de negocio del depósito vinculado (MODIFICACION/ANULACION). */
+  numeroDeposito?: string | null
+  /**
+   * TASK-77G: instantánea JSON capturada por el servidor al registrar MODIFICACION/ANULACION, depurada (solo
+   * campos de negocio y `tieneProveido`). Nunca la envía el solicitante.
+   */
+  datosAnteriores?: string | null
+  /** TASK-77G: solo en la consulta de revisión de MODIFICACION; si la versión base sigue vigente. */
+  versionBaseVigente?: boolean | null
+  /** TASK-77G: nombre del beneficiario vinculado (solo en la consulta de revisión). */
+  beneficiarioNombre?: string | null
+  /** TASK-77G: DNI del beneficiario enmascarado por el servidor (solo en la consulta de revisión). */
+  beneficiarioDniEnmascarado?: string | null
 }
 
 export interface SubsanarRevocacionRequest {
@@ -206,14 +221,115 @@ export const parseDatosPropuestosRevocacion = (
   }
 }
 
+/** Texto neutral cuando una solicitud no tiene un motivo explícito y válido. */
+export const SIN_MOTIVO_ESPECIFICADO = 'Sin motivo especificado'
+
 /**
- * Extrae el motivo legible desde datosPropuestos (JSON o texto plano).
+ * TASK-102: campo de datosPropuestos que contiene el motivo legible de cada tipo de solicitud,
+ * según los payloads reales:
+ * - REVOCACION_ASOCIACION: `motivo` (SolicitudCambioService, propuesta de revocación).
+ * - ANULACION_DEPOSITO: `motivo` (DepositoSolicitudPayloadValidator, CAMPOS_ANULACION).
+ * - MODIFICACION_DEPOSITO: `motivoCambio` (obligatorio en el validador del backend).
+ * - ALTA_DEPOSITO: `motivoDeposito` (opcional; el alta no tiene un motivo de cambio propio).
+ * Sin tipo conocido solo se acepta `motivo`.
  */
-export const extractSolicitudMotivo = (datosPropuestos?: string | null): string => {
+const CAMPO_MOTIVO_POR_TIPO: Record<TipoCambioSolicitud, string> = {
+  REVOCACION_ASOCIACION: 'motivo',
+  ANULACION_DEPOSITO: 'motivo',
+  MODIFICACION_DEPOSITO: 'motivoCambio',
+  ALTA_DEPOSITO: 'motivoDeposito',
+}
+
+const UUID_COMPLETO_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Extrae el motivo legible de datosPropuestos según el tipo de solicitud.
+ * Nunca devuelve el contenido completo de datosPropuestos: si no hay un motivo explícito y válido
+ * (texto no vacío que no sea JSON, un UUID ni un hash), devuelve una cadena vacía.
+ */
+export const extractSolicitudMotivo = (
+  datosPropuestos?: string | null,
+  tipoCambio?: TipoCambioSolicitud | string | null
+): string => {
   if (!datosPropuestos) return ''
-  const parsed = parseDatosPropuestosRevocacion(datosPropuestos)
-  if (typeof parsed?.motivo === 'string' && parsed.motivo.trim()) {
-    return parsed.motivo.trim()
-  }
-  return datosPropuestos.trim()
+  const parsed = parseDatosPropuestosRevocacion(datosPropuestos) as Record<string, unknown> | null
+  if (!parsed || Array.isArray(parsed)) return ''
+  const campo =
+    (tipoCambio && CAMPO_MOTIVO_POR_TIPO[tipoCambio as TipoCambioSolicitud]) || 'motivo'
+  const valor = parsed[campo]
+  if (typeof valor !== 'string') return ''
+  const motivo = valor.trim()
+  if (!motivo) return ''
+  if (motivo.startsWith('{') || motivo.startsWith('[')) return ''
+  if (UUID_COMPLETO_REGEX.test(motivo) || SHA256_HEX_REGEX.test(motivo)) return ''
+  return motivo
+}
+
+/**
+ * Respuesta de beneficiario judicial (BeneficiarioResponse.java).
+ */
+export interface BeneficiarioJudicial {
+  idBeneficiario: number
+  idUsuario?: string | null
+  dni: string
+  nombres: string
+  apellidos: string
+  telefono?: string | null
+  correo?: string | null
+  direccion?: string | null
+  creadoEn: string
+}
+
+/**
+ * Respuesta mínima de búsqueda de beneficiario por DNI (BeneficiarioBusquedaResponse.java).
+ */
+export interface BeneficiarioBusqueda {
+  idBeneficiario: number
+  dni: string
+  nombres: string
+  apellidos: string
+}
+
+/**
+ * DTO de entrada para registrar beneficiario (RegistrarBeneficiarioRequest.java).
+ */
+export interface RegistrarBeneficiarioRequest {
+  dni: string
+  nombres: string
+  apellidos: string
+  telefono?: string
+  correo?: string
+  direccion?: string
+}
+
+/**
+ * DTO de entrada para crear asociación beneficiario-expediente (CrearAsociacionRequest.java).
+ */
+export interface CrearAsociacionRequest {
+  idBeneficiario: number
+  idExpediente: number
+  relacionExpediente: string
+  fechaInicio?: string
+  fechaFin?: string
+  observacion?: string
+  /**
+   * TASK-UX-03C (D5): número oficial verificado en pantalla (obligatorio); el backend comprueba siempre que
+   * corresponda a idExpediente.
+   */
+  numeroExpedienteVerificado: string
+  /** TASK-UX-03C (D5): DNI verificado en pantalla (obligatorio); el backend comprueba que corresponda a idBeneficiario. */
+  dniBeneficiarioVerificado: string
+}
+
+/**
+ * DTO de entrada para registrar solicitud de cambio cuatro ojos (RegistrarSolicitudCambioRequest.java).
+ */
+export interface RegistrarSolicitudCambioRequest {
+  idDeposito: number | null
+  idExpediente: number | null
+  idRelacion: number | null
+  tipoCambio: TipoCambioSolicitud
+  datosAnteriores: string | null
+  datosPropuestos: string
+  documentoHashSha256?: string | null
 }

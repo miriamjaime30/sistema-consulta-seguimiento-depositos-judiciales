@@ -185,15 +185,16 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
 
     await waitFor(() => {
       expect(screen.getByText('Pensión alimenticia noviembre')).toBeInTheDocument()
-      expect(screen.getByText(/No existe una verificación registrada/i)).toBeInTheDocument()
+      expect(screen.getByText(/Este depósito aún no registra una verificación documental/i)).toBeInTheDocument()
+      expect(screen.queryByText(/fechaUltimaVerificacion|Versión Vigente/i)).not.toBeInTheDocument()
       expect(screen.getByText('Sin verificación registrada')).toBeInTheDocument()
       expect(screen.getByText('Registro inicial →')).toBeInTheDocument()
       expect(screen.getAllByText('Disponible para cobro').length).toBeGreaterThanOrEqual(2)
     })
 
-    // No deben existir controles del Bloque B
+    // Constancias de cobro no pertenecen al alcance; PDF informativo sí está integrado
     expect(screen.queryByText(/Constancia/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Descargar PDF/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Descargar PDF informativo/i })).toBeInTheDocument()
   })
 
   it('MiDepositoDetailPage maneja HTTP 404 y limpia vista', async () => {
@@ -224,7 +225,8 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/no existe, no ha sido publicado/i)
+      expect(screen.getByRole('alert')).toHaveTextContent(/No encontramos este depósito entre los que puede consultar/i)
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/asociación|HTTP|404/i)
     })
   })
 
@@ -332,7 +334,7 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
 
     expect(depositosRequests).toHaveLength(2)
     expect(depositosRequests[1]).not.toContain('idExpediente=')
-    const expSelect = screen.getByLabelText(/Expediente asociado/i) as HTMLSelectElement
+    const expSelect = screen.getByLabelText(/^Expediente$/i) as HTMLSelectElement
     expect(expSelect.value).toBe('')
   })
 
@@ -418,7 +420,8 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
     })
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo temporal de consulta/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('Se produjo un error en el sistema. Inténtelo nuevamente más tarde.')
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/Fallo temporal de consulta|HTTP|500/)
       expect(screen.getByRole('alert')).toHaveTextContent(/última consulta exitosa previa/i)
       expect(screen.getByText('Datos previos — No corresponden a la consulta actual')).toBeInTheDocument()
       expect(screen.getByText('DEP-PREVIO-501')).toBeInTheDocument()
@@ -482,9 +485,10 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
       expect(screen.getByText('Depósito conservado ante fallo de historial')).toBeInTheDocument()
       expect(screen.getByText('Sin verificación registrada')).toBeInTheDocument()
       expect(screen.getByText(/Historial cronológico no disponible/i)).toBeInTheDocument()
-      expect(screen.getByText(/Fallo temporal del historial/i)).toBeInTheDocument()
+      expect(screen.getByText(/Se produjo un error en el sistema. Inténtelo nuevamente más tarde./i)).toBeInTheDocument()
     })
-    expect(screen.queryByText(/no registra transiciones históricas adicionales/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/aún no registra cambios de estado/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Fallo temporal del historial/i)).not.toBeInTheDocument()
   })
 
   it('H-B4 Parte A: fallo total o del recurso principal de depósito muestra error completo sin mostrar historial huérfano', async () => {
@@ -523,8 +527,92 @@ describe('Unit 4: Mis Depósitos, Verificación Honesta e Historial Cronológico
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Fallo al obtener detalle del depósito/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('Se produjo un error en el sistema. Inténtelo nuevamente más tarde.')
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/Fallo al obtener detalle del depósito|HTTP|500/)
     })
     expect(screen.queryByText('Registro inicial →')).not.toBeInTheDocument()
+  })
+
+  it('MiDepositoDetailPage permite descargar el PDF informativo del expediente y muestra aviso no certificador', async () => {
+    vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
+      id: '44444444-4444-4444-8444-444444444444',
+      username: 'beneficiario.pdf',
+      correo: 'benef@example.invalid',
+      roles: ['BENEFICIARIO'],
+      authorities: ['BENEFICIARIO_EXPEDIENTE_CONSULTAR', 'BENEFICIARIO_DEPOSITO_CONSULTAR'],
+      exp: Math.floor(Date.now() / 1000) + 900,
+    })
+
+    const createObjectUrlSpy = vi.fn().mockReturnValue('blob:http://localhost/report-pdf-1')
+    const revokeObjectUrlSpy = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { writable: true, value: createObjectUrlSpy })
+    Object.defineProperty(URL, 'revokeObjectURL', { writable: true, value: revokeObjectUrlSpy })
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/mis-depositos/610')) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            idDeposito: 610,
+            idExpediente: 77,
+            numeroExpediente: '00999-2026-0-0501-JR-CI-01',
+            numeroDeposito: 'DEP-DEV-DEMO-0001',
+            organoJurisdiccional: '2° Juzgado Civil',
+            secretario: 'Secretario Demo',
+            depositante: 'Depositante Demo',
+            demandante: 'Demandante Demo',
+            demandado: 'Demandado Demo',
+            motivoDeposito: 'Consignación',
+            moneda: 'PEN',
+            monto: 1500,
+            estadoDeposito: 'PENDIENTE_PROVEIDO',
+            fechaEmision: '2026-12-02T09:18:17Z',
+            fechaRegistro: '2026-12-02T09:18:17Z',
+            verificado: false,
+            fechaUltimaVerificacion: null,
+          })
+        )
+      }
+      if (url.endsWith('/mis-depositos/610/historial')) {
+        return Promise.resolve(jsonResponse(200, []))
+      }
+      if (url.endsWith('/mis-expedientes/77/reporte-pdf')) {
+        return Promise.resolve(
+          new Response('%PDF-1.5\n%%EOF\n', {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/pdf',
+              'Content-Disposition': 'attachment; filename="reporte_depositos_exp_77.pdf"',
+              'X-Report-SHA256': 'a'.repeat(64),
+            },
+          })
+        )
+      }
+      return Promise.resolve(jsonResponse(404, {}))
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(
+      <MemoryRouter initialEntries={['/portal/depositos/610']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    )
+
+    const downloadBtn = await screen.findByRole('button', { name: /Descargar PDF informativo/i })
+    fireEvent.click(downloadBtn)
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/estrictamente informativo/i)
+      expect(screen.getByRole('status')).toHaveTextContent(/no constituye certificado judicial/i)
+    })
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+    expect(anchorClickSpy).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:http://localhost/report-pdf-1')
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).endsWith('/api/v1/mis-expedientes/77/reporte-pdf'))).toBe(true)
+
+    anchorClickSpy.mockRestore()
   })
 })

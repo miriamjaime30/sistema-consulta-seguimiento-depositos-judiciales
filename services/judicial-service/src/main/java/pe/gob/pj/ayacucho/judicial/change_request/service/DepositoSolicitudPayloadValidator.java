@@ -8,10 +8,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import pe.gob.pj.ayacucho.judicial.change_request.domain.TipoCambio;
+import pe.gob.pj.ayacucho.judicial.shared.validation.ValidacionTextoJudicial;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -38,6 +42,11 @@ final class DepositoSolicitudPayloadValidator {
     private static final BigDecimal MONTO_MAX = new BigDecimal("9999999999.99");
     private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
 
+    /** TASK-77J: el archivo del proveído y su hash deben indicarse, conservarse o eliminarse conjuntamente. */
+    static final String MENSAJE_PROVEIDO_INCOMPLETO =
+        "El proveído debe indicarse de forma completa: el identificador del archivo (proveidoArchivoUuid) y su "
+            + "hash (proveidoHashSha256) se registran, conservan o eliminan siempre juntos.";
+
     private static final Set<String> CAMPOS_ALTA = Set.of(
         "accion", "idExpediente", "idBeneficiario", "numeroDeposito",
         "depositante", "moneda", "monto", "fechaEmision",
@@ -45,19 +54,33 @@ final class DepositoSolicitudPayloadValidator {
         "motivoDeposito", "proveidoArchivoUuid", "proveidoHashSha256"
     );
 
+    /**
+     * TASK-UX-03 (D): {@code numeroDepositoVerificado} es opcional y no forma parte del cambio propuesto: es el número oficial
+     * que el solicitante verificó en pantalla. Si se envía, el servicio exige que coincida con el del depósito
+     * indicado por {@code idDeposito}; no se persiste en el payload canónico.
+     */
     private static final Set<String> CAMPOS_MODIFICACION = Set.of(
         "accion", "organoJurisdiccional", "secretario", "demandante", "demandado",
         "motivoDeposito", "motivoCambio",
-        "proveidoArchivoUuid", "proveidoHashSha256"
+        "proveidoArchivoUuid", "proveidoHashSha256", "numeroDepositoVerificado"
     );
+
+    /** TASK-UX-03 (E): margen de desfase de reloj admitido para la fecha de emisión (igual que el frontend). */
+    static final Duration MARGEN_RELOJ = Duration.ofMinutes(5);
 
     private static final Set<String> CAMPOS_ANULACION = Set.of(
         "accion", "estadoDeposito", "motivo"
     );
 
     private final ObjectMapper strictMapper;
+    private final Clock clock;
 
     DepositoSolicitudPayloadValidator(ObjectMapper baseMapper) {
+        this(baseMapper, Clock.systemUTC());
+    }
+
+    DepositoSolicitudPayloadValidator(ObjectMapper baseMapper, Clock clock) {
+        this.clock = clock != null ? clock : Clock.systemUTC();
         ObjectMapper copy = (baseMapper != null ? baseMapper : new ObjectMapper()).copy();
         copy.setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
         copy.configure(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, true);
@@ -70,10 +93,28 @@ final class DepositoSolicitudPayloadValidator {
     ValidatedDepositoPayload validateAndNormalize(TipoCambio tipoCambio,
                                                   String rawJson,
                                                   Long expectedIdExpediente) {
+        return validateAndNormalize(tipoCambio, rawJson, expectedIdExpediente, null);
+    }
+
+    /**
+     * Valida y normaliza el payload en el REGISTRO de la solicitud.
+     *
+     * <p>TASK-UX-03: además de la estructura, aplica las reglas de negocio de captura (moneda controlada, fecha de
+     * emisión no futura ni anterior al año del expediente y formato de nombres y textos). Estas reglas solo se
+     * aplican al registrar: la aprobación vuelve a interpretar el payload persistido con {@link #parseAlta} y
+     * {@link #parseModificacion}, que no las aplican, para no bloquear solicitudes registradas antes de su entrada
+     * en vigor.
+     *
+     * @param anioExpediente año judicial del expediente (ALTA_DEPOSITO); null omite la regla de año mínimo.
+     */
+    ValidatedDepositoPayload validateAndNormalize(TipoCambio tipoCambio,
+                                                  String rawJson,
+                                                  Long expectedIdExpediente,
+                                                  Integer anioExpediente) {
         JsonNode root = parseStrictObject(tipoCambio, rawJson);
 
         return switch (tipoCambio) {
-            case ALTA_DEPOSITO -> validarAlta(root, expectedIdExpediente);
+            case ALTA_DEPOSITO -> validarAlta(root, expectedIdExpediente, anioExpediente);
             case MODIFICACION_DEPOSITO -> validarModificacion(root);
             case ANULACION_DEPOSITO -> validarAnulacion(root);
             case REVOCACION_ASOCIACION -> throw new IllegalArgumentException(
@@ -112,8 +153,9 @@ final class DepositoSolicitudPayloadValidator {
         return root;
     }
 
-    private ValidatedDepositoPayload validarAlta(JsonNode root, Long expectedIdExpediente) {
+    private ValidatedDepositoPayload validarAlta(JsonNode root, Long expectedIdExpediente, Integer anioExpediente) {
         AltaDepositoData data = extractAltaData(root, expectedIdExpediente);
+        validarReglasCapturaAlta(data, anioExpediente);
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("accion", TipoCambio.ALTA_DEPOSITO.name());
@@ -143,6 +185,43 @@ final class DepositoSolicitudPayloadValidator {
         return new ValidatedDepositoPayload(serializar(canonical), data.numeroDeposito(), data.idBeneficiario());
     }
 
+    /**
+     * TASK-UX-03 (E): reglas de negocio del alta que la estructura del JSON no expresa.
+     */
+    private void validarReglasCapturaAlta(AltaDepositoData data, Integer anioExpediente) {
+        // TASK-UX-03 (E): el número de depósito se captura en mayúsculas (el formulario lo normaliza), de modo que
+        // «dep-1» y «DEP-1» no puedan registrarse como números distintos y eludir la unicidad.
+        if (!ValidacionTextoJudicial.esNumeroDeposito(data.numeroDeposito())) {
+            throw new IllegalArgumentException(
+                "El número de depósito debe escribirse en mayúsculas y contener solo letras, dígitos, guiones, puntos o barras");
+        }
+        if (!ValidacionTextoJudicial.MONEDAS_PERMITIDAS.contains(data.moneda())) {
+            throw new IllegalArgumentException(
+                "La moneda debe ser uno de los códigos admitidos: " + String.join(", ",
+                    ValidacionTextoJudicial.MONEDAS_PERMITIDAS.stream().sorted().toList()));
+        }
+        Instant limiteFuturo = clock.instant().plus(MARGEN_RELOJ);
+        if (data.fechaEmision().isAfter(limiteFuturo)) {
+            throw new IllegalArgumentException("La fecha de emisión no puede ser posterior a la fecha y hora actuales");
+        }
+        if (anioExpediente != null
+                && data.fechaEmision().atZone(ZoneOffset.UTC).getYear() < anioExpediente) {
+            throw new IllegalArgumentException(
+                "La fecha de emisión no puede ser anterior al año del expediente (" + anioExpediente + ")");
+        }
+        ValidacionTextoJudicial.exigirTextoInstitucional("depositante", data.depositante());
+        validarTextosProcesales(data.organoJurisdiccional(), data.secretario(), data.demandante(), data.demandado());
+        // TASK-UX-03C (D4): misma regla que el formulario para el motivo del depósito (opcional).
+        ValidacionTextoJudicial.exigirTextoInstitucionalOpcional("motivoDeposito", data.motivoDeposito());
+    }
+
+    private static void validarTextosProcesales(String organo, String secretario, String demandante, String demandado) {
+        ValidacionTextoJudicial.exigirTextoInstitucional("organoJurisdiccional", organo);
+        ValidacionTextoJudicial.exigirNombrePersona("secretario", secretario);
+        ValidacionTextoJudicial.exigirTextoInstitucional("demandante", demandante);
+        ValidacionTextoJudicial.exigirTextoInstitucional("demandado", demandado);
+    }
+
     private AltaDepositoData extractAltaData(JsonNode root, Long expectedIdExpediente) {
         if (expectedIdExpediente == null || expectedIdExpediente <= 0) {
             throw new IllegalArgumentException(
@@ -163,7 +242,7 @@ final class DepositoSolicitudPayloadValidator {
         String depositante = requireText(root, "depositante", 150,
             "El depositante es obligatorio en datosPropuestos");
         String monedaRaw = optionalText(root, "moneda", 10);
-        String moneda = (monedaRaw == null || monedaRaw.isBlank()) ? "PEN" : monedaRaw;
+        String moneda = (monedaRaw == null || monedaRaw.isBlank()) ? "PEN" : monedaRaw.toUpperCase(Locale.ROOT);
         BigDecimal monto = requireMonto(root, "monto");
         Instant fechaEmision = requireInstant(root, "fechaEmision");
         String organo = requireText(root, "organoJurisdiccional", 150,
@@ -177,6 +256,10 @@ final class DepositoSolicitudPayloadValidator {
         String motivoDeposito = optionalText(root, "motivoDeposito", 200);
         UUID proveidoUuid = optionalUuid(root, "proveidoArchivoUuid");
         String proveidoHash = optionalSha256(root, "proveidoHashSha256");
+        // TASK-77J: el archivo del proveído y su hash son una unidad (ambos o ninguno).
+        if ((proveidoUuid == null) != (proveidoHash == null)) {
+            throw new IllegalArgumentException(MENSAJE_PROVEIDO_INCOMPLETO);
+        }
 
         return new AltaDepositoData(
             expectedIdExpediente,
@@ -198,6 +281,14 @@ final class DepositoSolicitudPayloadValidator {
 
     private ValidatedDepositoPayload validarModificacion(JsonNode root) {
         ModificacionDepositoData data = extractModificacionData(root);
+        validarTextosProcesales(data.organoJurisdiccional(), data.secretario(), data.demandante(), data.demandado());
+        exigirMotivoCambioSustantivo(data.motivoCambio());
+        // TASK-UX-03C (D4): si la modificación propone un motivo del depósito, cumple la regla del formulario.
+        ValidacionTextoJudicial.exigirTextoInstitucionalOpcional("motivoDeposito", data.motivoDeposito().resolveAgainst(null));
+        // TASK-UX-03C (D5): obligatorio. El servicio lo compara siempre con el depósito objetivo; su ausencia ya no
+        // desactiva la verificación.
+        String numeroDepositoVerificado = requireText(root, "numeroDepositoVerificado", 50,
+            "El número de depósito verificado (numeroDepositoVerificado) es obligatorio en datosPropuestos");
 
         Map<String, Object> canonical = new LinkedHashMap<>();
         canonical.put("accion", TipoCambio.MODIFICACION_DEPOSITO.name());
@@ -210,7 +301,7 @@ final class DepositoSolicitudPayloadValidator {
         putOptionalField(canonical, "proveidoArchivoUuid", data.proveidoArchivoUuid(), UUID::toString);
         putOptionalField(canonical, "proveidoHashSha256", data.proveidoHashSha256(), v -> v);
 
-        return new ValidatedDepositoPayload(serializar(canonical), null, null);
+        return new ValidatedDepositoPayload(serializar(canonical), numeroDepositoVerificado, null);
     }
 
     private ModificacionDepositoData extractModificacionData(JsonNode root) {
@@ -226,10 +317,11 @@ final class DepositoSolicitudPayloadValidator {
         String demandado = requireText(root, "demandado", 150,
             "El demandado es obligatorio en datosPropuestos");
         OptionalField<String> motivoDeposito = optionalTriStateText(root, "motivoDeposito", 200);
-        String motivoCambio = requireText(root, "motivoCambio", 500,
+        String motivoCambio = requireText(root, "motivoCambio", MOTIVO_CAMBIO_MAX,
             "El motivo de modificación (motivoCambio) es obligatorio en datosPropuestos");
         OptionalField<UUID> proveidoUuid = optionalTriStateUuid(root, "proveidoArchivoUuid");
         OptionalField<String> proveidoHash = optionalTriStateSha256(root, "proveidoHashSha256");
+        validarProveidoComoUnidad(proveidoUuid, proveidoHash);
 
         return new ModificacionDepositoData(
             organo,
@@ -279,6 +371,26 @@ final class DepositoSolicitudPayloadValidator {
         if (accion != null && !esperada.name().equals(accion)) {
             throw new IllegalArgumentException(
                 "El campo accion en datosPropuestos debe corresponder a " + esperada.name());
+        }
+    }
+
+    /** TASK-UX-03C (D4): misma regla que el formulario (ModificacionDepositoPanel). */
+    static final int MOTIVO_CAMBIO_MIN = 10;
+    static final int MOTIVO_CAMBIO_MAX = 500;
+
+    /**
+     * TASK-UX-03C (D4): el motivo de una modificación queda en la trazabilidad de cuatro ojos y debe describir el
+     * cambio: al menos {@value #MOTIVO_CAMBIO_MIN} caracteres (sin contar espacios extremos) y al menos una letra.
+     * No se restringe la puntuación ni los dígitos (p. ej. «Res. N.° 123-2026»).
+     */
+    static void exigirMotivoCambioSustantivo(String motivoRecortado) {
+        if (motivoRecortado.codePointCount(0, motivoRecortado.length()) < MOTIVO_CAMBIO_MIN) {
+            throw new IllegalArgumentException(
+                "El motivo de modificación (motivoCambio) debe tener al menos " + MOTIVO_CAMBIO_MIN + " caracteres");
+        }
+        if (motivoRecortado.codePoints().noneMatch(Character::isLetter)) {
+            throw new IllegalArgumentException(
+                "El motivo de modificación (motivoCambio) debe contener texto descriptivo (al menos una letra)");
         }
     }
 
@@ -435,6 +547,19 @@ final class DepositoSolicitudPayloadValidator {
         return OptionalField.of(converter.apply(trimmed));
     }
 
+    /**
+     * TASK-77J: el archivo del proveído y su hash se conservan, eliminan o reemplazan juntos. Se rechaza cualquier
+     * combinación parcial (uno omitido y el otro presente, o uno eliminado y el otro con valor), para que una
+     * eliminación nunca deje un hash antiguo ni un reemplazo combine el archivo nuevo con el hash anterior.
+     * Se aplica al registrar y, de nuevo, al aprobar (la aprobación vuelve a interpretar el payload persistido).
+     */
+    private static void validarProveidoComoUnidad(OptionalField<UUID> uuid, OptionalField<String> hash) {
+        if (uuid.isPresent() != hash.isPresent()
+                || (uuid.resolveAgainst(null) == null) != (hash.resolveAgainst(null) == null)) {
+            throw new IllegalArgumentException(MENSAJE_PROVEIDO_INCOMPLETO);
+        }
+    }
+
     private <T> void putOptionalField(Map<String, Object> canonical,
                                       String field,
                                       OptionalField<T> optionalField,
@@ -481,6 +606,10 @@ final class DepositoSolicitudPayloadValidator {
         }
     }
 
+    /**
+     * @param numeroDeposito ALTA_DEPOSITO: número propuesto. MODIFICACION_DEPOSITO: número verificado por el
+     *                       solicitante (opcional, solo para contrastarlo con el depósito; no se persiste).
+     */
     record ValidatedDepositoPayload(
         String canonicalJson,
         String numeroDeposito,

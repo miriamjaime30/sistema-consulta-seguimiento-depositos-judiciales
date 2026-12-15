@@ -6,8 +6,16 @@ import { ApiError } from '../types/api.types'
 import { Input } from '../components/common/Input'
 import { Button } from '../components/common/Button'
 import { Alert } from '../components/common/Alert'
+import { MENSAJE_SIN_CONEXION, mensajeErrorEstandar } from '../utils/etiquetasUI'
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * Respuesta única para cualquier correo: no revela si la cuenta existe.
+ * No promete el envío por correo: hoy el backend no tiene un canal de entrega configurado.
+ */
+const MENSAJE_SOLICITUD_RECUPERACION =
+  'Su solicitud fue registrada. Si el correo corresponde a una cuenta activa, se generará un código de recuperación. Por seguridad, no confirmamos si el correo está registrado.'
 
 export const ForgotPasswordPage: React.FC = () => {
   const [correo, setCorreo] = useState('')
@@ -53,16 +61,13 @@ export const ForgotPasswordPage: React.FC = () => {
 
     setSubmitting(true)
     try {
-      const res = await authService.requestPasswordRecovery({ correo })
-      setResponseMessage(
-        res.mensaje ||
-          'Si el correo corresponde a una cuenta activa, se registró la solicitud de recuperación.'
-      )
+      await authService.requestPasswordRecovery({ correo })
+      setResponseMessage(MENSAJE_SOLICITUD_RECUPERACION)
     } catch (apiErr) {
       if (apiErr instanceof ApiError) {
-        setSubmitError(apiErr.message || 'No se pudo procesar la solicitud de recuperación.')
+        setSubmitError(mensajeErrorEstandar(apiErr.status))
       } else {
-        setSubmitError('No se pudo conectar con el servicio de identidad.')
+        setSubmitError(MENSAJE_SIN_CONEXION)
       }
     } finally {
       setSubmitting(false)
@@ -93,12 +98,11 @@ export const ForgotPasswordPage: React.FC = () => {
           Recuperar Contraseña
         </h1>
         <p style={{ fontSize: '0.92rem', color: 'var(--pj-slate-light)', lineHeight: 1.5, marginBottom: '1.5rem' }}>
-          Ingrese el correo electrónico asociado a su cuenta para iniciar el proceso de recuperación ante{' '}
-          <code>identity-service</code>.
+          Ingrese el correo electrónico asociado a su cuenta para solicitar un código de recuperación.
         </p>
 
         {responseMessage && (
-          <Alert variant="success" title="Solicitud Registrada (HTTP 202)" style={{ marginBottom: '1.25rem' }}>
+          <Alert variant="success" title="Solicitud registrada" style={{ marginBottom: '1.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
               <MailCheck size={18} style={{ flexShrink: 0, marginTop: '0.1rem' }} aria-hidden="true" />
               <p style={{ margin: 0, lineHeight: 1.5 }}>{responseMessage}</p>
@@ -106,14 +110,14 @@ export const ForgotPasswordPage: React.FC = () => {
           </Alert>
         )}
 
-        <Alert variant="info" title="Canal de Entrega Institucional" style={{ marginBottom: '1.5rem' }}>
-          La solicitud se procesa en el servicio de identidad sin confirmar ni revelar si el correo electrónico está
-          registrado. En este entorno el envío automático de correos no se encuentra habilitado; si requiere asistencia
-          con su token de recuperación, utilice los canales de soporte autorizados de la Corte.
+        <Alert variant="info" title="Cómo obtener su código" style={{ marginBottom: '1.5rem' }}>
+          Por seguridad, no confirmamos si un correo está registrado. En esta versión del sistema el código de
+          recuperación no se envía automáticamente por correo: para obtenerlo, comuníquese con los canales de atención
+          de la Corte.
         </Alert>
 
         {submitError && (
-          <Alert variant="danger" title="Error en la Solicitud" style={{ marginBottom: '1.25rem' }}>
+          <Alert variant="danger" title="No se pudo registrar la solicitud" style={{ marginBottom: '1.25rem' }}>
             {submitError}
           </Alert>
         )}
@@ -133,7 +137,7 @@ export const ForgotPasswordPage: React.FC = () => {
             onChange={(e) => handleChange(e.target.value)}
             onBlur={handleBlur}
             error={touched ? fieldError : undefined}
-            placeholder="fixture-user-019@example.test"
+            placeholder="nombre@ejemplo.com"
             autoComplete="email"
             autoCorrect="off"
             autoCapitalize="none"
@@ -162,7 +166,7 @@ export const ForgotPasswordPage: React.FC = () => {
             textAlign: 'center',
           }}
         >
-          <span>¿Ya cuenta con un token de recuperación? </span>
+          <span>¿Ya tiene un código de recuperación? </span>
           <Link
             to="/restablecer-contrasena"
             style={{ color: 'var(--pj-crimson-dark)', fontWeight: 600, textDecoration: 'underline' }}

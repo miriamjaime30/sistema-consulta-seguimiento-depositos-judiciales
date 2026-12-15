@@ -1,9 +1,14 @@
-import React, { useId, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { Alert } from '../common/Alert'
 import { Badge, mapEstadoToBadgeVariant } from '../common/Badge'
 import { Button } from '../common/Button'
 import { Input } from '../common/Input'
-import { ApiError } from '../../types/api.types'
+import { EntradaIdentificador } from '../common/EntradaIdentificador'
+import {
+  clasificarErrorJudicial,
+  mensajeErrorJudicial,
+  type OverridesErrorJudicial,
+} from '../../utils/erroresJudiciales'
 import { judicialService } from '../../services/judicial.service'
 import {
   extractSolicitudMotivo,
@@ -12,16 +17,112 @@ import {
   type SolicitudActuacion,
   type SolicitudCambio,
 } from '../../types/expediente.types'
+import {
+  enmascararDni,
+  esDniValido,
+  normalizarDni,
+  parsePositiveId,
+} from '../../utils/identificadores'
 import { ConfirmActionDialog } from './ConfirmActionDialog'
+import { NumeroExpedienteInput } from './NumeroExpedienteInput'
+import { normalizarNumeroExpediente } from '../../utils/numeroExpediente'
+import { ReferenciaUsuario } from './ReferenciaUsuario'
+import { construirLineaDeTiempo } from '../../utils/lineaTiempoAsociacion'
+import {
+  etiquetaAccion,
+  etiquetaEstadoAsociacion,
+  etiquetaEstadoSolicitud,
+  etiquetaTipoSolicitud,
+} from '../../utils/etiquetasUI'
 import './judicial-workflows.css'
 
-type QueryMode = 'expediente' | 'relacion' | 'historial'
+type QueryMode = 'expediente' | 'numero-expediente' | 'dni-expediente' | 'relacion' | 'historial'
+
+/**
+ * TASK-103: textos institucionales para `mensajeErrorJudicial`. Solo se nombra una causa concreta
+ * cuando el contrato de judicial-service la confirma.
+ */
+const VALIDACION_BUSQUEDA = 'Los criterios de búsqueda no son válidos. Revíselos e inténtelo nuevamente.'
+
+/** 404 según el criterio usado (el modo DNI + expediente se trata aparte, sin revelar qué dato falta). */
+const INEXISTENCIA_POR_MODO: Record<QueryMode, string> = {
+  expediente: 'No se encontró un expediente con el código interno indicado.',
+  'numero-expediente': 'No se encontró un expediente con el número indicado.',
+  'dni-expediente': 'No se encontraron asociaciones para el criterio indicado.',
+  relacion: 'No se encontró una asociación con el código interno indicado.',
+  historial: 'No se encontró el beneficiario o el expediente indicado.',
+}
+
+const OVERRIDES_HISTORIAL_SOLICITUDES: OverridesErrorJudicial = {
+  inexistencia: 'No se encontró el historial de solicitudes de la asociación.',
+}
+
+const OVERRIDES_ACTUACIONES: OverridesErrorJudicial = {
+  inexistencia: 'No se encontró el historial de actuaciones de la solicitud.',
+}
+
+/**
+ * subsanarRevocacionAsociacion. Causas verificadas en SolicitudCambioService y GlobalExceptionHandler;
+ * la lista no pretende ser exhaustiva:
+ * - 403: quien subsana no tiene la autorización o no es el solicitante original.
+ * - 404: no existe la solicitud o la asociación.
+ * - 422: la solicitud no es de revocación de asociación, no está observada (está pendiente o en estado
+ *   terminal), faltan datos obligatorios, la solicitud no corresponde a la asociación indicada, la
+ *   asociación no está activa, o error de configuración del servicio (IllegalStateException).
+ * - 409: concurrencia; no se identificaron otras causas.
+ * Por eso 403 y 422 no afirman una causa única.
+ */
+const OVERRIDES_SUBSANACION: OverridesErrorJudicial = {
+  validacion: 'Los datos de la subsanación no son válidos. Revise los campos e inténtelo nuevamente.',
+  inexistencia: 'No se encontró la solicitud o la asociación seleccionada. Vuelva a consultarla.',
+  conflicto:
+    'No se pudo registrar la subsanación porque la solicitud cambió o entra en conflicto con información registrada. Revise su estado actual e inténtelo nuevamente.',
+  // TASK-103-FIX (O2): el 403 puede deberse a la falta de autorización o a que el usuario
+  // no registró la solicitud original; no se atribuye una causa única.
+  autorizacion:
+    'No se pudo registrar la subsanación porque su cuenta no cumple las condiciones para subsanar esta solicitud de revocación. Solo puede subsanarla el usuario que la registró y que cuente con la autorización correspondiente.',
+  // TASK-103-FIX (O3): el 422 puede deberse al estado de la solicitud o de la asociación, a datos
+  // obligatorios o a la correspondencia entre solicitud y asociación.
+  'regla-negocio':
+    'No se pudo completar la subsanación porque no se cumplen las condiciones requeridas. Revise el estado actual de la solicitud y de la asociación, y los datos ingresados.',
+}
+
+/**
+ * solicitarRevocacionAsociacion: 404 si la asociación no existe; 409 si ya existe una solicitud
+ * abierta (SolicitudDuplicadaException); 422 por asociación no activa o datos inválidos.
+ */
+const OVERRIDES_REVOCACION: OverridesErrorJudicial = {
+  validacion: 'Los datos de la solicitud de revocación no son válidos. Revise los campos e inténtelo nuevamente.',
+  inexistencia: 'No se encontró la asociación seleccionada. Vuelva a consultarla.',
+  'regla-negocio':
+    'La solicitud de revocación no cumple las reglas establecidas. Verifique que la asociación siga activa e inténtelo nuevamente.',
+}
+
+const MENSAJE_SOLICITUD_ABIERTA = 'Ya existe una solicitud de revocación abierta para esta asociación'
 
 export interface AsociacionesPanelProps {
   canConsult: boolean
   canRequestRevocation: boolean
   currentUserId?: string
+  /** EXPEDIENTE_CONSULTAR: necesario para resolver el número oficial de expediente. */
+  canConsultExpediente?: boolean
+  /** DEPOSITO_REGISTRAR o DEPOSITO_VALIDAR: necesario para buscar beneficiarios por DNI. */
+  canConsultBeneficiario?: boolean
 }
+
+const esAbortError = (err: unknown): boolean => err instanceof Error && err.name === 'AbortError'
+
+/** Mensaje común para la búsqueda sin resultados: no revela si falló el DNI o el expediente. */
+const MENSAJE_SIN_RESULTADOS = 'No se encontraron asociaciones registradas para el criterio seleccionado.'
+
+/** TASK-UX-03 (B): datos de negocio con que se identifica una fila (en lugar de códigos internos). */
+interface ReferenciaNegocio {
+  expedientes: Record<number, string>
+  beneficiarios: Record<number, string>
+}
+
+const textoBeneficiario = (b: { nombres: string; apellidos: string; dni?: string | null }): string =>
+  `${b.nombres} ${b.apellidos}`.trim() + (b.dni ? ` (DNI ${enmascararDni(b.dni)})` : '')
 
 const formatDateTime = (value?: string | null): string => {
   if (!value) return '—'
@@ -33,13 +134,6 @@ const formatDateTime = (value?: string | null): string => {
   })
 }
 
-const parsePositiveInt = (raw: string): number | null => {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return null
-  const num = Number(trimmed)
-  return Number.isSafeInteger(num) && num > 0 ? num : null
-}
-
 /**
  * Panel de consulta de asociaciones beneficiario-expediente, trazabilidad
  * cuatro ojos y solicitud formal de revocación para personal judicial.
@@ -48,9 +142,22 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   canConsult,
   canRequestRevocation,
   currentUserId,
+  canConsultExpediente = false,
+  canConsultBeneficiario = false,
 }) => {
+  // Solo se ofrecen los criterios que el usuario puede completar; el backend sigue siendo la autoridad.
+  const modosPermitidos: Record<QueryMode, boolean> = {
+    expediente: true,
+    'numero-expediente': canConsultExpediente,
+    'dni-expediente': canConsultExpediente && canConsultBeneficiario,
+    relacion: true,
+    historial: true,
+  }
+
   const searchFormHeadingId = useId()
   const modeExpId = useId()
+  const modeNumExpId = useId()
+  const modeDniExpId = useId()
   const modeRelId = useId()
   const modeHistId = useId()
   const tableCaptionId = useId()
@@ -64,10 +171,34 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const subRespErrId = useId()
   const subPresentaDocId = useId()
 
-  const [mode, setMode] = useState<QueryMode>('expediente')
+  // TASK-UX-03 (B): se ofrece primero la búsqueda por identificadores de negocio cuando el usuario puede usarla.
+  const [mode, setMode] = useState<QueryMode>(canConsultExpediente ? 'numero-expediente' : 'expediente')
+  const [referencias, setReferencias] = useState<ReferenciaNegocio>({ expedientes: {}, beneficiarios: {} })
+  const referenciasAbortRef = useRef<AbortController | null>(null)
   const [expedienteIdInput, setExpedienteIdInput] = useState('')
+  const [expedienteNumeroInput, setExpedienteNumeroInput] = useState('')
+  const [beneficiarioDniInput, setBeneficiarioDniInput] = useState('')
   const [relacionIdInput, setRelacionIdInput] = useState('')
   const [beneficiarioIdInput, setBeneficiarioIdInput] = useState('')
+  // Controladores independientes: búsqueda, trazabilidad, verificación de bloqueo y actuaciones.
+  const searchAbortRef = useRef<AbortController | null>(null)
+  const traceAbortRef = useRef<AbortController | null>(null)
+  const blockingAbortRef = useRef<AbortController | null>(null)
+  const actuacionesAbortRef = useRef<AbortController | null>(null)
+  // La trazabilidad puede escribirse desde varias operaciones: solo la más reciente puede hacerlo.
+  const traceTokenRef = useRef(0)
+  // Igual para el estado de bloqueo del formulario de revocación (apertura del formulario y refresco tras 409).
+  const blockingTokenRef = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort()
+      traceAbortRef.current?.abort()
+      blockingAbortRef.current?.abort()
+      actuacionesAbortRef.current?.abort()
+      referenciasAbortRef.current?.abort()
+    }
+  }, [])
 
   const [queryFieldError, setQueryFieldError] = useState<string | null>(null)
   const [loadingSearch, setLoadingSearch] = useState(false)
@@ -105,6 +236,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const [subHashTouched, setSubHashTouched] = useState(false)
   const [subConfirmOpen, setSubConfirmOpen] = useState(false)
   const [submittingSub, setSubmittingSub] = useState(false)
+  // Bloqueo síncrono: `submittingSub` solo deshabilita el botón tras el siguiente renderizado, así que
+  // dos confirmaciones en el mismo lote de eventos podrían enviar dos subsanaciones.
+  const subSubmittingRef = useRef(false)
   const [subError, setSubError] = useState<string | null>(null)
   const [subSuccess, setSubSuccess] = useState<SolicitudCambio | null>(null)
 
@@ -113,20 +247,87 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   const [actuacionesLoadingId, setActuacionesLoadingId] = useState<number | null>(null)
   const [actuacionesErrorBySol, setActuacionesErrorBySol] = useState<Record<number, string>>({})
 
+  const recordarExpediente = (id: number, numero: string) =>
+    setReferencias((r) => (r.expedientes[id] === numero ? r : { ...r, expedientes: { ...r.expedientes, [id]: numero } }))
+  const recordarBeneficiario = (id: number, texto: string) =>
+    setReferencias((r) =>
+      r.beneficiarios[id] === texto ? r : { ...r, beneficiarios: { ...r.beneficiarios, [id]: texto } }
+    )
+
+  /**
+   * TASK-UX-03 (B): resuelve el número oficial del expediente y el nombre del beneficiario de cada fila. Solo se
+   * consulta lo que el usuario puede consultar; si no puede o la consulta falla, la fila indica que el dato no
+   * está disponible en lugar de mostrar el código interno como identificador principal.
+   */
+  useEffect(() => {
+    const expPendientes = canConsultExpediente
+      ? [...new Set(asociaciones.map((a) => a.idExpediente))].filter((id) => !(id in referencias.expedientes))
+      : []
+    const benPendientes = canConsultBeneficiario
+      ? [...new Set(asociaciones.map((a) => a.idBeneficiario))].filter((id) => !(id in referencias.beneficiarios))
+      : []
+    if (expPendientes.length === 0 && benPendientes.length === 0) return
+    referenciasAbortRef.current?.abort()
+    const controller = new AbortController()
+    referenciasAbortRef.current = controller
+    const { signal } = controller
+    for (const id of expPendientes) {
+      judicialService
+        .getExpediente(id, signal)
+        .then((exp) => {
+          if (!signal.aborted && exp?.idExpediente === id) recordarExpediente(id, exp.numeroExpediente)
+        })
+        .catch(() => undefined)
+    }
+    for (const id of benPendientes) {
+      judicialService
+        .getBeneficiario(id, signal)
+        .then((ben) => {
+          if (!signal.aborted && ben?.idBeneficiario === id) recordarBeneficiario(id, textoBeneficiario(ben))
+        })
+        .catch(() => undefined)
+    }
+    // Solo cuando cambian las filas: las referencias ya resueltas no repiten consultas.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asociaciones, canConsultExpediente, canConsultBeneficiario])
+
   const validateQueryInputs = (): { ok: true } | { ok: false; message: string } => {
+    if (!modosPermitidos[mode]) {
+      return { ok: false, message: 'No cuenta con los permisos necesarios para este criterio de consulta.' }
+    }
     if (mode === 'expediente') {
-      if (!parsePositiveInt(expedienteIdInput)) {
+      if (!parsePositiveId(expedienteIdInput)) {
         return { ok: false, message: 'Ingrese un ID de expediente entero positivo.' }
       }
       return { ok: true }
     }
+    if (mode === 'numero-expediente') {
+      if (!normalizarNumeroExpediente(expedienteNumeroInput)) {
+        return {
+          ok: false,
+          message: expedienteNumeroInput.trim()
+            ? 'Complete el número oficial del expediente (ej. 00999-2026-0-0501-JR-CI-01).'
+            : 'Ingrese un número oficial de expediente.',
+        }
+      }
+      return { ok: true }
+    }
+    if (mode === 'dni-expediente') {
+      if (!esDniValido(beneficiarioDniInput)) {
+        return { ok: false, message: 'Ingrese un DNI válido de 8 dígitos numéricos.' }
+      }
+      if (!normalizarNumeroExpediente(expedienteNumeroInput)) {
+        return { ok: false, message: 'Ingrese el número oficial completo del expediente.' }
+      }
+      return { ok: true }
+    }
     if (mode === 'relacion') {
-      if (!parsePositiveInt(relacionIdInput)) {
+      if (!parsePositiveId(relacionIdInput)) {
         return { ok: false, message: 'Ingrese un ID de asociación entero positivo.' }
       }
       return { ok: true }
     }
-    if (!parsePositiveInt(beneficiarioIdInput) || !parsePositiveInt(expedienteIdInput)) {
+    if (!parsePositiveId(beneficiarioIdInput) || !parsePositiveId(expedienteIdInput)) {
       return {
         ok: false,
         message: 'Ingrese ID de beneficiario e ID de expediente enteros positivos.',
@@ -135,41 +336,128 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
     return { ok: true }
   }
 
+  /** Cancela la búsqueda en curso y descarta las filas de una búsqueda anterior. */
+  const invalidarBusqueda = () => {
+    searchAbortRef.current?.abort()
+    searchAbortRef.current = null
+    setLoadingSearch(false)
+    setAsociaciones([])
+    setHasSearched(false)
+    setSearchError(null)
+  }
+
+  /** Cancela trazabilidad, verificación de bloqueo y actuaciones (nunca mutaciones POST). */
+  const cancelarConsultasAuxiliares = () => {
+    traceTokenRef.current += 1
+    blockingTokenRef.current += 1
+    traceAbortRef.current?.abort()
+    traceAbortRef.current = null
+    blockingAbortRef.current?.abort()
+    blockingAbortRef.current = null
+    actuacionesAbortRef.current?.abort()
+    actuacionesAbortRef.current = null
+    setLoadingTrace(false)
+    setRevBlockingLoading(false)
+    setActuacionesLoadingId(null)
+  }
+
+  /** Cierra la trazabilidad y los formularios abiertos a partir de filas de una búsqueda anterior. */
+  const cerrarSeleccionesPrevias = () => {
+    cancelarConsultasAuxiliares()
+    setTraceRelacionId(null)
+    setTraceSolicitudes([])
+    setTraceError(null)
+    if (!submittingRev) {
+      setRevTarget(null)
+      setConfirmOpen(false)
+    }
+    if (!submittingSub) {
+      setSubTarget(null)
+      setSubConfirmOpen(false)
+    }
+  }
+
+  const cambiarModo = (nuevoModo: QueryMode) => {
+    if (nuevoModo === mode || !modosPermitidos[nuevoModo]) return
+    setMode(nuevoModo)
+    setQueryFieldError(null)
+    invalidarBusqueda()
+    cerrarSeleccionesPrevias()
+  }
+
+  /** Cualquier cambio de criterio cancela la búsqueda en vuelo y retira las filas obsoletas. */
+  const cambiarCriterio = (setter: (value: string) => void, value: string) => {
+    setter(value)
+    if (queryFieldError) setQueryFieldError(null)
+    invalidarBusqueda()
+  }
+
   const executeCurrentSearch = async () => {
+    searchAbortRef.current?.abort()
+    const controller = new AbortController()
+    searchAbortRef.current = controller
+    const { signal } = controller
+    const modoConsulta = mode
+
     setLoadingSearch(true)
     setSearchError(null)
+    setAsociaciones([])
+    setHasSearched(false)
     try {
       let rows: AsociacionBeneficiario[] = []
-      if (mode === 'expediente') {
-        const expId = parsePositiveInt(expedienteIdInput)!
-        rows = await judicialService.getAsociacionesByExpediente(expId)
-      } else if (mode === 'relacion') {
-        const relId = parsePositiveInt(relacionIdInput)!
-        const one = await judicialService.getAsociacion(relId)
+      if (modoConsulta === 'expediente') {
+        const expId = parsePositiveId(expedienteIdInput)!
+        rows = await judicialService.getAsociacionesByExpediente(expId, signal)
+      } else if (modoConsulta === 'numero-expediente') {
+        const exp = await judicialService.getExpedienteByNumero(
+          normalizarNumeroExpediente(expedienteNumeroInput)!,
+          signal
+        )
+        if (signal.aborted) return
+        recordarExpediente(exp.idExpediente, exp.numeroExpediente)
+        rows = await judicialService.getAsociacionesByExpediente(exp.idExpediente, signal)
+      } else if (modoConsulta === 'dni-expediente') {
+        const [ben, exp] = await Promise.all([
+          judicialService.buscarBeneficiarioPorDni(normalizarDni(beneficiarioDniInput), signal),
+          judicialService.getExpedienteByNumero(normalizarNumeroExpediente(expedienteNumeroInput)!, signal),
+        ])
+        if (signal.aborted) return
+        recordarExpediente(exp.idExpediente, exp.numeroExpediente)
+        recordarBeneficiario(ben.idBeneficiario, textoBeneficiario(ben))
+        rows = await judicialService.getAsociacionHistorial(ben.idBeneficiario, exp.idExpediente, signal)
+      } else if (modoConsulta === 'relacion') {
+        const relId = parsePositiveId(relacionIdInput)!
+        const one = await judicialService.getAsociacion(relId, signal)
         rows = [one]
       } else {
-        const benId = parsePositiveInt(beneficiarioIdInput)!
-        const expId = parsePositiveInt(expedienteIdInput)!
-        rows = await judicialService.getAsociacionHistorial(benId, expId)
+        const benId = parsePositiveId(beneficiarioIdInput)!
+        const expId = parsePositiveId(expedienteIdInput)!
+        rows = await judicialService.getAsociacionHistorial(benId, expId, signal)
       }
+      if (signal.aborted) return
       setAsociaciones(rows)
       setHasSearched(true)
     } catch (err) {
+      if (signal.aborted || esAbortError(err)) return
       setAsociaciones([])
       setHasSearched(true)
-      if (err instanceof ApiError) {
-        if (err.status === 404) {
-          setSearchError(err.message || 'No se encontraron asociaciones para el criterio indicado.')
-        } else if (err.status === 403) {
-          setSearchError(`Acceso denegado (403): ${err.message}`)
-        } else {
-          setSearchError(err.message)
-        }
-      } else {
-        setSearchError('Error de conexión al consultar asociaciones en el servicio judicial.')
+      const categoria = clasificarErrorJudicial(err)
+      if (modoConsulta === 'dni-expediente' && categoria === 'inexistencia') {
+        // B6: el 404 puede provenir del DNI o del expediente; se presenta igual que «sin resultados»
+        // para no revelar cuál de los dos datos no existe.
+        return
       }
+      const mensaje = mensajeErrorJudicial(
+        err,
+        { accion: 'consultar asociaciones' },
+        { inexistencia: INEXISTENCIA_POR_MODO[modoConsulta], validacion: VALIDACION_BUSQUEDA }
+      )
+      if (mensaje) setSearchError(mensaje)
     } finally {
-      setLoadingSearch(false)
+      if (searchAbortRef.current === controller) {
+        searchAbortRef.current = null
+        setLoadingSearch(false)
+      }
     }
   }
 
@@ -181,26 +469,57 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       setQueryFieldError(validation.message)
       return
     }
+    // Una búsqueda nueva retira la trazabilidad y los formularios de la búsqueda anterior.
+    cerrarSeleccionesPrevias()
     await executeCurrentSearch()
   }
 
   const loadTraceability = async (idRelacion: number) => {
+    traceAbortRef.current?.abort()
+    actuacionesAbortRef.current?.abort()
+    actuacionesAbortRef.current = null
+    setActuacionesLoadingId(null)
+
+    const controller = new AbortController()
+    traceAbortRef.current = controller
+    traceTokenRef.current += 1
+    const token = traceTokenRef.current
+    const esVigente = () => !controller.signal.aborted && traceTokenRef.current === token
+
     setTraceRelacionId(idRelacion)
+    setTraceSolicitudes([])
     setLoadingTrace(true)
     setTraceError(null)
     try {
-      const list = await judicialService.getSolicitudesByAsociacion(idRelacion)
+      const list = await judicialService.getSolicitudesByAsociacion(idRelacion, controller.signal)
+      if (!esVigente()) return
       setTraceSolicitudes(list)
     } catch (err) {
+      if (!esVigente() || esAbortError(err)) return
       setTraceSolicitudes([])
-      setTraceError(
-        err instanceof ApiError
-          ? err.message
-          : 'No se pudo cargar el historial de solicitudes de la asociación.'
+      const mensaje = mensajeErrorJudicial(
+        err,
+        { accion: 'consultar asociaciones' },
+        OVERRIDES_HISTORIAL_SOLICITUDES
       )
+      if (mensaje) setTraceError(mensaje)
     } finally {
-      setLoadingTrace(false)
+      if (traceAbortRef.current === controller) {
+        traceAbortRef.current = null
+        setLoadingTrace(false)
+      }
     }
+  }
+
+  const ocultarTrazabilidad = () => {
+    traceTokenRef.current += 1
+    traceAbortRef.current?.abort()
+    traceAbortRef.current = null
+    actuacionesAbortRef.current?.abort()
+    actuacionesAbortRef.current = null
+    setLoadingTrace(false)
+    setActuacionesLoadingId(null)
+    setTraceRelacionId(null)
   }
 
   const getMotivoError = (value: string): string | null => {
@@ -256,6 +575,8 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
 
   const handleSubsanacionFormSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    // No se reabre la confirmación mientras hay una subsanación en curso.
+    if (subSubmittingRef.current) return
     setSubRespuestaTouched(true)
     setSubHashTouched(true)
     setSubError(null)
@@ -269,7 +590,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   }
 
   const handleConfirmSubsanacion = async () => {
+    if (subSubmittingRef.current) return
     if (!subTarget || subTarget.idRelacion == null) return
+    subSubmittingRef.current = true
     setSubmittingSub(true)
     setSubError(null)
     try {
@@ -299,24 +622,31 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       }
     } catch (err) {
       setSubConfirmOpen(false)
-      if (err instanceof ApiError && err.status === 409 && subTarget?.idRelacion != null) {
+      if (clasificarErrorJudicial(err) === 'conflicto' && subTarget?.idRelacion != null) {
         try {
           await loadTraceability(subTarget.idRelacion)
         } catch {
           // Si falla la consulta secundaria de trazabilidad, se mantiene el mensaje principal de conflicto
         }
       }
-      setSubError(
-        err instanceof ApiError
-          ? (err.problemDetails?.detail || err.message)
-          : 'No se pudo subsanar la solicitud de revocación en el servicio judicial.'
+      const mensaje = mensajeErrorJudicial(
+        err,
+        { accion: 'subsanar esta solicitud de revocación' },
+        OVERRIDES_SUBSANACION
       )
+      if (mensaje) setSubError(mensaje)
     } finally {
+      subSubmittingRef.current = false
       setSubmittingSub(false)
     }
   }
 
   const loadActuacionesForSolicitud = async (idSolicitud: number) => {
+    // Al cambiar de solicitud se cancela la consulta de actuaciones anterior.
+    actuacionesAbortRef.current?.abort()
+    const controller = new AbortController()
+    actuacionesAbortRef.current = controller
+
     setActuacionesLoadingId(idSolicitud)
     setActuacionesErrorBySol((prev) => {
       const next = { ...prev }
@@ -324,18 +654,19 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       return next
     })
     try {
-      const items = await judicialService.getActuacionesSolicitud(idSolicitud)
+      const items = await judicialService.getActuacionesSolicitud(idSolicitud, controller.signal)
+      if (controller.signal.aborted) return
       setActuacionesBySol((prev) => ({ ...prev, [idSolicitud]: items }))
     } catch (err) {
-      setActuacionesErrorBySol((prev) => ({
-        ...prev,
-        [idSolicitud]:
-          err instanceof ApiError
-            ? err.message
-            : 'No se pudo cargar el historial de actuaciones de la solicitud.',
-      }))
+      if (controller.signal.aborted || esAbortError(err)) return
+      const mensaje = mensajeErrorJudicial(err, { accion: 'consultar solicitudes de cambio' }, OVERRIDES_ACTUACIONES)
+      if (!mensaje) return
+      setActuacionesErrorBySol((prev) => ({ ...prev, [idSolicitud]: mensaje }))
     } finally {
-      setActuacionesLoadingId(null)
+      if (actuacionesAbortRef.current === controller) {
+        actuacionesAbortRef.current = null
+        setActuacionesLoadingId(null)
+      }
     }
   }
 
@@ -345,6 +676,21 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
    * la creación de una nueva. Muestra advertencia sin ocultar el formulario.
    */
   const openRevocationForm = async (asoc: AsociacionBeneficiario) => {
+    // La verificación de bloqueo tiene su propio controlador; además sustituye a cualquier
+    // trazabilidad en curso porque escribe el historial de esta asociación.
+    blockingAbortRef.current?.abort()
+    const controller = new AbortController()
+    blockingAbortRef.current = controller
+    blockingTokenRef.current += 1
+    traceAbortRef.current?.abort()
+    traceAbortRef.current = null
+    actuacionesAbortRef.current?.abort()
+    actuacionesAbortRef.current = null
+    setLoadingTrace(false)
+    setActuacionesLoadingId(null)
+    traceTokenRef.current += 1
+    const traceToken = traceTokenRef.current
+
     setRevTarget(asoc)
     setRevMotivo('')
     setRevMotivoTouched(false)
@@ -356,24 +702,39 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
     setRevBlockingError(null)
     setRevBlockingLoading(true)
     try {
-      const solicitudes = await judicialService.getSolicitudesByAsociacion(asoc.idRelacion)
+      const solicitudes = await judicialService.getSolicitudesByAsociacion(asoc.idRelacion, controller.signal)
+      if (controller.signal.aborted) return
       const bloqueante = solicitudes.find(
         (s) => s.estadoSolicitud === 'OBSERVADA' || s.estadoSolicitud === 'PENDIENTE'
       )
       setRevBlockingSolicitud(bloqueante ?? null)
-      setTraceError(null)
-      setTraceRelacionId(asoc.idRelacion)
-      setTraceSolicitudes(solicitudes)
+      if (traceTokenRef.current === traceToken) {
+        setTraceError(null)
+        setTraceRelacionId(asoc.idRelacion)
+        setTraceSolicitudes(solicitudes)
+      }
     } catch (err) {
+      if (controller.signal.aborted || esAbortError(err)) return
       setRevBlockingSolicitud(null)
+      const mensaje = mensajeErrorJudicial(err, { accion: 'consultar asociaciones' })
+      if (!mensaje) return
       setRevBlockingError(
-        err instanceof ApiError
-          ? `No se pudo verificar el historial de solicitudes (${err.message}). Si existe una solicitud abierta, el servidor rechazará duplicados (HTTP 409).`
-          : 'No se pudo verificar el historial de solicitudes de la asociación. Si existe una solicitud abierta, el servidor rechazará duplicados (HTTP 409).'
+        `No se pudo verificar si la asociación tiene solicitudes abiertas. ${mensaje} Si existe una solicitud abierta, el sistema no permitirá registrar otra.`
       )
     } finally {
-      setRevBlockingLoading(false)
+      if (blockingAbortRef.current === controller) {
+        blockingAbortRef.current = null
+        setRevBlockingLoading(false)
+      }
     }
+  }
+
+  const cerrarFormularioRevocacion = () => {
+    blockingTokenRef.current += 1
+    blockingAbortRef.current?.abort()
+    blockingAbortRef.current = null
+    setRevBlockingLoading(false)
+    setRevTarget(null)
   }
 
   const handleRevocationFormSubmit = (e: React.FormEvent) => {
@@ -415,26 +776,49 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       }
     } catch (err) {
       setConfirmOpen(false)
-      if (err instanceof ApiError && err.status === 409) {
+      if (clasificarErrorJudicial(err) === 'conflicto') {
         // D1: 409 puede provenir de solicitud PENDIENTE u OBSERVADA ya existente; refrescar trazabilidad
         let bloqueanteDetectada: SolicitudCambio | null = revBlockingSolicitud
+        // La consulta secundaria (GET) usa el controlador de trazabilidad; el POST ya respondió.
+        traceAbortRef.current?.abort()
+        const refresh = new AbortController()
+        traceAbortRef.current = refresh
+        traceTokenRef.current += 1
+        const traceToken = traceTokenRef.current
+        // Si mientras tanto se abre el formulario de otra asociación, este refresco ya no es dueño
+        // del estado de bloqueo y no debe sobrescribirlo.
+        const blockingToken = blockingTokenRef.current
         try {
-          const solicitudes = await judicialService.getSolicitudesByAsociacion(revTarget.idRelacion)
-          const bloqueante = solicitudes.find(
-            (s) => s.estadoSolicitud === 'OBSERVADA' || s.estadoSolicitud === 'PENDIENTE'
-          )
-          bloqueanteDetectada = bloqueante ?? null
-          setRevBlockingSolicitud(bloqueanteDetectada)
-          setRevBlockingError(null)
-          setTraceError(null)
-          setTraceSolicitudes(solicitudes)
-          setTraceRelacionId(revTarget.idRelacion)
+          const solicitudes = await judicialService.getSolicitudesByAsociacion(revTarget.idRelacion, refresh.signal)
+          if (!refresh.signal.aborted) {
+            const bloqueante = solicitudes.find(
+              (s) => s.estadoSolicitud === 'OBSERVADA' || s.estadoSolicitud === 'PENDIENTE'
+            )
+            bloqueanteDetectada = bloqueante ?? null
+            if (blockingTokenRef.current === blockingToken) {
+              setRevBlockingSolicitud(bloqueanteDetectada)
+              setRevBlockingError(null)
+            }
+            if (traceTokenRef.current === traceToken) {
+              setTraceError(null)
+              setTraceSolicitudes(solicitudes)
+              setTraceRelacionId(revTarget.idRelacion)
+            }
+          }
         } catch {
-          // Si falla el refresco secundario, el mensaje de error principal se muestra igualmente
+          // Si falla o se cancela el refresco secundario, el mensaje de error principal se muestra igualmente
+        } finally {
+          // El refresco tomó la propiedad de la trazabilidad (y canceló cualquier carga previa):
+          // si sigue siendo el dueño, es quien debe apagar el indicador de carga.
+          if (traceAbortRef.current === refresh) {
+            traceAbortRef.current = null
+            setLoadingTrace(false)
+          }
         }
-        const serverDetail = (err.message || 'Conflicto de solicitud abierta (HTTP 409)').replace(/\.+$/, '')
+        // TASK-103: el 409 confirma una solicitud abierta (SolicitudDuplicadaException); no se muestra el texto del backend.
+        const serverDetail = MENSAJE_SOLICITUD_ABIERTA
         const bloqueDetails = bloqueanteDetectada
-          ? ` Se encontró la solicitud #${bloqueanteDetectada.idSolicitudCambio} en estado ${bloqueanteDetectada.estadoSolicitud}.`
+          ? ` Se encontró la solicitud #${bloqueanteDetectada.idSolicitudCambio} en estado «${etiquetaEstadoSolicitud(bloqueanteDetectada.estadoSolicitud)}».`
           : ''
         const nextStep =
           bloqueanteDetectada?.estadoSolicitud === 'OBSERVADA'
@@ -442,11 +826,12 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
             : ' Debe esperarse a que el validador resuelva la solicitud existente antes de iniciar otra.'
         setRevError(`${serverDetail}.${bloqueDetails}${nextStep}`)
       } else {
-        setRevError(
-          err instanceof ApiError
-            ? err.message
-            : 'No se pudo registrar la solicitud de revocación en el servicio judicial.'
+        const mensaje = mensajeErrorJudicial(
+          err,
+          { accion: 'solicitar revocaciones de asociaciones' },
+          OVERRIDES_REVOCACION
         )
+        if (mensaje) setRevError(mensaje)
       }
     } finally {
       setSubmittingRev(false)
@@ -456,8 +841,8 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
   if (!canConsult) {
     return (
       <Alert variant="danger">
-        No cuenta con la autoridad <strong>ASOCIACION_CONSULTAR</strong> requerida para consultar asociaciones
-        beneficiario-expediente.
+        Su cuenta no tiene autorización para consultar asociaciones beneficiario-expediente. Si la
+        necesita, solicítela a la administración del sistema.
       </Alert>
     )
   }
@@ -472,8 +857,8 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
           Consulta de Asociaciones Beneficiario-Expediente
         </h2>
         <p style={{ margin: '0 0 1rem 0', fontSize: '0.86rem', color: 'var(--pj-slate)', lineHeight: 1.5 }}>
-          El backend exige filtrar por ID de expediente, ID de relación o dupla beneficiario + expediente (no
-          existe listado global sin filtros).
+          La consulta requiere filtrar por expediente, asociación o beneficiario y expediente (no existe
+          un listado general sin filtros).
           {!canRequestRevocation && ' Modo de solo lectura según sus autoridades vigentes.'}
         </p>
 
@@ -482,6 +867,32 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
             <fieldset className="pj-fieldset-modes">
               <legend>Criterio de consulta</legend>
               <div className="pj-radio-group">
+                {modosPermitidos['numero-expediente'] && (
+                <div className="pj-radio-option">
+                  <input
+                    id={modeNumExpId}
+                    type="radio"
+                    name="asocQueryMode"
+                    value="numero-expediente"
+                    checked={mode === 'numero-expediente'}
+                    onChange={() => cambiarModo('numero-expediente')}
+                  />
+                  <label htmlFor={modeNumExpId}>Por N° de Expediente</label>
+                </div>
+                )}
+                {modosPermitidos['dni-expediente'] && (
+                <div className="pj-radio-option">
+                  <input
+                    id={modeDniExpId}
+                    type="radio"
+                    name="asocQueryMode"
+                    value="dni-expediente"
+                    checked={mode === 'dni-expediente'}
+                    onChange={() => cambiarModo('dni-expediente')}
+                  />
+                  <label htmlFor={modeDniExpId}>Historial por DNI y N° de Expediente</label>
+                </div>
+                )}
                 <div className="pj-radio-option">
                   <input
                     id={modeExpId}
@@ -489,12 +900,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                     name="asocQueryMode"
                     value="expediente"
                     checked={mode === 'expediente'}
-                    onChange={() => {
-                      setMode('expediente')
-                      setQueryFieldError(null)
-                    }}
+                    onChange={() => cambiarModo('expediente')}
                   />
-                  <label htmlFor={modeExpId}>Por ID de Expediente</label>
+                  <label htmlFor={modeExpId}>Por ID de Expediente (código interno)</label>
                 </div>
                 <div className="pj-radio-option">
                   <input
@@ -503,12 +911,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                     name="asocQueryMode"
                     value="relacion"
                     checked={mode === 'relacion'}
-                    onChange={() => {
-                      setMode('relacion')
-                      setQueryFieldError(null)
-                    }}
+                    onChange={() => cambiarModo('relacion')}
                   />
-                  <label htmlFor={modeRelId}>Por ID de Asociación</label>
+                  <label htmlFor={modeRelId}>Por ID de Asociación (código interno)</label>
                 </div>
                 <div className="pj-radio-option">
                   <input
@@ -517,12 +922,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                     name="asocQueryMode"
                     value="historial"
                     checked={mode === 'historial'}
-                    onChange={() => {
-                      setMode('historial')
-                      setQueryFieldError(null)
-                    }}
+                    onChange={() => cambiarModo('historial')}
                   />
-                  <label htmlFor={modeHistId}>Historial (Beneficiario + Expediente)</label>
+                  <label htmlFor={modeHistId}>Historial por códigos internos (Beneficiario + Expediente)</label>
                 </div>
               </div>
             </fieldset>
@@ -535,51 +937,60 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                 alignItems: 'end',
               }}
             >
+              {(mode === 'numero-expediente' || mode === 'dni-expediente') && (
+                <NumeroExpedienteInput
+                  label="Número de Expediente"
+                  name="numeroExpedienteQuery"
+                  value={expedienteNumeroInput}
+                  onChange={(valor) => cambiarCriterio(setExpedienteNumeroInput, valor)}
+                />
+              )}
+
+              {mode === 'dni-expediente' && (
+                <EntradaIdentificador
+                  tipo="dni"
+                  label="DNI del Beneficiario"
+                  name="dniBeneficiarioQuery"
+                  placeholder="Ej. 12345678"
+                  required
+                  value={beneficiarioDniInput}
+                  onValorChange={(valor) => cambiarCriterio(setBeneficiarioDniInput, valor)}
+                />
+              )}
+
               {(mode === 'expediente' || mode === 'historial') && (
-                <Input
+                <EntradaIdentificador
+                  tipo="id-interno"
                   label="ID de Expediente"
                   name="idExpedienteQuery"
-                  type="text"
-                  inputMode="numeric"
                   placeholder="Ej. 20"
                   required
                   value={expedienteIdInput}
-                  onChange={(e) => {
-                    setExpedienteIdInput(e.target.value)
-                    if (queryFieldError) setQueryFieldError(null)
-                  }}
+                  onValorChange={(valor) => cambiarCriterio(setExpedienteIdInput, valor)}
                 />
               )}
 
               {mode === 'relacion' && (
-                <Input
+                <EntradaIdentificador
+                  tipo="id-interno"
                   label="ID de Asociación (Relación)"
                   name="idRelacionQuery"
-                  type="text"
-                  inputMode="numeric"
                   placeholder="Ej. 5"
                   required
                   value={relacionIdInput}
-                  onChange={(e) => {
-                    setRelacionIdInput(e.target.value)
-                    if (queryFieldError) setQueryFieldError(null)
-                  }}
+                  onValorChange={(valor) => cambiarCriterio(setRelacionIdInput, valor)}
                 />
               )}
 
               {mode === 'historial' && (
-                <Input
+                <EntradaIdentificador
+                  tipo="id-interno"
                   label="ID de Beneficiario"
                   name="idBeneficiarioQuery"
-                  type="text"
-                  inputMode="numeric"
                   placeholder="Ej. 2"
                   required
                   value={beneficiarioIdInput}
-                  onChange={(e) => {
-                    setBeneficiarioIdInput(e.target.value)
-                    if (queryFieldError) setQueryFieldError(null)
-                  }}
+                  onValorChange={(valor) => cambiarCriterio(setBeneficiarioIdInput, valor)}
                 />
               )}
 
@@ -608,8 +1019,8 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       {revCreated && (
         <Alert variant="success" title={`Solicitud cuatro ojos #${revCreated.idSolicitudCambio} registrada`}>
           La solicitud de revocación para la asociación <strong>#{revCreated.idRelacion}</strong> quedó en
-          estado <strong>{revCreated.estadoSolicitud}</strong> ({formatDateTime(revCreated.fechaRegistro)}). La
-          asociación permanece <strong>ACTIVO</strong> hasta que un validador distinto la apruebe.
+          estado <strong>{etiquetaEstadoSolicitud(revCreated.estadoSolicitud)}</strong> ({formatDateTime(revCreated.fechaRegistro)}). La
+          asociación permanece <strong>activa</strong> hasta que un validador distinto la apruebe.
         </Alert>
       )}
 
@@ -622,8 +1033,8 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       {subSuccess && (
         <Alert variant="success" title={`Subsanación enviada — Solicitud #${subSuccess.idSolicitudCambio}`}>
           La solicitud <strong>#{subSuccess.idSolicitudCambio}</strong> regresó a estado{' '}
-          <strong>{subSuccess.estadoSolicitud}</strong> (ronda #{subSuccess.rondaRevision ?? 2}). La
-          asociación permanece <strong>ACTIVO</strong> hasta que un validador distinto al observador la
+          <strong>{etiquetaEstadoSolicitud(subSuccess.estadoSolicitud)}</strong> (ronda #{subSuccess.rondaRevision ?? 2}). La
+          asociación permanece <strong>activa</strong> hasta que un validador distinto al observador la
           apruebe.
         </Alert>
       )}
@@ -636,9 +1047,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
 
       {hasSearched && !loadingSearch && !searchError && asociaciones.length === 0 && (
         <section className="pj-card">
-          <Alert variant="info">
-            No se encontraron asociaciones registradas para el criterio seleccionado.
-          </Alert>
+          <Alert variant="info">{MENSAJE_SIN_RESULTADOS}</Alert>
         </section>
       )}
 
@@ -656,7 +1065,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">ID Relación</th>
+                  <th scope="col">Código</th>
                   <th scope="col">Expediente / Beneficiario</th>
                   <th scope="col">Relación</th>
                   <th scope="col">Estado</th>
@@ -672,10 +1081,10 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                     <tr key={item.idRelacion}>
                       <th scope="row">#{item.idRelacion}</th>
                       <td data-label="Expediente / Beneficiario">
-                        <div>
-                          <div>Exp. #{item.idExpediente}</div>
+                        <div data-testid="asociacion-identificacion">
+                          <div>{referencias.expedientes[item.idExpediente] ?? 'N° de expediente no disponible'}</div>
                           <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate)' }}>
-                            Benef. #{item.idBeneficiario}
+                            {referencias.beneficiarios[item.idBeneficiario] ?? 'Beneficiario no disponible'}
                           </div>
                         </div>
                       </td>
@@ -683,7 +1092,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                       <td data-label="Estado">
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
                           <Badge variant={mapEstadoToBadgeVariant(item.estadoAsociacion)}>
-                            {item.estadoAsociacion}
+                            {etiquetaEstadoAsociacion(item.estadoAsociacion)}
                           </Badge>
                           <span style={{ fontSize: '0.78rem', color: 'var(--pj-slate)' }}>
                             {item.autorizado ? 'Autorizado: Sí' : 'Autorizado: No'}
@@ -705,17 +1114,15 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                         <div style={{ fontSize: '0.78rem', lineHeight: 1.4 }}>
                           <div>
                             Registra:{' '}
-                            <span className="pj-mono-id">{item.idUsuarioRegistra || '—'}</span>
+                            <ReferenciaUsuario id={item.idUsuarioRegistra} currentUserId={currentUserId} />
                           </div>
                           {item.idUsuarioRevoca && (
                             <div>
                               Revoca:{' '}
-                              <span className="pj-mono-id">{item.idUsuarioRevoca}</span>
+                              <ReferenciaUsuario id={item.idUsuarioRevoca} currentUserId={currentUserId} />
                             </div>
                           )}
-                          {item.idSolicitudRevocacion != null && (
-                            <div>Solicitud #{item.idSolicitudRevocacion}</div>
-                          )}
+                          {item.idSolicitudRevocacion != null && <div>Con solicitud de revocación</div>}
                         </div>
                       </td>
                       <td data-label="Acciones">
@@ -764,15 +1171,16 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setRevTarget(null)}
+              onClick={cerrarFormularioRevocacion}
             >
               Cerrar formulario
             </Button>
           </div>
 
           <p style={{ margin: '0 0 1rem 0', fontSize: '0.85rem', color: 'var(--pj-slate)', lineHeight: 1.5 }}>
-            Expediente #{revTarget.idExpediente} · Beneficiario #{revTarget.idBeneficiario} · Estado actual:{' '}
-            <strong>{revTarget.estadoAsociacion}</strong>. La revocación requiere aprobación posterior de un
+            Expediente {referencias.expedientes[revTarget.idExpediente] ?? 'no disponible'} · Beneficiario{' '}
+            {referencias.beneficiarios[revTarget.idBeneficiario] ?? 'no disponible'} · Estado actual:{' '}
+            <strong>{etiquetaEstadoAsociacion(revTarget.estadoAsociacion)}</strong>. La revocación requiere aprobación posterior de un
             validador distinto (principio de cuatro ojos).
           </p>
 
@@ -793,11 +1201,11 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
             <div style={{ marginBottom: '1rem' }}>
               <Alert
                 variant="warning"
-                title={`Solicitud ${revBlockingSolicitud.estadoSolicitud} existente — Asociación #${revTarget.idRelacion}`}
+                title={`Solicitud ${etiquetaEstadoSolicitud(revBlockingSolicitud.estadoSolicitud).toLowerCase()} existente — Asociación #${revTarget.idRelacion}`}
               >
                 Ya existe la solicitud{' '}
                 <strong>#{revBlockingSolicitud.idSolicitudCambio}</strong> en estado{' '}
-                <strong>{revBlockingSolicitud.estadoSolicitud}</strong>.{' '}
+                <strong>{etiquetaEstadoSolicitud(revBlockingSolicitud.estadoSolicitud)}</strong>.{' '}
                 {revBlockingSolicitud.estadoSolicitud === 'OBSERVADA' ? (
                   <>
                     {revBlockingSolicitud.motivoObservacion && (
@@ -807,13 +1215,13 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                       </>
                     )}
                     Debe atenderse o resolverse esta observación antes de iniciar otra solicitud de
-                    revocación. Mientras permanezca en estado <strong>OBSERVADA</strong>, el sistema
-                    impide crear una nueva solicitud (HTTP 409).
+                    revocación. Mientras permanezca en estado <strong>{etiquetaEstadoSolicitud('OBSERVADA')}</strong>, el sistema
+                    impide crear una nueva solicitud.
                   </>
                 ) : (
                   <>
                     Esta solicitud está pendiente de validación cuatro ojos. No es posible registrar
-                    otra solicitud hasta que sea resuelta (HTTP 409).
+                    otra solicitud hasta que sea resuelta.
                   </>
                 )}
               </Alert>
@@ -875,7 +1283,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                 <Button type="submit" variant="primary">
                   Revisar y enviar solicitud
                 </Button>
-                <Button type="button" variant="outline" onClick={() => setRevTarget(null)}>
+                <Button type="button" variant="outline" onClick={cerrarFormularioRevocacion}>
                   Descartar formulario
                 </Button>
               </div>
@@ -905,7 +1313,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
 
           <div style={{ marginBottom: '0.9rem', fontSize: '0.85rem', color: 'var(--pj-slate-dark)', lineHeight: 1.5 }}>
             <div>
-              <strong>Estado actual:</strong> {subTarget.estadoSolicitud} ·{' '}
+              <strong>Estado actual:</strong> {etiquetaEstadoSolicitud(subTarget.estadoSolicitud)} ·{' '}
               <strong>Ronda:</strong> #{subTarget.rondaRevision ?? 1}
             </div>
             {subTarget.motivoObservacion && (
@@ -1007,7 +1415,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setTraceRelacionId(null)}
+              onClick={ocultarTrazabilidad}
             >
               Ocultar trazabilidad
             </Button>
@@ -1015,6 +1423,50 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
 
           {loadingTrace && <p role="status">Cargando solicitudes de la asociación…</p>}
           {traceError && <Alert variant="danger">{traceError}</Alert>}
+          {!loadingTrace && !traceError && (() => {
+            const { eventos, historialIncompleto } = construirLineaDeTiempo(
+              asociaciones.find((a) => a.idRelacion === traceRelacionId),
+              traceSolicitudes
+            )
+            if (eventos.length === 0 && historialIncompleto.length === 0) return null
+            return (
+              <div data-testid="asociacion-linea-tiempo" style={{ marginBottom: '1rem' }}>
+                <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '0.9rem' }}>Línea de tiempo (orden cronológico)</h4>
+                <ol aria-label="Línea de tiempo de la asociación" style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.82rem', lineHeight: 1.5 }}>
+                  {eventos.map((ev) => (
+                    <li key={ev.clave}>
+                      <strong>{formatDateTime(ev.fecha)}</strong> · {ev.titulo}
+                      {ev.usuario ? (
+                        <>
+                          {' '}· <ReferenciaUsuario id={ev.usuario} currentUserId={currentUserId} />
+                        </>
+                      ) : ev.actorNoRegistrado ? (
+                        <em> · usuario no registrado</em>
+                      ) : null}
+                      {ev.detalle ? ` · ${ev.detalle}` : ''}
+                    </li>
+                  ))}
+                </ol>
+                {historialIncompleto.length > 0 && (
+                  <div data-testid="asociacion-historial-incompleto" style={{ marginTop: '0.5rem' }}>
+                    <h5 style={{ margin: '0 0 0.25rem 0', fontSize: '0.82rem' }}>Historial incompleto</h5>
+                    <ul
+                      aria-label="Partes de la historia que no pueden reconstruirse"
+                      style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.78rem', color: 'var(--pj-slate)' }}
+                    >
+                      {historialIncompleto.map((nota) => (
+                        <li key={nota}>{nota}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p style={{ margin: '0.35rem 0 0 0', fontSize: '0.76rem', color: 'var(--pj-slate)' }}>
+                  La línea de tiempo muestra solo hechos registrados. Para ver cada ronda de observación y subsanación,
+                  consulte el historial de actuaciones de la solicitud.
+                </p>
+              </div>
+            )
+          })()}
           {!loadingTrace && !traceError && traceSolicitudes.length === 0 && (
             <Alert variant="info">
               Esta asociación aún no registra solicitudes cuatro ojos de revocación.
@@ -1048,11 +1500,11 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.45rem' }}>
                       <strong>
-                        Solicitud #{sol.idSolicitudCambio} · {sol.tipoCambio}
+                        Solicitud #{sol.idSolicitudCambio} · {etiquetaTipoSolicitud(sol.tipoCambio)}
                         {sol.rondaRevision != null ? ` · Ronda #${sol.rondaRevision}` : ''}
                       </strong>
                       <Badge variant={mapEstadoToBadgeVariant(sol.estadoSolicitud)}>
-                        {sol.estadoSolicitud}
+                        {etiquetaEstadoSolicitud(sol.estadoSolicitud)}
                       </Badge>
                     </div>
                     <div style={{ fontSize: '0.84rem', lineHeight: 1.5, color: 'var(--pj-slate-dark)' }}>
@@ -1083,12 +1535,12 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                         </div>
                       )}
                       <div style={{ marginTop: '0.3rem', fontSize: '0.8rem', color: 'var(--pj-slate)' }}>
-                        Solicitante (UUID): <span className="pj-mono-id">{sol.idUsuarioRegistra}</span> ·{' '}
+                        Solicitante: <ReferenciaUsuario id={sol.idUsuarioRegistra} currentUserId={currentUserId} /> ·{' '}
                         Registro: {formatDateTime(sol.fechaRegistro)}
                         {sol.idUsuarioObserva && (
                           <>
                             {' '}
-                            · Observado por (UUID): <span className="pj-mono-id">{sol.idUsuarioObserva}</span>
+                            · Observado por: <ReferenciaUsuario id={sol.idUsuarioObserva} currentUserId={currentUserId} />
                             {sol.fechaObservacion ? ` (${formatDateTime(sol.fechaObservacion)})` : ''}
                           </>
                         )}
@@ -1097,9 +1549,9 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                             {' '}
                             ·{' '}
                             {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
-                              ? 'Validador final (UUID): '
-                              : 'Última actuación validadora (UUID): '}
-                            <span className="pj-mono-id">{sol.idUsuarioValida}</span>
+                              ? 'Validador final: '
+                              : 'Última actuación validadora: '}
+                            <ReferenciaUsuario id={sol.idUsuarioValida} currentUserId={currentUserId} />
                             {' '}·{' '}
                             {sol.estadoSolicitud === 'APROBADA' || sol.estadoSolicitud === 'RECHAZADA'
                               ? 'Resolución final: '
@@ -1114,7 +1566,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                         sol.tipoCambio === 'REVOCACION_ASOCIACION' &&
                         !isOriginalRequester && (
                           <p style={{ margin: '0.45rem 0 0 0', fontSize: '0.8rem', color: 'var(--pj-warning)' }}>
-                            Únicamente el solicitante original (<span className="pj-mono-id">{sol.idUsuarioRegistra}</span>) puede subsanar esta observación.
+                            Únicamente el solicitante original (<ReferenciaUsuario id={sol.idUsuarioRegistra} />) puede subsanar esta observación.
                           </p>
                         )}
 
@@ -1155,11 +1607,16 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
                               Sin actuaciones registradas en auditoría.
                             </p>
                           ) : (
-                            <ul style={{ margin: '0.35rem 0 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem' }}>
+                            <ul
+                              aria-label={`Actuaciones de la solicitud ${sol.idSolicitudCambio}`}
+                              style={{ margin: '0.35rem 0 0 0', paddingLeft: '1.1rem', fontSize: '0.78rem' }}
+                            >
                               {acts.map((act) => (
                                 <li key={act.idActuacion}>
-                                  <strong>{act.accion}</strong> ({act.estadoAnterior ?? '—'} → {act.estadoNuevo ?? '—'}) ·{' '}
-                                  Usuario: <span className="pj-mono-id">{act.idUsuario}</span> ·{' '}
+                                  <strong>{etiquetaAccion(act.accion)}</strong> (
+                                  {act.estadoAnterior ? etiquetaEstadoSolicitud(act.estadoAnterior) : '—'} →{' '}
+                                  {act.estadoNuevo ? etiquetaEstadoSolicitud(act.estadoNuevo) : '—'}) ·{' '}
+                                  Usuario: <ReferenciaUsuario id={act.idUsuario} currentUserId={currentUserId} /> ·{' '}
                                   {formatDateTime(act.fechaActuacion)}
                                   {act.motivoObservacion ? ` · Obs: ${act.motivoObservacion}` : ''}
                                   {act.respuestaSubsanacion ? ` · Subsanación: ${act.respuestaSubsanacion}` : ''}
@@ -1187,14 +1644,14 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
           revTarget
             ? [
               { label: 'ID Relación', value: `#${revTarget.idRelacion}` },
-              { label: 'ID Expediente', value: `#${revTarget.idExpediente}` },
-              { label: 'ID Beneficiario', value: `#${revTarget.idBeneficiario}` },
+              { label: 'Expediente', value: referencias.expedientes[revTarget.idExpediente] ?? 'No disponible' },
+              { label: 'Beneficiario', value: referencias.beneficiarios[revTarget.idBeneficiario] ?? 'No disponible' },
               { label: 'Motivo', value: revMotivo.trim() },
               ...(revHash.trim() ? [{ label: 'Hash SHA-256', value: revHash.trim() }] : []),
             ]
             : []
         }
-        consequenceNotice="Importante: La asociación seguirá en estado ACTIVO mientras la solicitud figure como PENDIENTE. Un usuario distinto con facultad de validación deberá aprobarla."
+        consequenceNotice="Importante: La asociación seguirá activa mientras la solicitud esté pendiente de validación. Un usuario distinto con facultad de validación deberá aprobarla."
         confirmLabel="Confirmar solicitud"
         tone="primary"
         loading={submittingRev}
@@ -1205,7 +1662,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
       <ConfirmActionDialog
         open={subConfirmOpen && subTarget !== null}
         title={`Confirmar subsanación — Solicitud #${subTarget?.idSolicitudCambio ?? ''}`}
-        description="¿Confirma el envío de la subsanación para reingresar la solicitud a validación cuatro ojos (PENDIENTE)?"
+        description="¿Confirma el envío de la subsanación para que la solicitud vuelva a quedar pendiente de validación (cuatro ojos)?"
         summaryItems={
           subTarget
             ? [
@@ -1217,7 +1674,7 @@ export const AsociacionesPanel: React.FC<AsociacionesPanelProps> = ({
               ]
             : []
         }
-        consequenceNotice="Importante: La solicitud volverá a PENDIENTE conservando su historial. Ni usted ni el validador que observó previamente podrán aprobarla."
+        consequenceNotice="Importante: La solicitud volverá a quedar pendiente de validación conservando su historial. Ni usted ni el validador que observó previamente podrán aprobarla."
         confirmLabel="Confirmar subsanación"
         tone="primary"
         loading={submittingSub}

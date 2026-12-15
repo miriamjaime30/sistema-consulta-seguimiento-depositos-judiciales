@@ -275,12 +275,12 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
       </MemoryRouter>
     )
 
-    const input = screen.getByLabelText(/Número o Código de Expediente Judicial/i)
+    const input = screen.getByLabelText('Número de expediente o código interno')
     fireEvent.change(input, { target: { value: '00123-2024-0-0501-JR-CI-01' } })
     fireEvent.click(screen.getByRole('button', { name: /Consultar/i }))
 
     await waitFor(() => {
-      expect(screen.getByText('Expediente Judicial #77')).toBeInTheDocument()
+      expect(screen.getByText('Código interno: 77')).toBeInTheDocument()
     })
 
     const calledUrls = fetchMock.mock.calls.map((c) => String(c[0]))
@@ -310,14 +310,15 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
       </MemoryRouter>
     )
 
-    const input = screen.getByLabelText(/Número o Código de Expediente Judicial/i)
+    const input = screen.getByLabelText('Código interno del expediente')
     fireEvent.change(input, { target: { value: '00123-2024-0-0501-JR-CI-01' } })
     fireEvent.click(screen.getByRole('button', { name: /Consultar/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/Acceso denegado \(HTTP 403 Forbidden\)/i)
+      expect(screen.getByRole('alert')).toHaveTextContent('Su cuenta no tiene autorización para consultar esta información.')
     })
-    expect(screen.getByRole('alert')).toHaveTextContent(/EXPEDIENTE_CONSULTAR/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/código interno del expediente/i)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/EXPEDIENTE_CONSULTAR|HTTP|403/i)
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -445,7 +446,8 @@ describe('Contratos Frontend -> API Gateway (Integración con Mocks HTTP)', () =
     expect(extractSolicitudMotivo('{"accion":"REVOCACION_ASOCIACION","motivo":"Error de digitación"}')).toBe(
       'Error de digitación'
     )
-    expect(extractSolicitudMotivo('Texto plano directo')).toBe('Texto plano directo')
+    // TASK-102: datosPropuestos nunca se muestra completo; sin motivo JSON explícito se devuelve vacío.
+    expect(extractSolicitudMotivo('Texto plano directo')).toBe('')
     expect(extractSolicitudMotivo(null)).toBe('')
 
     expect(mapEstadoToBadgeVariant('ACTIVO')).toBe('success')

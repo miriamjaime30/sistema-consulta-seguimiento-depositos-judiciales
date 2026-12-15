@@ -81,7 +81,7 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
 
     const adminView = renderJudicialRoute()
     await waitFor(() => {
-      expect(screen.getByText(/Acceso Denegado/i)).toBeInTheDocument()
+      expect(screen.getByText(/Acceso no autorizado/i)).toBeInTheDocument()
     })
     expect(screen.queryByRole('tab', { name: /Asociaciones/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Bandeja Cuatro Ojos/i })).not.toBeInTheDocument()
@@ -319,8 +319,8 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud #91 aprobada y aplicada atómicamente/i)).toBeInTheDocument()
-      expect(screen.getByText('REVOCADO')).toBeInTheDocument()
+      expect(screen.getByText(/Solicitud #91 aprobada; la asociación quedó revocada/i)).toBeInTheDocument()
+      expect(screen.getByText('Revocado')).toBeInTheDocument()
     })
 
     // Ya resuelta: los controles de decisión desaparecen
@@ -332,7 +332,7 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
       target: { value: '20' },
     })
     fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
-    await waitFor(() => expect(screen.getByText('REVOCADO')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Revocado')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /Solicitar revocación/i })).not.toBeInTheDocument()
 
     pvView.unmount()
@@ -486,8 +486,12 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Conflicto de concurrencia: la solicitud 98 ya fue aprobada previamente/i)).toBeInTheDocument()
+      expect(
+        screen.getByText(/No se pudo registrar la decisión porque la solicitud o la información relacionada cambió/i)
+      ).toBeInTheDocument()
     })
+    // TASK-103: el texto del backend no se muestra.
+    expect(screen.queryByText(/Conflicto de concurrencia/i)).not.toBeInTheDocument()
     viewA.unmount()
 
     // Subcaso B: HTTP 401 sin refresh token válido invalida sesión sin romper UI ni falsificar éxito
@@ -695,8 +699,8 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     fireEvent.click(screen.getByRole('button', { name: /Confirmar aprobación/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(/Solicitud #99 aprobada y aplicada atómicamente/i)).toBeInTheDocument()
-      expect(screen.getByText('REVOCADO')).toBeInTheDocument()
+      expect(screen.getByText(/Solicitud #99 aprobada; la asociación quedó revocada/i)).toBeInTheDocument()
+      expect(screen.getByText('Revocado')).toBeInTheDocument()
     })
     pv2View.unmount()
   })

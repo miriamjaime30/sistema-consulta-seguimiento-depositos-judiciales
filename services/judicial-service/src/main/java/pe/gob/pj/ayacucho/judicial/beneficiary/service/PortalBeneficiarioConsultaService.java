@@ -57,7 +57,9 @@ import java.util.UUID;
  *   <li>Vigencia procesal estricta en {@code beneficiario_expediente} ({@code ACTIVO}, {@code autorizado=true} y rango temporal).</li>
  *   <li>Aislamiento co-beneficiario mediante coincidencia exacta {@code deposito_judicial.id_beneficiario}.</li>
  *   <li>Acreditación inequívoca de publicación ligando solicitud {@code APROBADA} (four-eyes), depósito y la {@link DepositoVersion}
- *       vigente consultada (excluyendo registros unilaterales de {@code DepositoService.registrar} o versiones sin vínculo aprobado).</li>
+ *       vigente consultada (excluyendo registros unilaterales de {@code DepositoService.registrar} o versiones sin vínculo aprobado).
+ *       Requisito previo común a listado, detalle, historial y PDF (TASK-77F): exactamente una {@code ALTA_DEPOSITO}
+ *       aprobada con cuatro ojos y vinculada al depósito; una {@code MODIFICACION_DEPOSITO} aprobada nunca la sustituye.</li>
  *   <li>Transparencia de verificación: dado que ningún flujo de producción acredita actualmente {@code fecha_ultima_verificacion},
  *       no se acepta una fecha no nula sin origen acreditado y se informa {@code verificado=false}, {@code fechaUltimaVerificacion=null}.</li>
  * </ul>
@@ -421,6 +423,19 @@ public class PortalBeneficiarioConsultaService {
             return Optional.empty();
         }
 
+        // 0. Requisito obligatorio (TASK-77F, P0-1): el depósito debe haber nacido de exactamente una
+        //    ALTA_DEPOSITO aprobada con cuatro ojos, vinculada al depósito por la solicitud, el historial
+        //    y la auditoría DEPOSITO_REGISTRADO, y cuyo payload identifica el depósito (número, depositante,
+        //    moneda, monto, beneficiario, expediente y fecha de emisión). Una MODIFICACION_DEPOSITO aprobada
+        //    nunca sustituye ese alta: un depósito de alta directa histórica no se publica.
+        List<SolicitudCambio> altasAcreditadas = aprobadas.stream()
+                .filter(sc -> altaOficialAcreditada(sc, deposito, historialesSolicitud, auditorias))
+                .toList();
+        if (altasAcreditadas.size() != 1) {
+            return Optional.empty();
+        }
+        SolicitudCambio altaOficial = altasAcreditadas.get(0);
+
         // 1. Verificar MODIFICACION_DEPOSITO aprobada explícitamente vinculada a version.idVersion
         //    mediante el registro inmutable DEPOSITO_VERSIONADO en auditoria_judicial + historial_deposito.
         for (SolicitudCambio sc : aprobadas) {
@@ -441,26 +456,43 @@ public class PortalBeneficiarioConsultaService {
             }
         }
 
-        // 2. Verificar ALTA_DEPOSITO aprobada únicamente cuando la versión vigente es la versión
-        //    única/inicial creada por el alta (nunca acredita versiones posteriores v2+).
-        if (totalVersiones == 1L) {
-            for (SolicitudCambio sc : aprobadas) {
-                if (sc.getTipoCambio() != TipoCambio.ALTA_DEPOSITO || !cumpleCuatroOjos(sc)) {
-                    continue;
-                }
-                if (!historialesSolicitud.contains(sc.getIdSolicitudCambio())) {
-                    continue;
-                }
-                boolean auditAltaVinculada = auditorias.stream().anyMatch(aud ->
-                        ACCION_DEPOSITO_REGISTRADO.equals(aud.getAccion())
-                                && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio()));
-                if (auditAltaVinculada && payloadAltaCoincide(sc.getDatosPropuestos(), deposito, version)) {
-                    return Optional.ofNullable(sc.getFechaValidacion());
-                }
-            }
+        // 2. La ALTA_DEPOSITO acreditada publica por sí sola únicamente la versión única/inicial que creó
+        //    (nunca acredita versiones posteriores v2+); sus campos administrativos deben coincidir.
+        if (totalVersiones == 1L
+                && camposAdministrativosCoinciden(parseJsonSafely(altaOficial.getDatosPropuestos()), version, false)) {
+            return Optional.ofNullable(altaOficial.getFechaValidacion());
         }
 
         return Optional.empty();
+    }
+
+    /**
+     * Regla central de publicación (TASK-77F, P0-1): indica si la solicitud es la ALTA_DEPOSITO oficial
+     * del depósito, es decir, aprobada con cuatro ojos, vinculada inequívocamente al depósito por la propia
+     * solicitud ({@code solicitudesPorDeposito}), por el historial y por la auditoría
+     * {@code DEPOSITO_REGISTRADO} (que referencia esta solicitud y este depósito), y con un payload que
+     * identifica el depósito. No basta con el número del depósito ni con una modificación aprobada.
+     */
+    private boolean altaOficialAcreditada(
+            SolicitudCambio sc,
+            DepositoJudicial deposito,
+            Set<Long> historialesSolicitud,
+            List<AuditoriaJudicial> auditorias) {
+        if (sc.getTipoCambio() != TipoCambio.ALTA_DEPOSITO || !cumpleCuatroOjos(sc)) {
+            return false;
+        }
+        if (sc.getDeposito() == null || deposito.getIdDeposito() == null
+                || !Objects.equals(sc.getDeposito().getIdDeposito(), deposito.getIdDeposito())) {
+            return false;
+        }
+        if (!historialesSolicitud.contains(sc.getIdSolicitudCambio())) {
+            return false;
+        }
+        boolean auditAltaVinculada = auditorias.stream().anyMatch(aud ->
+                ACCION_DEPOSITO_REGISTRADO.equals(aud.getAccion())
+                        && jsonContieneId(aud.getDetalle(), "idSolicitudCambio", sc.getIdSolicitudCambio())
+                        && jsonContieneId(aud.getDetalle(), "idDeposito", deposito.getIdDeposito()));
+        return auditAltaVinculada && payloadAltaIdentificaDeposito(sc.getDatosPropuestos(), deposito);
     }
 
     private boolean cumpleCuatroOjos(SolicitudCambio sc) {
@@ -477,7 +509,12 @@ public class PortalBeneficiarioConsultaService {
                 && d.getMonto() != null && v.getMonto() != null && d.getMonto().compareTo(v.getMonto()) == 0;
     }
 
-    private boolean payloadAltaCoincide(String rawDatosPropuestos, DepositoJudicial deposito, DepositoVersion version) {
+    /**
+     * El payload de la ALTA identifica el depósito: datos financieros inmutables de {@code deposito_judicial},
+     * beneficiario, expediente y fecha de emisión. No compara campos administrativos, que una
+     * MODIFICACION_DEPOSITO aprobada puede cambiar legítimamente en versiones posteriores.
+     */
+    private boolean payloadAltaIdentificaDeposito(String rawDatosPropuestos, DepositoJudicial deposito) {
         JsonNode root = parseJsonSafely(rawDatosPropuestos);
         if (root == null || !root.isObject()) {
             return false;
@@ -487,11 +524,11 @@ public class PortalBeneficiarioConsultaService {
         String monedaNorm = (monedaPayload == null || monedaPayload.isBlank()) ? "PEN" : monedaPayload.trim();
         BigDecimal montoPayload = decimalOrNull(root, "monto");
 
-        boolean financieroOk = Objects.equals(textOrNull(root, "numeroDeposito"), version.getNumeroDeposito())
-                && Objects.equals(textOrNull(root, "depositante"), version.getDepositante())
-                && Objects.equals(monedaNorm, version.getMoneda())
-                && montoPayload != null && version.getMonto() != null
-                && montoPayload.compareTo(version.getMonto()) == 0;
+        boolean financieroOk = Objects.equals(textOrNull(root, "numeroDeposito"), deposito.getNumeroDeposito())
+                && Objects.equals(textOrNull(root, "depositante"), deposito.getDepositante())
+                && Objects.equals(monedaNorm, deposito.getMoneda())
+                && montoPayload != null && deposito.getMonto() != null
+                && montoPayload.compareTo(deposito.getMonto()) == 0;
 
         boolean beneficioOk = deposito.getBeneficiario() != null
                 && root.hasNonNull("idBeneficiario")
@@ -505,8 +542,7 @@ public class PortalBeneficiarioConsultaService {
         return financieroOk
                 && beneficioOk
                 && expedienteOk
-                && fechaOk
-                && camposAdministrativosCoinciden(root, version, false);
+                && fechaOk;
     }
 
     private boolean payloadModificacionCoincide(String rawDatosPropuestos, DepositoVersion version) {

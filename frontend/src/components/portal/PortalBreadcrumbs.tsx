@@ -14,7 +14,7 @@ export const PortalBreadcrumbs: React.FC<PortalBreadcrumbsProps> = ({ items }) =
   if (items.length === 0) return null
 
   return (
-    <nav aria-label="Breadcrumbs" className="pj-portal-breadcrumbs">
+    <nav aria-label="Ruta de navegación" className="pj-portal-breadcrumbs">
       <ol>
         {items.map((item, idx) => {
           const isCurrent = idx === items.length - 1

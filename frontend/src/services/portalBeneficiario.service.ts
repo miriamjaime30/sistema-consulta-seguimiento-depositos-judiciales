@@ -90,6 +90,19 @@ export class PortalBeneficiarioService {
       signal
     )
   }
+
+  async descargarReporteMisDepositosPdf(
+    signal?: AbortSignal
+  ): Promise<{ blob: Blob; filename: string | null; contentType: string | null; sha256: string | null }> {
+    return apiClient.getBlob('/mis-depositos/reporte-pdf', undefined, signal)
+  }
+
+  async descargarReporteMiExpedientePdf(
+    idExpediente: number,
+    signal?: AbortSignal
+  ): Promise<{ blob: Blob; filename: string | null; contentType: string | null; sha256: string | null }> {
+    return apiClient.getBlob(`/mis-expedientes/${idExpediente}/reporte-pdf`, undefined, signal)
+  }
 }
 
 export const portalBeneficiarioService = new PortalBeneficiarioService()

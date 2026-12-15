@@ -29,8 +29,11 @@ import java.util.concurrent.CompletableFuture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
@@ -84,18 +87,17 @@ class DepositoReporteServiceTest {
         assertThat(resultado.sha256Hash()).isEqualTo(expectedHash);
         assertThat(resultado.nombreArchivo()).startsWith("reporte_depositos_").endsWith(".pdf");
 
-        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
-        verify(auditoriaRepository).save(captor.capture());
-
-        AuditoriaReporteDescarga audit = captor.getValue();
-        assertThat(audit.getIdUsuario()).isEqualTo(idUsuario);
-        assertThat(audit.getTipoReporte()).isEqualTo("MIS_DEPOSITOS_CONSOLIDADO");
-        assertThat(audit.getSha256Hash()).isEqualTo(expectedHash);
-        assertThat(audit.getResultado()).isEqualTo("EXITOSO");
-        assertThat(audit.getTotalRegistros()).isEqualTo(1);
-        assertThat(audit.getIdExpediente()).isNull();
-        assertThat(audit.getDireccionIp()).isEqualTo("192.168.1.50");
-        assertThat(audit.getUserAgent()).isEqualTo("Mozilla/5.0");
+        verify(auditoriaRepository).insertarAppendOnly(
+                eq(idUsuario),
+                eq("MIS_DEPOSITOS_CONSOLIDADO"),
+                eq(expectedHash),
+                eq("EXITOSO"),
+                eq(1),
+                isNull(),
+                any(Instant.class),
+                eq("192.168.1.50"),
+                eq("Mozilla/5.0")
+        );
     }
 
     @Test
@@ -126,15 +128,17 @@ class DepositoReporteServiceTest {
         assertThat(resultado.sha256Hash()).isEqualTo(expectedHash);
         assertThat(resultado.nombreArchivo()).contains("_exp_45.pdf");
 
-        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
-        verify(auditoriaRepository).save(captor.capture());
-
-        AuditoriaReporteDescarga audit = captor.getValue();
-        assertThat(audit.getIdUsuario()).isEqualTo(idUsuario);
-        assertThat(audit.getTipoReporte()).isEqualTo("MIS_EXPEDIENTE_DEPOSITOS");
-        assertThat(audit.getResultado()).isEqualTo("SIN_DATOS");
-        assertThat(audit.getTotalRegistros()).isEqualTo(0);
-        assertThat(audit.getIdExpediente()).isEqualTo(idExpediente);
+        verify(auditoriaRepository).insertarAppendOnly(
+                eq(idUsuario),
+                eq("MIS_EXPEDIENTE_DEPOSITOS"),
+                eq(expectedHash),
+                eq("SIN_DATOS"),
+                eq(0),
+                eq(idExpediente),
+                any(Instant.class),
+                eq("10.0.0.1"),
+                eq("TestClient")
+        );
     }
 
     @Test
@@ -149,10 +153,17 @@ class DepositoReporteServiceTest {
         assertThatThrownBy(() -> reporteService.generarReporteConsolidadoMisDepositos(userId, null, null))
                 .isInstanceOf(ReporteLimiteExcedidoException.class);
 
-        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
-        verify(auditoriaRepository).save(captor.capture());
-        assertThat(captor.getValue().getResultado()).isEqualTo("ERROR_GENERACION");
-        assertThat(captor.getValue().getSha256Hash()).isNull();
+        verify(auditoriaRepository).insertarAppendOnly(
+                eq(userId),
+                eq("MIS_DEPOSITOS_CONSOLIDADO"),
+                isNull(),
+                eq("ERROR_GENERACION"),
+                eq(0),
+                isNull(),
+                any(Instant.class),
+                isNull(),
+                isNull()
+        );
     }
 
     @Test
@@ -176,10 +187,17 @@ class DepositoReporteServiceTest {
                 .isInstanceOf(ReporteLimiteExcedidoException.class);
 
         verify(pdfReportGenerator, never()).generarPdf(any());
-        ArgumentCaptor<AuditoriaReporteDescarga> captor = ArgumentCaptor.forClass(AuditoriaReporteDescarga.class);
-        verify(auditoriaRepository).save(captor.capture());
-        assertThat(captor.getValue().getResultado()).isEqualTo("ERROR_LIMITE_REGISTROS");
-        assertThat(captor.getValue().getSha256Hash()).isNull();
+        verify(auditoriaRepository).insertarAppendOnly(
+                eq(userId),
+                eq("MIS_DEPOSITOS_CONSOLIDADO"),
+                isNull(),
+                eq("ERROR_LIMITE_REGISTROS"),
+                eq(2),
+                isNull(),
+                any(Instant.class),
+                isNull(),
+                isNull()
+        );
     }
 
     @Test
@@ -212,7 +230,8 @@ class DepositoReporteServiceTest {
         }
         assertThat(first.get(5, TimeUnit.SECONDS).pdfBytes()).isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
         verify(consultaService, times(1)).prepararDatosReporte(userId, null);
-        verify(auditoriaRepository, org.mockito.Mockito.times(2)).save(any(AuditoriaReporteDescarga.class));
+        verify(auditoriaRepository, times(2)).insertarAppendOnly(
+                eq(userId), eq("MIS_DEPOSITOS_CONSOLIDADO"), any(), any(), any(), isNull(), any(Instant.class), isNull(), isNull());
     }
 
     @Test
@@ -250,13 +269,14 @@ class DepositoReporteServiceTest {
         AtomicInteger auditCalls = new AtomicInteger();
         when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
         when(pdfReportGenerator.generarPdf(data)).thenReturn("%PDF".getBytes(StandardCharsets.UTF_8));
-        when(auditoriaRepository.save(any(AuditoriaReporteDescarga.class))).thenAnswer(invocation -> {
+        doAnswer(invocation -> {
             if (auditCalls.incrementAndGet() == 1) {
                 auditStarted.countDown();
                 if (!releaseAudit.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("audit timeout");
             }
-            return invocation.getArgument(0);
-        });
+            return null;
+        }).when(auditoriaRepository).insertarAppendOnly(
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
 
         CompletableFuture<DepositoReporteService.ReporteDescargaResultado> first = CompletableFuture.supplyAsync(
                 () -> limitedService.generarReporteConsolidadoMisDepositos(userId, null, null));
@@ -269,6 +289,23 @@ class DepositoReporteServiceTest {
             releaseAudit.countDown();
         }
         assertThat(first.get(5, TimeUnit.SECONDS).pdfBytes()).isEqualTo("%PDF".getBytes(StandardCharsets.UTF_8));
-        verify(auditoriaRepository, times(2)).save(any(AuditoriaReporteDescarga.class));
+        verify(auditoriaRepository, times(2)).insertarAppendOnly(
+                eq(userId), eq("MIS_DEPOSITOS_CONSOLIDADO"), any(), any(), any(), isNull(), any(Instant.class), isNull(), isNull());
+    }
+
+    @Test
+    @DisplayName("Si falla el registro de auditoría, propaga la excepción y no entrega respuesta engañosa")
+    void generarReporte_falloAuditoria_propagaExcepcion() {
+        UUID userId = UUID.randomUUID();
+        ReportePdfData data = new ReportePdfData("Ana", "DNI", "DNI-TEST-001", "Ámbito", null,
+                Instant.parse("2026-11-27T10:00:00Z"), List.of(), Map.of());
+        when(consultaService.prepararDatosReporte(userId, null)).thenReturn(data);
+        when(pdfReportGenerator.generarPdf(data)).thenReturn("%PDF".getBytes(StandardCharsets.UTF_8));
+        doThrow(new org.springframework.dao.InvalidDataAccessResourceUsageException("permission denied"))
+                .when(auditoriaRepository)
+                .insertarAppendOnly(any(), any(), any(), any(), any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> reporteService.generarReporteConsolidadoMisDepositos(userId, null, null))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessResourceUsageException.class);
     }
 }

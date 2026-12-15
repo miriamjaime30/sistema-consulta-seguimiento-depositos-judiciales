@@ -46,7 +46,7 @@ export const DepositoHistorialTimeline: React.FC<DepositoHistorialTimelineProps>
         </Alert>
       ) : historial.length === 0 ? (
         <Alert variant="info">
-          Este depósito aún no registra transiciones históricas adicionales.
+          Este depósito aún no registra cambios de estado.
         </Alert>
       ) : (
         <ol className="pj-portal-timeline">

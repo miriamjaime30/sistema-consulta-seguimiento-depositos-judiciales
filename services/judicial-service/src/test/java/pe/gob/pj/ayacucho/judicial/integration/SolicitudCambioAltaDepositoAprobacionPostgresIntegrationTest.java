@@ -155,6 +155,11 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
         registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.flyway.user", postgres::getUsername);
         registry.add("spring.flyway.password", postgres::getPassword);
+        // TASK-UX-03E (aislamiento): el perfil "postgres" apunta RabbitMQ a 127.0.0.1:5672, donde puede haber un broker
+        // persistente del proyecto, y los @RabbitListener arrancan siempre. Se redirige a un puerto sin servicio.
+        registry.add("spring.rabbitmq.host", () -> "127.0.0.1");
+        registry.add("spring.rabbitmq.port", () -> "1");
+        registry.add("security.jwt.jwks-uri", () -> "http://127.0.0.1:1/.well-known/jwks.json");
     }
 
     private static void prepareRuntimeRole() {
@@ -452,7 +457,12 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
 
         String numeroCompartido = "DEP-2026-RACE-SAME";
         long sol1Id = registrarAltaHttp(numeroCompartido);
-        long sol2Id = registrarAltaHttp(numeroCompartido);
+        // TASK-UX-03E: desde TASK-UX-03C el registro rechaza una segunda alta abierta con el mismo número (409), así
+        // que la segunda solicitud PENDIENTE solo puede existir como dato heredado anterior a esa regla. Se crea con
+        // un fixture SQL (copia de la primera) sin tocar las validaciones de producción; la prueba sigue verificando
+        // la carrera entre las dos APROBACIONES.
+        registrarAltaHttpEsperandoConflicto(numeroCompartido);
+        long sol2Id = insertarAltaPendienteHeredadaFixture(sol1Id);
 
         CyclicBarrier barrier = new CyclicBarrier(2);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -887,9 +897,49 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
                 Integer.class, String.valueOf(altaSolId))).isZero();
     }
 
+    /** TASK-UX-03E: copia PENDIENTE de una alta existente (dato heredado anterior a la unicidad en el registro). */
+    private long insertarAltaPendienteHeredadaFixture(long solicitudOrigenId) {
+        return jdbcTemplate.queryForObject("""
+                INSERT INTO solicitud_cambio (id_expediente, id_usuario_registra, tipo_cambio, datos_propuestos, estado_solicitud)
+                SELECT id_expediente, id_usuario_registra, tipo_cambio, datos_propuestos, 'PENDIENTE'
+                FROM solicitud_cambio
+                WHERE id_solicitud_cambio = ? AND tipo_cambio = 'ALTA_DEPOSITO' AND estado_solicitud = 'PENDIENTE'
+                RETURNING id_solicitud_cambio
+                """, Long.class, solicitudOrigenId);
+    }
+
+    /** TASK-UX-03E: el registro HTTP de un número con alta abierta responde 409 y no persiste nada. */
+    private void registrarAltaHttpEsperandoConflicto(String numeroDeposito) throws Exception {
+        Integer antes = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE datos_propuestos ->> 'numeroDeposito' = ?", Integer.class, numeroDeposito);
+        mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                null, expedienteId, TipoCambio.ALTA_DEPOSITO, null, altaJson(numeroDeposito), null))))
+                .andExpect(status().isConflict());
+        Integer despues = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM solicitud_cambio WHERE datos_propuestos ->> 'numeroDeposito' = ?", Integer.class, numeroDeposito);
+        assertThat(despues).isEqualTo(antes);
+    }
+
     private long registrarAltaHttp(String numeroDeposito) throws Exception {
         stubTokens();
-        String altaJson = """
+        String altaJson = altaJson(numeroDeposito);
+
+        MvcResult res = mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
+                                null, expedienteId, TipoCambio.ALTA_DEPOSITO, null, altaJson, null))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
+        return json.get("idSolicitudCambio").asLong();
+    }
+
+    private String altaJson(String numeroDeposito) {
+        return """
             {
               "idExpediente": %d,
               "idBeneficiario": %d,
@@ -903,15 +953,5 @@ class SolicitudCambioAltaDepositoAprobacionPostgresIntegrationTest {
               "demandado": "Consignante Test"
             }
             """.formatted(expedienteId, beneficiarioId, numeroDeposito);
-
-        MvcResult res = mockMvc.perform(post("/api/v1/solicitudes-cambio")
-                        .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(new RegistrarSolicitudCambioRequest(
-                                null, expedienteId, TipoCambio.ALTA_DEPOSITO, null, altaJson, null))))
-                .andExpect(status().isCreated())
-                .andReturn();
-        JsonNode json = objectMapper.readTree(res.getResponse().getContentAsString());
-        return json.get("idSolicitudCambio").asLong();
     }
 }

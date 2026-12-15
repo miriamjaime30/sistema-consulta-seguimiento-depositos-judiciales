@@ -195,14 +195,16 @@ class JudicialControllersRbacSecurityTest {
 
     private String validBeneficiarioJson() throws Exception {
         return objectMapper.writeValueAsString(new RegistrarBeneficiarioRequest(
-                "12345678", "María", "López Quispe", "PHONE-TEST-001",
+                "12345678", "María", "López Quispe", "+51 900 000 001",
                 "maria@example.test", "Jr. Lima 100"
         ));
     }
 
     private String validAsociacionJson() throws Exception {
         return objectMapper.writeValueAsString(new CrearAsociacionRequest(
-                1L, 1L, "TITULAR", null, null, "Asociación inicial"
+                1L, 1L, "TITULAR", null, null, "Asociación inicial",
+                // TASK-UX-03C (D5): identificadores verificados obligatorios.
+                "00100-2026-0-AYAC-JR-FA-01", "12345678"
         ));
     }
 
@@ -409,16 +411,30 @@ class JudicialControllersRbacSecurityTest {
         }
 
         @Test
-        @DisplayName("PERSONAL_JUDICIAL accede a alta (201) y lecturas (200); POST /versiones legado responde 410 Gone (con o sin body) sin ejecutar servicio")
+        @DisplayName("PERSONAL_JUDICIAL: alta directa POST /depositos y POST /versiones legado responden 410 Gone (con o sin body) sin ejecutar servicio; lecturas 200")
         void registrarVsValidadorMatrix() throws Exception {
             stubPersonalJudicial();
             stubPersonalValidador();
 
+            // TASK-77F (P0-1): alta directa retirada -> 410 Gone RFC 7807, sin invocar DepositoService
             mockMvc.perform(post("/api/v1/depositos")
                             .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(validDepositoJson()))
-                    .andExpect(status().isCreated());
+                    .andExpect(status().isGone())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(410))
+                    .andExpect(jsonPath("$.title").value("Endpoint retirado"))
+                    .andExpect(jsonPath("$.type").value("https://pj.ayacucho.gob.pe/errors/endpoint-deprecated"))
+                    .andExpect(jsonPath("$.instance").value("/api/v1/depositos"))
+                    .andExpect(jsonPath("$.mensaje").value(org.hamcrest.Matchers.containsString("ALTA_DEPOSITO")));
+
+            mockMvc.perform(post("/api/v1/depositos")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL))
+                    .andExpect(status().isGone())
+                    .andExpect(jsonPath("$.status").value(410));
+
+            verify(depositoService, org.mockito.Mockito.never()).registrar(any(), any(), any());
 
             // POST /api/v1/depositos/{id}/versiones retirado -> 410 Gone con body y sin body
             mockMvc.perform(post("/api/v1/depositos/1/versiones")
@@ -746,6 +762,134 @@ class JudicialControllersRbacSecurityTest {
     @Nested
     @DisplayName("6. SolicitudCambioController — Separación estricta DEPOSITO_REGISTRAR vs DEPOSITO_VALIDAR")
     class SolicitudCambioControllerRbacTests {
+
+        @Test
+        @DisplayName("TASK-77G: GET /{id} entrega la revisión con números de negocio y DNI enmascarado; sin autoridad -> 403/401")
+        void revisionSolicitud_serializaDatosDeRevisionYRespetaPermisos() throws Exception {
+            stubPersonalValidador();
+            stubAdministrador();
+            org.mockito.Mockito.reset(solicitudCambioService);
+            SolicitudCambioResponse revision = new SolicitudCambioResponse(
+                    310L, 710L, 20L, null, UUID.randomUUID(), null, TipoCambio.MODIFICACION_DEPOSITO,
+                    "{\"organoJurisdiccional\":\"2do Juzgado\",\"motivoCambio\":\"Cambio\"}", EstadoSolicitud.PENDIENTE,
+                    Instant.parse("2026-11-26T09:00:00Z"), null, null, null, null, null, null, null, null, null, 1, List.of(),
+                    "00100-2026-0-AYAC-JR-FA-01", "DEP-2026-0710", "{\"organoJurisdiccional\":\"1er Juzgado\"}",
+                    Boolean.TRUE, "Ana Rojas", "****6677");
+            when(solicitudCambioService.buscarPorId(eq(310L), any())).thenReturn(revision);
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/310").header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.numeroExpediente").value("00100-2026-0-AYAC-JR-FA-01"))
+                    .andExpect(jsonPath("$.numeroDeposito").value("DEP-2026-0710"))
+                    .andExpect(jsonPath("$.datosAnteriores").value("{\"organoJurisdiccional\":\"1er Juzgado\"}"))
+                    .andExpect(jsonPath("$.versionBaseVigente").value(true))
+                    .andExpect(jsonPath("$.beneficiarioDniEnmascarado").value("****6677"));
+
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/310").header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get("/api/v1/solicitudes-cambio/310"))
+                    .andExpect(status().isUnauthorized());
+            verify(solicitudCambioService, org.mockito.Mockito.times(1)).buscarPorId(eq(310L), any());
+            org.mockito.Mockito.reset(solicitudCambioService);
+        }
+
+        @Test
+        @DisplayName("TASK-77G: POST /{id}/aprobar ignora cualquier cuerpo enviado; solo se aprueban los datos persistidos")
+        void aprobar_ignoraDatosEnviadosDesdeElNavegador() throws Exception {
+            stubPersonalValidador();
+            org.mockito.Mockito.reset(solicitudCambioService);
+            SolicitudCambioResponse aprobada = new SolicitudCambioResponse(
+                    311L, 711L, 20L, null, UUID.randomUUID(), UUID.randomUUID(), TipoCambio.ALTA_DEPOSITO,
+                    "{\"numeroDeposito\":\"DEP-2026-0311\",\"monto\":100.00}", EstadoSolicitud.APROBADA,
+                    Instant.parse("2026-11-26T09:00:00Z"), Instant.parse("2026-11-26T09:05:00Z"), null);
+            when(solicitudCambioService.aprobar(eq(311L), any(), any(), any())).thenReturn(aprobada);
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/311/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"datosPropuestos\":\"{\\\"numeroDeposito\\\":\\\"DEP-MANIPULADO\\\",\\\"monto\\\":999999}\","
+                                    + "\"idUsuarioRegistra\":\"00000000-0000-4000-8000-000000000000\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.datosPropuestos").value(org.hamcrest.Matchers.containsString("DEP-2026-0311")))
+                    .andExpect(jsonPath("$.datosPropuestos").value(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.containsString("DEP-MANIPULADO"))));
+
+            // El servicio solo recibe el id de la ruta, la identidad del JWT, la IP y las autoridades.
+            verify(solicitudCambioService).aprobar(eq(311L), any(UUID.class), any(), any());
+            org.mockito.Mockito.verifyNoMoreInteractions(solicitudCambioService);
+            org.mockito.Mockito.reset(solicitudCambioService);
+        }
+
+        @Test
+        @DisplayName("TASK-77H: aprobar una ANULACION_DEPOSITO responde 422 con mensaje institucional; sin permiso, 403/401")
+        void aprobarAnulacion_suspendidaResponde422YRespetaPermisos() throws Exception {
+            stubPersonalValidador();
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.aprobar(eq(312L), any(), any(), any())).thenThrow(
+                    new pe.gob.pj.ayacucho.judicial.shared.exception.OperacionSuspendidaException(
+                            pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService
+                                    .MENSAJE_ANULACION_SUSPENDIDA));
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/312/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_VALIDADOR))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString(
+                            "temporalmente suspendida")))
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.containsString("Exception"))));
+            verify(solicitudCambioService).aprobar(eq(312L), any(UUID.class), any(), any());
+
+            // Este cambio no abre acceso: sin autoridad de validación ni token, el servicio no se invoca.
+            org.mockito.Mockito.reset(solicitudCambioService);
+            stubAdministrador();
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/312/aprobar")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio/312/aprobar"))
+                    .andExpect(status().isUnauthorized());
+            org.mockito.Mockito.verifyNoInteractions(solicitudCambioService);
+        }
+
+        @Test
+        @DisplayName("TASK-77J: registrar una ANULACION_DEPOSITO responde 422 con mensaje institucional; sin permiso, 403/401")
+        void registrarAnulacion_suspendidoResponde422YRespetaPermisos() throws Exception {
+            stubPersonalJudicial();
+            org.mockito.Mockito.reset(solicitudCambioService);
+            when(solicitudCambioService.registrar(any(), any(), any(), any())).thenThrow(
+                    new pe.gob.pj.ayacucho.judicial.shared.exception.OperacionSuspendidaException(
+                            pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService
+                                    .MENSAJE_REGISTRO_ANULACION_SUSPENDIDO));
+            String anulacion = "{\"idDeposito\":10,\"tipoCambio\":\"ANULACION_DEPOSITO\","
+                    + "\"datosPropuestos\":\"{\\\"motivo\\\":\\\"Duplicidad\\\"}\"}";
+
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_JUDICIAL)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(anulacion))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(422))
+                    .andExpect(jsonPath("$.detail").value(
+                            pe.gob.pj.ayacucho.judicial.change_request.service.SolicitudCambioService
+                                    .MENSAJE_REGISTRO_ANULACION_SUSPENDIDO))
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.containsString("Exception"))));
+            verify(solicitudCambioService).registrar(any(), any(UUID.class), any(), any());
+
+            // El bloqueo no abre acceso: sin autoridad de registro ni token, el servicio no se invoca.
+            org.mockito.Mockito.reset(solicitudCambioService);
+            stubAdministrador();
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .header("Authorization", "Bearer " + TOKEN_ADMIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(anulacion))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/solicitudes-cambio")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(anulacion))
+                    .andExpect(status().isUnauthorized());
+            org.mockito.Mockito.verifyNoInteractions(solicitudCambioService);
+        }
 
         @Test
         @DisplayName("ADMINISTRADOR recibe HTTP 403 en todos los endpoints de solicitudes de cambio")

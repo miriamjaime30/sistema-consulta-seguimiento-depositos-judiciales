@@ -68,7 +68,7 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     expect(styleTag?.textContent).toContain('.mobile-menu-btn')
   })
 
-  it('ADMINISTRADOR ve enlace Administración pero NO Área Judicial ni Trazabilidad de Reportes', () => {
+  it('ADMINISTRADOR ve enlace Administración pero NO Área Judicial ni Consultar expedientes', () => {
     vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
       id: '22222222-2222-4222-8222-222222222222',
       username: 'admin.test',
@@ -88,11 +88,10 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
 
     expect(screen.getByText('Administración')).toBeInTheDocument()
     expect(screen.queryByText('Área Judicial')).not.toBeInTheDocument()
-    expect(screen.queryByText('Trazabilidad de Reportes')).not.toBeInTheDocument()
-    expect(screen.queryByText('Consulta Ciudadana')).not.toBeInTheDocument()
+    expect(screen.queryByText('Consultar expedientes')).not.toBeInTheDocument()
   })
 
-  it('PERSONAL_JUDICIAL con REPORTE_CONSULTAR ve Área Judicial y Trazabilidad de Reportes pero NO Administración', () => {
+  it('PERSONAL_JUDICIAL con REPORTE_CONSULTAR ve Área Judicial y Consultar expedientes pero NO Administración', () => {
     vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
       id: '11111111-1111-4111-8111-111111111111',
       username: 'operador.test',
@@ -111,11 +110,11 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     )
 
     expect(screen.getByText('Área Judicial')).toBeInTheDocument()
-    expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
+    expect(screen.getByText('Consultar expedientes')).toBeInTheDocument()
     expect(screen.queryByText('Administración')).not.toBeInTheDocument()
   })
 
-  it('PERSONAL_VALIDADOR con permisos granulares ve Área Judicial y Trazabilidad de Reportes sin Administración', () => {
+  it('PERSONAL_VALIDADOR con permisos granulares ve Área Judicial y Consultar expedientes sin Administración', () => {
     vi.spyOn(authService, 'getCurrentUser').mockReturnValue({
       id: '44444444-4444-4444-8444-444444444444',
       username: 'validador.test',
@@ -134,7 +133,7 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     )
 
     expect(screen.getByText('Área Judicial')).toBeInTheDocument()
-    expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
+    expect(screen.getByText('Consultar expedientes')).toBeInTheDocument()
     expect(screen.queryByText('Administración')).not.toBeInTheDocument()
   })
 
@@ -157,6 +156,6 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     )
 
     expect(screen.queryByText('Área Judicial')).not.toBeInTheDocument()
-    expect(screen.getByText('Trazabilidad de Reportes')).toBeInTheDocument()
+    expect(screen.getByText('Consultar expedientes')).toBeInTheDocument()
   })
 })

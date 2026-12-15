@@ -48,14 +48,13 @@ export const DepositoVerificacionCard: React.FC<DepositoVerificacionCardProps> =
 
       {verificado ? (
         <p style={{ margin: '0 0 0.85rem', fontSize: '0.9rem', lineHeight: 1.5, color: 'var(--pj-slate)' }}>
-          La versión vigente de este depósito registra última verificación el{' '}
+          Este depósito registra su última verificación documental el{' '}
           <strong>{formatFechaPortal(deposito.fechaUltimaVerificacion, true)}</strong>.
         </p>
       ) : (
         <p style={{ margin: '0 0 0.85rem', fontSize: '0.9rem', lineHeight: 1.5, color: 'var(--pj-slate)' }}>
-          <strong>No existe una verificación registrada</strong> para este depósito (<code>fechaUltimaVerificacion</code>{' '}
-          ausente). Las fechas de registro, publicación de versión o aprobación administrativa se muestran únicamente con
-          fines informativos y no acreditan verificación presencial o validación externa.
+          <strong>Este depósito aún no registra una verificación documental.</strong> Las fechas de registro,
+          actualización de datos o aprobación son informativas y no acreditan una verificación presencial.
         </p>
       )}
 
@@ -67,13 +66,7 @@ export const DepositoVerificacionCard: React.FC<DepositoVerificacionCardProps> =
           </dd>
         </div>
         <div className="pj-portal-kv">
-          <dt className="pj-portal-kv-label">Versión Vigente</dt>
-          <dd className="pj-portal-kv-value" style={{ margin: 0 }}>
-            {deposito.idVersionVigente ? `#${deposito.idVersionVigente}` : 'No registrada'}
-          </dd>
-        </div>
-        <div className="pj-portal-kv">
-          <dt className="pj-portal-kv-label">Publicación de Versión</dt>
+          <dt className="pj-portal-kv-label">Fecha de actualización de datos</dt>
           <dd className="pj-portal-kv-value" style={{ margin: 0 }}>
             {formatFechaPortal(deposito.fechaPublicacionVersion, true)}
           </dd>

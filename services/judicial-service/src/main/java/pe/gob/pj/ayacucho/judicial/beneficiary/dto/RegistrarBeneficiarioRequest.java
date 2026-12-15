@@ -1,6 +1,7 @@
 package pe.gob.pj.ayacucho.judicial.beneficiary.dto;
 
 import jakarta.validation.constraints.*;
+import pe.gob.pj.ayacucho.judicial.shared.validation.ValidacionTextoJudicial;
 
 /**
  * DTO de entrada para registrar un beneficiario judicial.
@@ -14,16 +15,22 @@ public record RegistrarBeneficiarioRequest(
 
     @NotBlank(message = "Los nombres son obligatorios")
     @Size(max = 100, message = "Los nombres no pueden superar 100 caracteres")
+    @Pattern(regexp = ValidacionTextoJudicial.PATRON_NOMBRE_PERSONA,
+        message = "Los nombres solo pueden contener letras, espacios, apóstrofos, guiones y puntos")
     String nombres,
 
     @NotBlank(message = "Los apellidos son obligatorios")
     @Size(max = 100, message = "Los apellidos no pueden superar 100 caracteres")
+    @Pattern(regexp = ValidacionTextoJudicial.PATRON_NOMBRE_PERSONA,
+        message = "Los apellidos solo pueden contener letras, espacios, apóstrofos, guiones y puntos")
     String apellidos,
 
     @Size(max = 20, message = "El teléfono no puede superar 20 caracteres")
+    @Pattern(regexp = "^$|" + ValidacionTextoJudicial.PATRON_TELEFONO,
+        message = "El teléfono debe tener entre 6 y 15 dígitos (puede iniciar con + y usar espacios o guiones)")
     String telefono,
 
-    @Email(message = "El correo electrónico no es válido")
+    @Email(regexp = ".+@[^@\\s]+\\.[^@\\s]+", message = "El correo electrónico no es válido")
     @Size(max = 150, message = "El correo no puede superar 150 caracteres")
     String correo,
 

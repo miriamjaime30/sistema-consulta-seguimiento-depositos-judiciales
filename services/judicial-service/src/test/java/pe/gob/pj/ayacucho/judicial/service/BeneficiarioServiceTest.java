@@ -63,6 +63,26 @@ class BeneficiarioServiceTest {
     }
 
     @Test
+    @DisplayName("TASK-UX-03C (D4): la dirección opcional se valida con la regla del formulario; vacía o habitual se admite")
+    void registrar_direccionConSimbolosNoPermitidos_rechazaSinPersistir() {
+        RegistrarBeneficiarioRequest conSimbolos = new RegistrarBeneficiarioRequest(
+            "TESTDNI1", "Juan", "Pérez Quispe", null, null, "Jr. Lima <script>");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> beneficiarioService.registrar(conSimbolos, idUsuario, "127.0.0.1"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("direccion");
+        verify(beneficiarioRepository, org.mockito.Mockito.never()).save(any());
+
+        when(beneficiarioRepository.findByDni("TESTDNI1")).thenReturn(Optional.empty());
+        when(beneficiarioRepository.save(any(Beneficiario.class))).thenReturn(beneficiarioPersistido);
+        for (String valida : new String[] {null, "   ", "Mz. B Lt. 5, Urb. San Juan N.° 12 - Dpto. 3/A"}) {
+            beneficiarioService.registrar(new RegistrarBeneficiarioRequest(
+                "TESTDNI1", "Juan", "Pérez Quispe", null, null, valida), idUsuario, "127.0.0.1");
+        }
+        verify(beneficiarioRepository, org.mockito.Mockito.times(3)).save(any(Beneficiario.class));
+    }
+
+    @Test
     @DisplayName("Registrar beneficiario con DNI nuevo debe persistir y registrar auditoría")
     void registrar_dniNuevo_persisteYAudita() {
         when(beneficiarioRepository.findByDni("TESTDNI1")).thenReturn(Optional.empty());
