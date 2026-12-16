@@ -8,6 +8,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import pe.gob.pj.ayacucho.judicial.audit.domain.AuditoriaJudicial;
 import pe.gob.pj.ayacucho.judicial.audit.repository.AuditoriaJudicialRepository;
@@ -63,9 +64,12 @@ import java.util.UUID;
  *   <li>Transparencia de verificación: dado que ningún flujo de producción acredita actualmente {@code fecha_ultima_verificacion},
  *       no se acepta una fecha no nula sin origen acreditado y se informa {@code verificado=false}, {@code fechaUltimaVerificacion=null}.</li>
  * </ul>
+ * Cada consulta corre en una transacción de solo lectura {@code REPEATABLE READ}: la versión vigente y su acreditación
+ * se leen con varias sentencias, y todas deben ver la misma instantánea. Con {@code READ COMMITTED}, una aprobación
+ * confirmada entre ambas lecturas hacía que la versión anterior no pudiera acreditarse y el portal respondía 404.
  */
 @Service
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class PortalBeneficiarioConsultaService {
 
     @Value("${app.reportes.pdf.max-candidatos:2500}")
