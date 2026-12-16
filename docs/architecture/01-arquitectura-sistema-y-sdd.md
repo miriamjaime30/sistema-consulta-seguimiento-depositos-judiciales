@@ -3,6 +3,7 @@
 **Sistema:** Sistema Web de Consulta y Seguimiento de Depósitos Judiciales (**SCS**) — Corte Superior de Justicia de Ayacucho  
 **Base verificada:** rama `main`, commit `9227e35` (tras la fusión de M1/PR #4 y M2/PR #5); el contenido descrito no cambia en `cf860d8` (PR #6, solo scripts k6).  
 **Alcance documental:** Arquitectura implementada realmente en código fuente, distinguiendo explícitamente componentes **implementados**, **parciales** y **planificados/pendientes**.  
+**Specs SDD por módulo (requirements → design → tasks):** [`specs/`](../../specs/README.md).  
 **Origen del SDD (*as-built*):** el diseño original, previo al desarrollo, es [Documento_Original_v0.docx](../Documento_Original_v0.docx) (requisitos `RF-01..RF-40`, `RNF-01..RNF-20`, casos de uso `CU-01..CU-40`, criterios de aceptación, modelo de datos y diagramas de diseño). Este SDD (documentos `01..04`) se **consolidó a posteriori a partir de ese diseño y del código implementado**; no afirma que su contenido existiera tal cual antes del desarrollo. La trazabilidad requisito → diseño → implementación → verificación está en [04 — Trazabilidad de requisitos](./04-trazabilidad-requisitos.md) (§3), y la comparación entre el diseño original y lo construido, junto con los criterios de aceptación, en sus §7 y §8.
 
 ---
