@@ -75,6 +75,7 @@ class BootstrapAdminPasswordFileReaderTest {
     void rejectsInvalidUtf8() throws IOException {
         Path file = dir.resolve("latin1");
         Files.write(file, new byte[]{'c', 'l', 'a', 'v', (byte) 0xE9, 'x'});
+        restrictToOwner(file);
         assertInvalid(() -> reader.read(file.toString()), "UTF-8");
     }
 
@@ -109,6 +110,14 @@ class BootstrapAdminPasswordFileReaderTest {
     private Path write(String name, String content) throws IOException {
         Path file = dir.resolve(name);
         Files.writeString(file, content, StandardCharsets.UTF_8);
+        return restrictToOwner(file);
+    }
+
+    /** En POSIX deja el archivo en 0600, como un secreto real; así las pruebas no dependen del umask del sistema. */
+    static Path restrictToOwner(Path file) throws IOException {
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        }
         return file;
     }
 

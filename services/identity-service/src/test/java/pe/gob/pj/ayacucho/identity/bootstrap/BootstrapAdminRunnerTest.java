@@ -121,7 +121,7 @@ class BootstrapAdminRunnerTest {
     private Path secretFile() throws IOException {
         Path file = dir.resolve("admin_password");
         Files.writeString(file, PASSWORD + "\n");
-        return file;
+        return BootstrapAdminPasswordFileReaderTest.restrictToOwner(file);
     }
 
     private static BootstrapAdminProperties props(String passwordFile) {

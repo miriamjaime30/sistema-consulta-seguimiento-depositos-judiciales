@@ -7,6 +7,7 @@ import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.boot.logging.LoggingSystem;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -89,6 +90,11 @@ class BootstrapAdminPostgresIntegrationTest {
 
     @BeforeAll
     static void setUp() throws Exception {
+        // Otras clases de prueba del mismo JVM dejan inicializado el sistema de logs con su propia consola; sin
+        // reiniciarlo, el primer contexto de esta clase no se registra en la salida capturada (firstRun… quedaba
+        // vacío en CI). Es lo mismo que hace Spring Boot al cerrar cada contexto antes del siguiente.
+        LoggingSystem.get(BootstrapAdminPostgresIntegrationTest.class.getClassLoader()).cleanUp();
+
         passwordFile = secretsDir.resolve("bootstrap_admin_password");
         Files.writeString(passwordFile, PASSWORD + "\n");
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
