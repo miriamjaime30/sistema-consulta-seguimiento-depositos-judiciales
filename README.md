@@ -55,7 +55,7 @@ Navegador ──HTTPS──> Caddy ──> React SPA (nginx)
 
 - **1 259 pruebas automatizadas** (1 139 backend, 120 frontend), incluidas pruebas de integración con Testcontainers. Se ejecutan en cada cambio con GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)).
 - **Pruebas E2E** con Playwright contra el entorno desplegado ([`e2e.yml`](.github/workflows/e2e.yml)).
-- **Pruebas de carga k6** de 5 a 100 usuarios virtuales: 102 948 solicitudes sin errores, p95 entre 35,9 y 50,5 ms ([`docs/k6`](docs/k6)).
+- **Pruebas de carga k6** de 5 a 100 usuarios virtuales: 102 948 solicitudes sin errores, p95 entre 35,9 y 50,5 ms (ver el [informe final](docs/informe-final-proyecto.md) y [`performance/k6/`](performance/k6)).
 - Trazabilidad de los 60 requisitos en [`docs/architecture/04-trazabilidad-requisitos.md`](docs/architecture/04-trazabilidad-requisitos.md).
 
 ## Ejecución local
