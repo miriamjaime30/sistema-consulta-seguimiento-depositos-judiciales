@@ -1,0 +1,39 @@
+# ═══════════════════════════════════════════════════════════════════
+# SCS — Ajuste de memoria para una VM pequeña (4 GB de RAM + 4 GB de swap)
+# ═══════════════════════════════════════════════════════════════════
+# Se aplica encima de compose.demo.yaml:
+#   docker compose -f compose.demo.yaml -f compose.vm-4gb.yaml --env-file demo.env up -d
+# Pensado para Azure Standard_B2als_v2 (2 vCPU, 4 GiB), elegido por costo con
+# crédito de Azure for Students. Suma de límites ≈ 3,4 GB.
+# Las JVM usan SerialGC y JIT C1 (menos memoria fuera del heap); suficiente
+# para una demostración académica con pocos usuarios concurrentes.
+# ═══════════════════════════════════════════════════════════════════
+
+x-jvm-small: &jvm-small
+  JAVA_TOOL_OPTIONS: "-XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:ReservedCodeCacheSize=48m -XX:MaxMetaspaceSize=160m"
+
+services:
+  postgres:
+    mem_limit: 512m
+  redis:
+    mem_limit: 96m
+  identity-service:
+    environment:
+      <<: *jvm-small
+    mem_limit: 512m
+  judicial-service:
+    environment:
+      <<: *jvm-small
+    mem_limit: 640m
+  reports-service:
+    environment:
+      <<: *jvm-small
+    mem_limit: 512m
+  api-gateway:
+    environment:
+      <<: *jvm-small
+    mem_limit: 400m
+  identity-bootstrap:
+    environment:
+      <<: *jvm-small
+    mem_limit: 400m

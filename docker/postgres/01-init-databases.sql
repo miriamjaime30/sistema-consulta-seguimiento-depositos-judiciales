@@ -13,56 +13,56 @@
 \getenv IDENTITY_ADMIN_PASS IDENTITY_DB_ADMIN_PASSWORD
 \if :{?IDENTITY_ADMIN_PASS}
 \else
-  \echo 'ERROR: Required environment variable IDENTITY_DB_ADMIN_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable IDENTITY_DB_ADMIN_PASSWORD is missing.'; END $$;
 \endif
 \getenv IDENTITY_APP_PASS IDENTITY_DB_PASSWORD
 \if :{?IDENTITY_APP_PASS}
 \else
-  \echo 'ERROR: Required environment variable IDENTITY_DB_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable IDENTITY_DB_PASSWORD is missing.'; END $$;
 \endif
 \getenv JUDICIAL_ADMIN_PASS JUDICIAL_DB_ADMIN_PASSWORD
 \if :{?JUDICIAL_ADMIN_PASS}
 \else
-  \echo 'ERROR: Required environment variable JUDICIAL_DB_ADMIN_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable JUDICIAL_DB_ADMIN_PASSWORD is missing.'; END $$;
 \endif
 \getenv JUDICIAL_APP_PASS JUDICIAL_DB_PASSWORD
 \if :{?JUDICIAL_APP_PASS}
 \else
-  \echo 'ERROR: Required environment variable JUDICIAL_DB_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable JUDICIAL_DB_PASSWORD is missing.'; END $$;
 \endif
 \getenv REPORTS_ADMIN_PASS REPORTS_DB_ADMIN_PASSWORD
 \if :{?REPORTS_ADMIN_PASS}
 \else
-  \echo 'ERROR: Required environment variable REPORTS_DB_ADMIN_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable REPORTS_DB_ADMIN_PASSWORD is missing.'; END $$;
 \endif
 \getenv REPORTS_MIGRATOR_PASS REPORTS_DB_MIGRATOR_PASSWORD
 \if :{?REPORTS_MIGRATOR_PASS}
 \else
-  \echo 'ERROR: Required environment variable REPORTS_DB_MIGRATOR_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable REPORTS_DB_MIGRATOR_PASSWORD is missing.'; END $$;
 \endif
 \getenv REPORTS_APP_PASS REPORTS_DB_PASSWORD
 \if :{?REPORTS_APP_PASS}
 \else
-  \echo 'ERROR: Required environment variable REPORTS_DB_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable REPORTS_DB_PASSWORD is missing.'; END $$;
 \endif
 \getenv NOTIFICATIONS_ADMIN_PASS NOTIFICATIONS_DB_ADMIN_PASSWORD
 \if :{?NOTIFICATIONS_ADMIN_PASS}
 \else
-  \echo 'ERROR: Required environment variable NOTIFICATIONS_DB_ADMIN_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable NOTIFICATIONS_DB_ADMIN_PASSWORD is missing.'; END $$;
 \endif
 \getenv NOTIFICATIONS_APP_PASS NOTIFICATIONS_DB_PASSWORD
 \if :{?NOTIFICATIONS_APP_PASS}
 \else
-  \echo 'ERROR: Required environment variable NOTIFICATIONS_DB_PASSWORD is missing.'
-  \quit 3
+  -- Error SQL explícito: con ON_ERROR_STOP=1 (docker-entrypoint.sh) psql termina con código 3.
+  DO $$ BEGIN RAISE EXCEPTION 'Required environment variable NOTIFICATIONS_DB_PASSWORD is missing.'; END $$;
 \endif
 -- --------------------------------------------------------------------
 -- 1. Creación de Roles de Administración (DDL/Flyway) y Aplicación (DML)

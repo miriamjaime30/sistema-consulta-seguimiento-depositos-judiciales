@@ -125,7 +125,9 @@ describe('TASK-90 U2: Encabezado y pie de página institucionales', () => {
 
     expect(container.textContent ?? '').not.toMatch(/prototipo académico/i)
     expect(container.textContent).toMatch(/no autoriza cobros bancarios/)
-    expect(screen.getByText(/© 2026 Corte Superior de Justicia de Ayacucho/)).toBeInTheDocument()
+    expect(screen.getByText('Proyecto académico SCS · 2026')).toBeInTheDocument()
+    expect(container.textContent ?? '').not.toMatch(/©|Poder Judicial|Corte Superior/)
+    expect(container.querySelector('img')).toBeNull()
     expect(screen.getByText('Protección de la información')).toBeInTheDocument()
     expect(screen.getByText('Versión 1.0.1')).toBeInTheDocument()
     expect(container.textContent ?? '').not.toMatch(TERMINOS_TECNICOS)
@@ -137,7 +139,7 @@ describe('TASK-90 U2: Encabezado y pie de página institucionales', () => {
     expect(screen.getByRole('link', { name: 'Consultar expedientes' })).toHaveAttribute('href', '/seguimiento')
     expect(container.textContent ?? '').not.toMatch(/prototipo académico/i)
     expect(screen.getByRole('link', { name: 'Iniciar sesión' })).toHaveAttribute('href', '/login')
-    expect(container.textContent ?? '').not.toMatch(/Consulta Ciudadana|Trazabilidad de Reportes|Acceso Institucional/)
+    expect(container.textContent ?? '').not.toMatch(/Consulta Ciudadana|Trazabilidad de Reportes|Acceso al sistema/)
   })
 
   it('el menú móvil usa la misma denominación «Consultar expedientes»', () => {
@@ -150,12 +152,12 @@ describe('TASK-90 U2: Encabezado y pie de página institucionales', () => {
     expect(within(menuMovil).getByRole('link', { name: 'Consultar expedientes' })).toHaveAttribute('href', '/seguimiento')
   })
 
-  it('el respaldo del logotipo no expone rutas internas de archivos', () => {
-    renderConSesion(<Header />, null)
+  it('el icono del encabezado es decorativo y no expone rutas internas de archivos', () => {
+    const { container } = renderConSesion(<Header />, null)
 
-    fireEvent.error(screen.getByRole('img', { name: /Escudo Oficial del Poder Judicial del Perú/i }))
-    const respaldo = screen.getByTestId('institutional-logo-fallback')
-    expect(respaldo).toHaveAttribute('title', 'Corte Superior de Justicia de Ayacucho')
-    expect(respaldo.getAttribute('title')).not.toMatch(/frontend|public|assets|\.png|pendiente/i)
+    const icono = screen.getByTestId('app-icon-slot')
+    expect(icono).toHaveAttribute('aria-hidden', 'true')
+    expect(icono.getAttribute('title')).toBeNull()
+    expect(container.innerHTML).not.toMatch(/frontend\/|public\/|\/assets\/|\.png/i)
   })
 })

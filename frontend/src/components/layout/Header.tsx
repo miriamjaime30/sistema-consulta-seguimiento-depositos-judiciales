@@ -23,7 +23,6 @@ export const Header: React.FC = () => {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [imgError, setImgError] = useState(false)
 
   const handleLogout = () => {
     logout()
@@ -50,7 +49,7 @@ export const Header: React.FC = () => {
 
   return (
     <header style={{ borderBottom: '1px solid var(--pj-border)', backgroundColor: 'var(--pj-paper)' }}>
-      {/* Barra superior de advertencia académica e identidad institucional */}
+      {/* Barra superior de identidad del prototipo académico (sin atribución institucional) */}
       <div
         className="pj-header-strip"
         style={{
@@ -68,10 +67,10 @@ export const Header: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Landmark size={14} style={{ color: '#d1cbc0' }} aria-hidden="true" />
           <span style={{ fontWeight: 600, letterSpacing: '0.02em' }}>
-            PODER JUDICIAL DEL PERÚ
+            PROYECTO ACADÉMICO SCS
           </span>
           <span style={{ color: '#88909c' }} aria-hidden="true">|</span>
-          <span style={{ color: '#d1cbc0' }}>Corte Superior de Justicia de Ayacucho</span>
+          <span style={{ color: '#d1cbc0' }}>Entorno de demostración con datos sintéticos</span>
         </div>
 
       </div>
@@ -79,7 +78,7 @@ export const Header: React.FC = () => {
       {/* Cabecera Principal */}
       <div className="container" style={{ paddingBlock: '0.9rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-          {/* Contenedor institucional (logotipo oficial cuando esté disponible, sin distorsión ni filtros) */}
+          {/* Identidad neutral del prototipo: icono genérico, sin escudos ni logotipos institucionales */}
           <Link
             to="/"
             style={{
@@ -91,49 +90,22 @@ export const Header: React.FC = () => {
             }}
           >
             <div
-              data-testid="institutional-logo-slot"
+              data-testid="app-icon-slot"
+              aria-hidden="true"
               style={{
-                minWidth: '60px',
-                height: '48px',
+                width: '42px',
+                height: '42px',
+                borderRadius: 'var(--radius-sm)',
+                backgroundColor: 'var(--pj-crimson-tint)',
+                border: '1px solid var(--pj-border)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                color: 'var(--pj-crimson)',
                 flexShrink: 0,
               }}
             >
-              {!imgError ? (
-                <img
-                  src="/assets/logo-pj.png"
-                  alt="Escudo Oficial del Poder Judicial del Perú"
-                  style={{
-                    maxHeight: '48px',
-                    maxWidth: '72px',
-                    width: 'auto',
-                    height: 'auto',
-                    objectFit: 'contain',
-                    display: 'block',
-                  }}
-                  onError={() => setImgError(true)}
-                />
-              ) : (
-                <div
-                  data-testid="institutional-logo-fallback"
-                  title="Corte Superior de Justicia de Ayacucho"
-                  style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: 'var(--radius-sm)',
-                    backgroundColor: 'var(--pj-crimson-tint)',
-                    border: '1px solid var(--pj-border)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--pj-crimson)',
-                  }}
-                >
-                  <Landmark size={24} aria-hidden="true" />
-                </div>
-              )}
+              <Landmark size={24} aria-hidden="true" />
             </div>
 
             <div>
@@ -156,7 +128,7 @@ export const Header: React.FC = () => {
                   letterSpacing: '0.02em',
                 }}
               >
-                Distrito Judicial de Ayacucho • Plataforma Digital
+                Entorno de demostración • Datos sintéticos
               </div>
             </div>
           </Link>
@@ -277,7 +249,7 @@ export const Header: React.FC = () => {
                   type="button"
                   onClick={handleLogout}
                   className="pj-btn pj-btn-secondary pj-btn-sm"
-                  title="Cerrar sesión institucional"
+                  title="Cerrar sesión"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                 >
                   <LogOut size={14} aria-hidden="true" />

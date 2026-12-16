@@ -18,6 +18,19 @@ spring:
   flyway:
     enabled: false
 
+  # Caché en memoria: las pruebas no necesitan Redis (igual que el valor por defecto del principal).
+  cache:
+    type: simple
+  data:
+    redis:
+      repositories:
+        enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false
+
 security:
   jwt:
     issuer: "https://pj.ayacucho.gob.pe/identity"

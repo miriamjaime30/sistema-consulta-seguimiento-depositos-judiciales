@@ -1,0 +1,99 @@
+# ═══════════════════════════════════════════════════════════════════
+# Caddy — borde público de la demo académica SCS
+# ═══════════════════════════════════════════════════════════════════
+# Variables (entorno del contenedor):
+#   SCS_SITE_ADDRESS        dominio público (HTTPS automático con ACME), p. ej. demo.ejemplo.org
+#   SCS_GATEWAY_UPSTREAM    api-gateway:8080
+#   SCS_FRONTEND_UPSTREAM   frontend:8080
+# IP del cliente: Caddy es el primer salto y NO tiene trusted_proxies, así que {remote_host} es
+# siempre la IP del par TCP; las cabeceras X-Forwarded-For/X-Real-IP del cliente no la alteran.
+# Caddy reemplaza X-Real-IP con esa IP; el gateway la reenvía y identity la usa (RemoteIpValve).
+# ═══════════════════════════════════════════════════════════════════
+{
+	# Sin API de administración (puerto 2019): la configuración cambia reiniciando el contenedor.
+	admin off
+}
+
+# Cabeceras de seguridad comunes a respuestas normales y de error. El bloque borra Server, así que
+# Caddy lo aplica en diferido y no alcanza a las respuestas de error (p. ej. el 429 de rate_limit):
+# por eso también se importa en handle_errors.
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		X-Robots-Tag "noindex, nofollow"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Primero en modo informe; se pasa a Content-Security-Policy tras un recorrido sin violaciones.
+		Content-Security-Policy-Report-Only "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+		-Server
+	}
+}
+
+{$SCS_SITE_ADDRESS} {
+	encode zstd gzip
+
+	request_body {
+		max_size 2MB
+	}
+
+	import security_headers
+
+	# Endpoints internos nunca expuestos: actuator (en cualquier nivel) y JWKS.
+	@blocked {
+		path /actuator /actuator/* /.well-known/* /api/*/actuator /api/*/actuator/*
+	}
+
+	# route conserva el orden escrito: bloqueo, límite de peticiones y después el proxy.
+	route {
+		respond @blocked 404
+
+		rate_limit {
+			zone scs_login {
+				match {
+					method POST
+					path /api/v1/auth/login
+				}
+				key {remote_host}
+				window 1m
+				events 10
+				ipv6_prefix 64
+			}
+			zone scs_refresh {
+				match {
+					method POST
+					path /api/v1/auth/refresh
+				}
+				key {remote_host}
+				window 1m
+				events 30
+				ipv6_prefix 64
+			}
+			zone scs_recovery {
+				match {
+					method POST
+					path /api/v1/auth/password-recovery/*
+				}
+				key {remote_host}
+				window 15m
+				events 5
+				ipv6_prefix 64
+			}
+		}
+
+		# Sin handle_path: se conserva el prefijo /api/v1 que esperan las rutas del gateway.
+		reverse_proxy /api/* {$SCS_GATEWAY_UPSTREAM} {
+			header_up X-Real-IP {remote_host}
+		}
+
+		reverse_proxy {$SCS_FRONTEND_UPSTREAM}
+	}
+
+	# Errores generados por Caddy (429 del límite, 502/504 si un upstream cae): mismas cabeceras, sin
+	# cuerpo con detalles internos; el estado es el del error y Retry-After se conserva.
+	handle_errors {
+		import security_headers
+		respond "" {err.status_code}
+	}
+}

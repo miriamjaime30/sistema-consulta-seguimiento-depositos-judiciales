@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Sparkles, Shield, KeyRound } from 'lucide-react'
+import { Sparkles, Shield, KeyRound, Landmark } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { authService } from '../services/auth.service'
 import { Input } from '../components/common/Input'
@@ -117,36 +117,32 @@ export const LoginPage: React.FC = () => {
       <div className="pj-card" style={{ padding: '2.5rem 2rem' }}>
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
           <div
-            data-testid="login-logo-slot"
+            data-testid="login-icon-slot"
+            aria-hidden="true"
             style={{
               margin: '0 auto 1.25rem',
+              width: '64px',
+              height: '64px',
+              borderRadius: 'var(--radius-sm)',
+              backgroundColor: 'var(--pj-crimson-tint)',
+              border: '1px solid var(--pj-border)',
+              color: 'var(--pj-crimson)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <img
-              src="/assets/logo-pj.png"
-              alt="Escudo Oficial del Poder Judicial del Perú"
-              style={{
-                maxHeight: '88px',
-                maxWidth: '140px',
-                width: 'auto',
-                height: 'auto',
-                objectFit: 'contain',
-                display: 'block',
-              }}
-            />
+            <Landmark size={34} />
           </div>
 
           <div style={{ fontSize: '0.8rem', color: 'var(--pj-slate-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-            Poder Judicial del Perú
+            Demostración académica
           </div>
           <h1 style={{ fontSize: '1.45rem', marginTop: '0.25rem' }}>
-            Acceso Institucional
+            Acceso al sistema
           </h1>
           <p style={{ fontSize: '0.875rem', marginTop: '0.35rem' }}>
-            Corte Superior de Justicia de Ayacucho
+            Prototipo SCS con datos sintéticos
           </p>
         </div>
 

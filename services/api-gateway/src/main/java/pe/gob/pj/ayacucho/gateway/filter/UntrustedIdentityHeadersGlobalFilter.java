@@ -61,14 +61,14 @@ public class UntrustedIdentityHeadersGlobalFilter implements GlobalFilter, Order
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        boolean hasUntrusted = exchange.getRequest().getHeaders().keySet().stream()
+        boolean hasUntrusted = exchange.getRequest().getHeaders().headerNames().stream()
                 .anyMatch(UntrustedIdentityHeadersGlobalFilter::isUntrustedHeader);
 
         if (!hasUntrusted) {
             return chain.filter(exchange);
         }
 
-        List<String> removedForLog = exchange.getRequest().getHeaders().keySet().stream()
+        List<String> removedForLog = exchange.getRequest().getHeaders().headerNames().stream()
                 .filter(UntrustedIdentityHeadersGlobalFilter::isUntrustedHeader)
                 .toList();
 
@@ -81,7 +81,7 @@ public class UntrustedIdentityHeadersGlobalFilter implements GlobalFilter, Order
 
         ServerHttpRequest sanitizedRequest = exchange.getRequest().mutate()
                 .headers(headers -> {
-                    List<String> keysToRemove = headers.keySet().stream()
+                    List<String> keysToRemove = headers.headerNames().stream()
                             .filter(UntrustedIdentityHeadersGlobalFilter::isUntrustedHeader)
                             .toList();
                     keysToRemove.forEach(headers::remove);

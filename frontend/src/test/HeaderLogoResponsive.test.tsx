@@ -10,8 +10,8 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
     vi.restoreAllMocks()
   })
 
-  it('debe configurar atributos accesibles y preservación de proporción sin filtros para /assets/logo-pj.png', () => {
-    render(
+  it('usa un icono genérico decorativo, sin imágenes ni escudos institucionales', () => {
+    const { container } = render(
       <MemoryRouter>
         <AuthProvider>
           <Header />
@@ -19,14 +19,15 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
       </MemoryRouter>
     )
 
-    const img = screen.getByRole('img', { name: /Escudo Oficial del Poder Judicial del Perú/i })
-    expect(img).toHaveAttribute('src', '/assets/logo-pj.png')
-    expect(img).toHaveStyle({ objectFit: 'contain', width: 'auto', height: 'auto' })
-    expect(img.style.filter).toBe('')
+    const slot = screen.getByTestId('app-icon-slot')
+    expect(slot).toHaveAttribute('aria-hidden', 'true')
+    expect(slot.querySelector('svg')).not.toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.queryByRole('img', { name: /Escudo/i })).not.toBeInTheDocument()
   })
 
-  it('debe mostrar respaldo limpio sin imagen rota cuando falta logo-pj.png', () => {
-    render(
+  it('identifica el proyecto académico sin atribuciones institucionales', () => {
+    const { container } = render(
       <MemoryRouter>
         <AuthProvider>
           <Header />
@@ -34,11 +35,9 @@ describe('Header: Visualización del Logotipo, Navegación RBAC y Comportamiento
       </MemoryRouter>
     )
 
-    const img = screen.getByRole('img', { name: /Escudo Oficial del Poder Judicial del Perú/i })
-    fireEvent.error(img)
-
-    expect(screen.getByTestId('institutional-logo-fallback')).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: /Escudo Oficial/i })).not.toBeInTheDocument()
+    expect(screen.getByText('PROYECTO ACADÉMICO SCS')).toBeInTheDocument()
+    expect(screen.getByText('Entorno de demostración • Datos sintéticos')).toBeInTheDocument()
+    expect(container.textContent ?? '').not.toMatch(/Poder Judicial|Corte Superior|Distrito Judicial de Ayacucho/i)
   })
 
   it('debe alternar menú móvil de forma accesible y declarar breakpoint responsive <= 820px', () => {

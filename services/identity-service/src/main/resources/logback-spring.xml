@@ -10,6 +10,15 @@
         </root>
     </springProfile>
 
+    <!-- Comando bootstrap-admin sin prod ni dev: consola legible para que el operador vea el resultado
+         (con prod,bootstrap-admin se usa el JSON de prod; con dev,bootstrap-admin, la consola de dev) -->
+    <springProfile name="bootstrap-admin &amp; !prod &amp; !dev">
+        <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
     <!-- Perfil prod: JSON estructurado hacia stdout para Loki (DT-10) -->
     <springProfile name="prod">
         <appender name="JSON_STDOUT" class="ch.qos.logback.core.ConsoleAppender">

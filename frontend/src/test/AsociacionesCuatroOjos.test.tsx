@@ -519,7 +519,7 @@ describe('Asociaciones y Validación Cuatro Ojos — RBAC y Flujo Completo (TASK
     fireEvent.click(screen.getByRole('button', { name: /Consultar asociaciones/i }))
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Acceso Institucional/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /Acceso al sistema/i })).toBeInTheDocument()
     })
     viewB.unmount()
   })

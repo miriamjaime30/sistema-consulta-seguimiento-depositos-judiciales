@@ -6,58 +6,66 @@ spring:
     name: api-gateway
   cloud:
     gateway:
-      httpclient:
-        connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:3000}
-        response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:5s}
-      routes:
-        # 1. Identity Service - JWKS público
-        - id: identity-service-jwks
-          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/.well-known/jwks.json
-            - Method=GET
+      # Spring Cloud Gateway 5 (Spring Cloud 2025.1): las propiedades del servidor reactivo viven bajo
+      # spring.cloud.gateway.server.webflux. Las cabeceras X-Forwarded-*/Forwarded entrantes solo se aceptan
+      # desde spring.cloud.gateway.server.webflux.trusted-proxies (CVE-2025-41235) y, aun así, de la lista
+      # X-Forwarded-For solo se conservan las entradas de confianza: la IP pública del cliente no viaja por ahí.
+      # La IP original llega en X-Real-IP, que fija Caddy y este gateway reenvía sin cambios (ver
+      # deploy/demo/README.md). Sin trusted-proxies, el X-Forwarded-For del cliente se descarta.
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:3000}
+            response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:5s}
+          routes:
+            # 1. Identity Service - JWKS público
+            - id: identity-service-jwks
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/.well-known/jwks.json
+                - Method=GET
 
-        # 2. Identity Service - Autenticación (/login, /refresh públicos; /logout protegido)
-        - id: identity-service-auth
-          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/v1/auth/**
+            # 2. Identity Service - Autenticación (/login, /refresh públicos; /logout protegido)
+            - id: identity-service-auth
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/auth/**
 
-        # 3. Identity Service - Roles y Permisos (Protegidos)
-        - id: identity-service-roles-permissions
-          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/v1/roles/**,/api/v1/permissions/**
+            # 3. Identity Service - Roles y Permisos (Protegidos)
+            - id: identity-service-roles-permissions
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/roles/**,/api/v1/permissions/**
 
-        # 4. Identity Service - Gestión de Usuarios (Protegido)
-        - id: identity-service-users
-          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/v1/users/**
+            # 4. Identity Service - Gestión de Usuarios (Protegido)
+            - id: identity-service-users
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/users/**
 
-        # 4b. Identity Service - Consulta de Auditoría IAM (Protegida)
-        - id: identity-service-audit
-          uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
-          predicates:
-            - Path=/api/v1/audit/**
+            # 4b. Identity Service - Consulta de Auditoría IAM (Protegida)
+            - id: identity-service-audit
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/audit/**
 
-        # 5. Judicial Service - Expedientes, Depósitos, Beneficiarios, Asociaciones, Solicitudes (Protegidos)
-        - id: judicial-service
-          uri: ${JUDICIAL_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/api/v1/expedientes/**,/api/v1/depositos/**,/api/v1/beneficiarios/**,/api/v1/asociaciones/**,/api/v1/solicitudes-cambio/**
+            # 5. Judicial Service - Expedientes, Depósitos, Beneficiarios, Asociaciones, Solicitudes (Protegidos)
+            - id: judicial-service
+              uri: ${JUDICIAL_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/expedientes/**,/api/v1/depositos/**,/api/v1/beneficiarios/**,/api/v1/asociaciones/**,/api/v1/solicitudes-cambio/**
 
-        # 5b. Judicial Service - Portal del Beneficiario (Protegido; rutas listas para controladores downstream)
-        - id: judicial-service-beneficiario
-          uri: ${JUDICIAL_SERVICE_URL:http://localhost:8082}
-          predicates:
-            - Path=/api/v1/mis-expedientes/**,/api/v1/mis-depositos/**
+            # 5b. Judicial Service - Portal del Beneficiario (Protegido; rutas listas para controladores downstream)
+            - id: judicial-service-beneficiario
+              uri: ${JUDICIAL_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/mis-expedientes/**,/api/v1/mis-depositos/**
 
-        # 6. Reports Service - Consultas de Trazabilidad, Timeline y Diagnóstico (Protegidos)
-        - id: reports-service
-          uri: ${REPORTS_SERVICE_URL:http://localhost:8083}
-          predicates:
-            - Path=/api/v1/reports/**
+            # 6. Reports Service - Consultas de Trazabilidad, Timeline y Diagnóstico (Protegidos)
+            - id: reports-service
+              uri: ${REPORTS_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/reports/**
 
   security:
     oauth2:

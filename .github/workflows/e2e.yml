@@ -1,0 +1,65 @@
+name: E2E (Playwright contra el entorno desplegado)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: URL del entorno a probar
+        required: false
+        default: https://scs-depositos-ayacucho.northcentralus.cloudapp.azure.com
+  schedule:
+    # Todos los días a las 13:00 UTC (08:00 en Lima): comprobación de humo del sistema desplegado.
+    - cron: '0 13 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: e2e / chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      E2E_BASE_URL: ${{ inputs.base_url || 'https://scs-depositos-ayacucho.northcentralus.cloudapp.azure.com' }}
+      # Sin estos secretos del repositorio, las pruebas por rol se omiten y solo corren las públicas.
+      E2E_JUDICIAL_PASSWORD: ${{ secrets.E2E_JUDICIAL_PASSWORD }}
+      E2E_VALIDADOR_PASSWORD: ${{ secrets.E2E_VALIDADOR_PASSWORD }}
+      E2E_BENEFICIARIO_PASSWORD: ${{ secrets.E2E_BENEFICIARIO_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install from lockfile
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright
+        working-directory: e2e
+        run: npx playwright test
+
+      - name: Save Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: warn
+          retention-days: 14

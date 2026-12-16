@@ -1,7 +1,7 @@
 package pe.gob.pj.ayacucho.gateway.config;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -59,7 +59,7 @@ public class ProblemDetailsAccessDeniedHandler implements ServerAccessDeniedHand
         byte[] bytes;
         try {
             bytes = objectMapper.writeValueAsBytes(problem);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             bytes = ("{\"status\":403,\"title\":\"Acceso denegado\",\"correlationId\":\"" + correlationId + "\"}").getBytes(StandardCharsets.UTF_8);
         }
 

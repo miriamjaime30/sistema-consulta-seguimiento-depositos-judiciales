@@ -2,7 +2,10 @@ FROM scratch AS artifact
 ARG SERVICE
 COPY target/*-SNAPSHOT.jar /app/app.jar
 
-FROM eclipse-temurin:21-jre-jammy
+# Imagen base fijada por digest del índice multiplataforma (etiqueta 21-jre-jammy, verificado 2026-12-15).
+# linux/amd64 -> sha256:9e5b452b9c76fa3d7bc9b641e628ac017c100159545afc1edaba3e4787480c05 (21.0.13.1_2-jre-jammy).
+# Para actualizar: docker buildx imagetools inspect eclipse-temurin:21-jre-jammy (ver README).
+FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c
 
 ARG SERVICE
 LABEL org.opencontainers.image.title="SCS ${SERVICE}" \

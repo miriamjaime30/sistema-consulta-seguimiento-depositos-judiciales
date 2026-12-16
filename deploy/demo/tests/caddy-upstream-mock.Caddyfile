@@ -1,0 +1,12 @@
+# Upstreams simulados para run-caddy-tests.sh: devuelven lo que recibe cada "servicio".
+{
+	admin off
+}
+
+:9001 {
+	respond "gateway uri={uri} realip={header.X-Real-IP} xff={header.X-Forwarded-For}" 200
+}
+
+:9002 {
+	respond "frontend uri={uri}" 200
+}

@@ -56,14 +56,14 @@ class GatewayFiltersUnitTest {
         assertThat(captured.get()).isNotNull();
         HttpHeaders out = captured.get().getRequest().getHeaders();
 
-        assertThat(out.containsKey("X-User-Id")).isFalse();
-        assertThat(out.containsKey("x-user-username")).isFalse();
-        assertThat(out.containsKey("X-User-Roles")).isFalse();
-        assertThat(out.containsKey("X-User")).isFalse();
-        assertThat(out.containsKey("X-Roles")).isFalse();
-        assertThat(out.containsKey("x-authorities")).isFalse();
-        assertThat(out.containsKey("X-Forwarded-User")).isFalse();
-        assertThat(out.containsKey("X-Diagnostic-Key")).isFalse();
+        assertThat(out.containsHeader("X-User-Id")).isFalse();
+        assertThat(out.containsHeader("x-user-username")).isFalse();
+        assertThat(out.containsHeader("X-User-Roles")).isFalse();
+        assertThat(out.containsHeader("X-User")).isFalse();
+        assertThat(out.containsHeader("X-Roles")).isFalse();
+        assertThat(out.containsHeader("x-authorities")).isFalse();
+        assertThat(out.containsHeader("X-Forwarded-User")).isFalse();
+        assertThat(out.containsHeader("X-Diagnostic-Key")).isFalse();
 
         assertThat(out.getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer valid-token");
         assertThat(out.getFirst(CorrelationIdGlobalFilter.CORRELATION_ID_HEADER)).isEqualTo("trace-valid-001");

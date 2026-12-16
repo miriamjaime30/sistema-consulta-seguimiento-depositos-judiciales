@@ -126,7 +126,7 @@ describe('TASK-91 U3: inicio de sesión, sesión y recuperación', () => {
     })
     expect(screen.getByText('Su sesión ha expirado. Inicie sesión nuevamente.')).toBeInTheDocument()
     expect(screen.queryByText(/No se pudo validar su sesión/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Acceso Institucional' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Acceso al sistema' })).toBeInTheDocument()
   })
 
   it('la recuperación muestra la misma respuesta para un correo registrado y para uno no registrado', async () => {

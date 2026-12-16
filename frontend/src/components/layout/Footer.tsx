@@ -1,5 +1,5 @@
 import React from 'react'
-import { ShieldAlert } from 'lucide-react'
+import { Landmark, ShieldAlert } from 'lucide-react'
 
 export const Footer: React.FC = () => {
   return (
@@ -19,32 +19,19 @@ export const Footer: React.FC = () => {
             marginBottom: '2rem',
           }}
         >
-          {/* Identificación institucional */}
+          {/* Identificación del prototipo académico (sin escudos ni atribución institucional) */}
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <span className="pj-footer__logo-plaque">
-              <img
-                src="/assets/logo-pj.png"
-                alt="Escudo Oficial del Poder Judicial del Perú"
-                data-testid="footer-logo-img"
-                style={{
-                  maxHeight: '42px',
-                  maxWidth: '64px',
-                  width: 'auto',
-                  height: 'auto',
-                  objectFit: 'contain',
-                  display: 'block',
-                  flexShrink: 0,
-                }}
-              />
+              <span data-testid="footer-app-icon" aria-hidden="true" style={{ color: 'var(--pj-gold)', display: 'inline-flex' }}>
+                <Landmark size={22} />
               </span>
               <span style={{ fontFamily: 'var(--font-editorial)', fontWeight: 700, fontSize: '1rem', color: 'var(--pj-on-ink)' }}>
-                Poder Judicial del Perú
+                Proyecto académico SCS
               </span>
             </div>
             <p style={{ fontSize: '0.85rem', lineHeight: 1.6, color: 'var(--pj-on-ink-muted)' }}>
-              Corte Superior de Justicia de Ayacucho<br />
-              Portal de Consulta y Seguimiento de Depósitos Judiciales en Materia Civil y Laboral.
+              Prototipo de Consulta y Seguimiento de Depósitos Judiciales en Materia Civil y Laboral.<br />
+              Todos los datos mostrados son sintéticos.
             </p>
           </div>
 
@@ -87,7 +74,7 @@ export const Footer: React.FC = () => {
           }}
         >
           <div>
-            © 2026 Corte Superior de Justicia de Ayacucho
+            Proyecto académico SCS · 2026
           </div>
           <div style={{ display: 'flex', gap: '1.25rem' }}>
             <span>Versión 1.0.1</span>

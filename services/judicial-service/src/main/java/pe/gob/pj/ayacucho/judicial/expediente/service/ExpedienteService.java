@@ -1,5 +1,10 @@
 package pe.gob.pj.ayacucho.judicial.expediente.service;
 
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
+import pe.gob.pj.ayacucho.judicial.config.CacheConfig;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -108,6 +113,12 @@ public class ExpedienteService {
      * ni emitir evento alguno.
      */
     @Transactional
+    @Caching(evict = {
+        @CacheEvict(cacheNames = CacheConfig.CACHE_EXPEDIENTE_POR_ID, key = "#idExpediente"),
+        // El número no cambia, pero la caché por número se indexa por el texto consultado (exacto o
+        // canónico), así que se vacía entera: es pequeña y las actualizaciones son poco frecuentes.
+        @CacheEvict(cacheNames = CacheConfig.CACHE_EXPEDIENTE_POR_NUMERO, allEntries = true)
+    })
     public ExpedienteResponse actualizar(Long idExpediente, ActualizarExpedienteRequest req,
                                          UUID idUsuario, String direccionIp) {
         Expediente exp = expedienteRepository.findById(idExpediente)
@@ -172,8 +183,9 @@ public class ExpedienteService {
     }
 
     /**
-     * Busca un expediente por su ID interno.
+     * Busca un expediente por su ID interno (Cache-Aside: Redis primero, PostgreSQL si no está).
      */
+    @Cacheable(cacheNames = CacheConfig.CACHE_EXPEDIENTE_POR_ID, key = "#idExpediente")
     public ExpedienteResponse buscarPorId(Long idExpediente) {
         return expedienteRepository.findById(idExpediente)
             .map(ExpedienteResponse::from)
@@ -183,6 +195,8 @@ public class ExpedienteService {
     /**
      * Busca un expediente por su número oficial.
      */
+    @Cacheable(cacheNames = CacheConfig.CACHE_EXPEDIENTE_POR_NUMERO, key = "#numeroExpediente.trim()",
+               condition = "#numeroExpediente != null")
     public ExpedienteResponse buscarPorNumero(String numeroExpediente) {
         // TASK-UX-03 (A): se busca primero el valor exacto (compatibilidad con registros existentes) y, si no hay
         // coincidencia, su forma canónica en mayúsculas.
